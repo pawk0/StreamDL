@@ -3,6 +3,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from yt_dlp.utils import ContentTooShortError, DownloadError
 
 from server import engine
 from server.engine import (
@@ -83,3 +84,128 @@ def test_truncated_response_resumes(truncating_server, tmp_path, monkeypatch):
     # which varies by OS socket buffering, so only require a mid-file resume.
     offsets = [int(m.group(1)) for r in ranges if r and (m := re.fullmatch(r"bytes=(\d+)-", r))]
     assert any(0 < offset <= CUT_AT for offset in offsets), ranges
+
+
+CHUNK = 65536
+
+
+@pytest.fixture
+def chunking_server():
+    """Serve a media file that drops every connection after CHUNK bytes; ranges from `stall_at` get 503."""
+    state: dict[str, int | None] = {"stall_at": None}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if not self.path.endswith(".mp4"):
+                self.send_error(404)
+                return
+            match = re.fullmatch(r"bytes=(\d+)-", self.headers.get("Range") or "")
+            start = int(match.group(1)) if match else 0
+            stall_at = state["stall_at"]
+            if stall_at is not None and start >= stall_at:
+                self.send_error(503)
+                return
+            if start:
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{len(PAYLOAD) - 1}/{len(PAYLOAD)}")
+            else:
+                self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(len(PAYLOAD) - start))
+            self.end_headers()
+            self.wfile.write(PAYLOAD[start:start + CHUNK])
+            self.wfile.flush()
+            self.close_connection = True
+
+        def log_message(self, format, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as srv:
+        worker = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{srv.server_port}", state
+        finally:
+            srv.shutdown()
+            worker.join(timeout=2)
+
+
+@pytest.fixture
+def ydl_runs(monkeypatch):
+    """Use a tiny per-run retry budget and count how many yt-dlp runs the engine starts."""
+    monkeypatch.setattr(engine, "DOWNLOAD_RETRIES", 2)
+    monkeypatch.setattr(engine, "retry_backoff", lambda n: 0)
+    runs = []
+    real_ydl = engine.yt_dlp.YoutubeDL
+
+    class CountingYDL(real_ydl):
+        def __init__(self, *args, **kwargs):
+            runs.append(1)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(engine.yt_dlp, "YoutubeDL", CountingYDL)
+    return runs
+
+
+def test_resumes_past_retry_budget_while_progressing(chunking_server, ydl_runs, tmp_path):
+    base, _ = chunking_server
+    task = DownloadTask("flaky-task", base + "/video.mp4", title="Flaky Video")
+
+    execute_download(task, str(tmp_path))
+
+    assert task.status == "completed", task.error_message
+    assert task.progress == 100.0
+    assert task.filepath is not None
+    with open(task.filepath, "rb") as f:
+        assert f.read() == PAYLOAD
+    # 16 dropped connections cannot fit in one run of 3 attempts.
+    assert len(ydl_runs) > 1
+    assert not list(tmp_path.glob("*.part"))
+
+
+def test_gives_up_after_run_without_progress(chunking_server, ydl_runs, tmp_path):
+    base, state = chunking_server
+    state["stall_at"] = CHUNK * 2
+    task = DownloadTask("stalled-task", base + "/video.mp4", title="Stalled Video")
+
+    execute_download(task, str(tmp_path))
+
+    assert task.status == "failed"
+    assert "giving up after" in (task.error_message or "").lower()
+    assert task.downloaded_bytes == CHUNK * 2
+    # Run 1 reaches the stall point; run 2 makes no progress and fails the task.
+    assert len(ydl_runs) == 2
+    assert list(tmp_path.glob("*.part"))
+
+
+def test_non_transfer_error_is_not_rerun(chunking_server, ydl_runs, tmp_path):
+    base, _ = chunking_server
+    task = DownloadTask("missing-task", base + "/missing.bin", title="Missing Video")
+
+    execute_download(task, str(tmp_path))
+
+    assert task.status == "failed"
+    assert len(ydl_runs) == 1
+
+
+def _download_error_caused_by(cause: ContentTooShortError) -> DownloadError:
+    try:
+        raise cause
+    except ContentTooShortError as e:
+        assert e.__traceback__ is not None
+        return DownloadError("ERROR: download failed", (type(e), e, e.__traceback__))
+
+
+@pytest.mark.parametrize(
+    ("err", "expected"),
+    [
+        (DownloadError("ERROR: [download] Got error: 10 bytes read, 5 more expected. Giving up after 10 retries"), True),
+        (_download_error_caused_by(ContentTooShortError(10, 15)), True),
+        (DownloadError("ERROR: HTTP Error 404: Not Found"), False),
+        (ValueError("giving up after 10 retries"), False),
+    ],
+    ids=["giving-up-message", "content-too-short-cause", "http-404", "not-download-error"],
+)
+def test_is_resumable_transfer_error(err, expected):
+    assert engine.is_resumable_transfer_error(err) is expected

@@ -8,6 +8,8 @@ from collections.abc import Callable
 from typing import Any, cast
 
 import yt_dlp
+from yt_dlp.networking.exceptions import TransportError
+from yt_dlp.utils import ContentTooShortError, DownloadError
 
 from server.cleanup import cleanup_task_files, release_file_handles
 from server.config import load_settings, match_provider
@@ -56,6 +58,20 @@ MAX_RETRY_SLEEP_SECONDS = 30.0
 def retry_backoff(n: int) -> float:
     """Exponential backoff for the n-th (0-based) retry, capped at MAX_RETRY_SLEEP_SECONDS."""
     return min(float(2 ** n), MAX_RETRY_SLEEP_SECONDS)
+
+
+def is_resumable_transfer_error(err: BaseException) -> bool:
+    """True when yt-dlp gave up on a dropped or truncated transfer that a fresh run could resume.
+
+    yt-dlp's retry budget is shared by the whole download and never resets on progress,
+    so servers that drop connections every few hundred KB exhaust it on large files.
+    """
+    if not isinstance(err, DownloadError):
+        return False
+    cause = err.exc_info[1] if err.exc_info else None
+    if isinstance(cause, (ContentTooShortError, TransportError)):
+        return True
+    return "giving up after" in str(err).lower()
 
 
 def build_ydl_options(
@@ -392,10 +408,32 @@ def execute_download(
                             task.filepath = os.path.abspath(req_fn)
                             task.filename = os.path.basename(req_fn)
 
+    def _run_ydl_resuming(opts: dict[str, Any]) -> None:
+        """Re-run yt-dlp after retry exhaustion as long as the previous run made progress.
+
+        Each run resumes from the .part file (continuedl), so a flaky server only fails
+        the task once a whole run of retries passes without receiving any new bytes.
+        """
+        while True:
+            bytes_before = task.downloaded_bytes or 0
+            try:
+                _run_ydl(opts)
+                return
+            except Exception as err:
+                if task.cancel_requested or task.pause_requested or not is_resumable_transfer_error(err):
+                    raise
+                if (task.downloaded_bytes or 0) <= bytes_before:
+                    raise
+                logger.warning(
+                    "Task %s exhausted retries after progress (%s -> %s bytes); resuming: %s",
+                    task.id, bytes_before, task.downloaded_bytes, redact_message(str(err)),
+                )
+            check_interruption()
+
     try:
         try:
             check_interruption()
-            _run_ydl(ydl_opts)
+            _run_ydl_resuming(ydl_opts)
         except Exception as first_err:
             if task.cancel_requested or task.pause_requested or isinstance(first_err, (DownloadCancelledError, DownloadPausedError)):
                 raise
@@ -412,7 +450,7 @@ def execute_download(
                         )
                         retry_opts = dict(ydl_opts)
                         retry_opts["nocheckcertificate"] = True
-                        _run_ydl(retry_opts)
+                        _run_ydl_resuming(retry_opts)
                     else:
                         raise ValueError(
                             f"SSL_ERROR: SSL Certificate Verification Failed for {download_url} ({first_err}). "
