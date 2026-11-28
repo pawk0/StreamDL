@@ -1,0 +1,44 @@
+[project]
+name = "streamdl"
+version = "1.0.0"
+description = "Local stream-capture server and browser extension that downloads media with yt-dlp."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.135.0",
+    "uvicorn>=0.41.0",
+    "pydantic>=2.0",
+    "jinja2>=3.1",
+    "httpx>=0.28",
+    "yt-dlp>=2024.12.23",
+    "pycryptodomex>=3.20.0",
+]
+
+[dependency-groups]
+# Development tooling: tests, lint and type checks. Not needed to run the server.
+dev = [
+    "types-yt-dlp",
+    "pytest>=8.0.0",
+    "playwright>=1.40",
+    "ruff>=0.8",
+    "pyrefly>=0.40",
+]
+
+[tool.uv]
+# StreamDL runs from the source tree (run_server.py); it is not built or installed as a package.
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = '-m "not live"'
+markers = [
+    "live: marks live network integration tests (run explicitly with '-m live')",
+]
+
+[tool.pyrefly]
+project-includes = [
+    "**/*.py*",
+    "**/*.ipynb",
+]
