@@ -35,5 +35,4 @@
 
 - Use **Conventional Commits**: `<type>(<optional-scope>): <concise-description>`.
 - Types: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `style`, `build`, `ci`, `chore`, `revert`.
-- Mark breaking changes with `!` after the type/scope or a `BREAKING CHANGE:` footer.
 - Add a bulleted body when the change is not obvious from the subject line.
