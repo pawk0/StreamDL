@@ -4,6 +4,12 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from server.config import (
+    DEFAULT_CONCURRENT_FRAGMENTS,
+    MAX_CONCURRENT_FRAGMENTS,
+    MIN_CONCURRENT_FRAGMENTS,
+)
+
 Quality = Literal["best", "1080p", "720p", "480p", "audio"]
 MediaFormat = Literal["mp4", "mkv", "mp3"]
 
@@ -50,6 +56,8 @@ class Provider(BaseModel):
     name: str
     patterns: str | list[str] = Field(default_factory=list)
     max_concurrent: int | None = Field(default=None, ge=1, le=10)
+    # Parallel fragment requests for this provider; None inherits concurrent_fragment_downloads.
+    max_fragments: int | None = Field(default=None, ge=MIN_CONCURRENT_FRAGMENTS, le=MAX_CONCURRENT_FRAGMENTS)
 
 
 class SettingsPatch(BaseModel):
@@ -73,6 +81,11 @@ class SettingsPatch(BaseModel):
     providers: list[Provider] = Field(default_factory=list)
     allowed_origins: list[str] = Field(default_factory=list)
     tls_mode: Literal["auto", "strict", "permissive"] = "auto"
+    concurrent_fragment_downloads: int = Field(
+        default=DEFAULT_CONCURRENT_FRAGMENTS,
+        ge=MIN_CONCURRENT_FRAGMENTS,
+        le=MAX_CONCURRENT_FRAGMENTS,
+    )
     tls_verify: bool = True
     check_certificate: bool = True
 
@@ -114,6 +127,7 @@ class ProviderResponse(BaseModel):
     name: str
     patterns: list[str]
     max_concurrent: int | None = None
+    max_fragments: int | None = None
 
 
 class SettingsResponse(BaseModel):
@@ -126,6 +140,7 @@ class SettingsResponse(BaseModel):
     providers: list[ProviderResponse]
     allowed_origins: list[str]
     tls_mode: str
+    concurrent_fragment_downloads: int
 
 
 class ActionResponse(BaseModel):

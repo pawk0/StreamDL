@@ -12,6 +12,8 @@ export function initSettings({ refresh: fetchQueue }) {
   const valConcurrency = document.getElementById('val-concurrency');
   const settingProviderConcurrency = document.getElementById('setting-provider-concurrency');
   const valProviderConcurrency = document.getElementById('val-provider-concurrency');
+  const settingFragmentConcurrency = document.getElementById('setting-fragment-concurrency');
+  const valFragmentConcurrency = document.getElementById('val-fragment-concurrency');
   const providersList = document.getElementById('providers-list');
   const btnAddProvider = document.getElementById('btn-add-provider');
   const settingFolder = document.getElementById('setting-folder');
@@ -19,70 +21,51 @@ export function initSettings({ refresh: fetchQueue }) {
   const settingFormat = document.getElementById('setting-format');
   const settingTlsMode = document.getElementById('setting-tls-mode');
 
+  function buildProviderCard(p = {}) {
+    const card = document.createElement('div');
+    card.className = 'provider-card';
+    const patternsStr = Array.isArray(p.patterns) ? p.patterns.join(', ') : (p.patterns || '');
+    const fragments = Number.isInteger(p.max_fragments) ? p.max_fragments : '';
+    const defaultFragments = settingFragmentConcurrency ? settingFragmentConcurrency.value : '1';
+    card.innerHTML = `
+      <div class="provider-card-header">
+        <div class="provider-field flex-grow">
+          <span class="provider-field-label">Provider Name</span>
+          <input type="text" class="provider-name-input" placeholder="e.g. Doodstream" value="${escapeHtml(p.name || '')}">
+        </div>
+        <div class="provider-field limit-field">
+          <span class="provider-field-label">Max Limit</span>
+          <input type="number" class="provider-limit-input" min="1" max="10" value="${p.max_concurrent || 1}">
+        </div>
+        <div class="provider-field limit-field">
+          <span class="provider-field-label">Fragments</span>
+          <input type="number" class="provider-fragments-input" min="1" max="16" value="${fragments}"
+            placeholder="${escapeHtml(defaultFragments)}" title="Parallel fragments per download. Leave blank to use the global setting.">
+        </div>
+        <div class="provider-field action-field">
+          <span class="provider-field-label">&nbsp;</span>
+          <button type="button" class="btn-remove-provider" title="Delete Provider" aria-label="Delete Provider">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+          </button>
+        </div>
+      </div>
+      <div class="provider-field full-width">
+        <span class="provider-field-label">Domain Patterns (comma-separated wildcards)</span>
+        <input type="text" class="provider-patterns-input" placeholder="${p.name ? 'e.g. *dood*, *cloudatacdn.com*' : 'e.g. *domain.com*, *keyword*'}" value="${escapeHtml(patternsStr)}">
+      </div>
+    `;
+    card.querySelector('.btn-remove-provider').onclick = () => card.remove();
+    return card;
+  }
+
   function renderProviderRows(providers) {
     providersList.innerHTML = '';
-    (providers || []).forEach(p => {
-      const card = document.createElement('div');
-      card.className = 'provider-card';
-      const patternsStr = Array.isArray(p.patterns) ? p.patterns.join(', ') : (p.patterns || '');
-      card.innerHTML = `
-        <div class="provider-card-header">
-          <div class="provider-field flex-grow">
-            <span class="provider-field-label">Provider Name</span>
-            <input type="text" class="provider-name-input" placeholder="e.g. Doodstream" value="${escapeHtml(p.name || '')}">
-          </div>
-          <div class="provider-field limit-field">
-            <span class="provider-field-label">Max Limit</span>
-            <input type="number" class="provider-limit-input" min="1" max="10" value="${p.max_concurrent || 1}">
-          </div>
-          <div class="provider-field action-field">
-            <span class="provider-field-label">&nbsp;</span>
-            <button type="button" class="btn-remove-provider" title="Delete Provider" aria-label="Delete Provider">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-            </button>
-          </div>
-        </div>
-        <div class="provider-field full-width">
-          <span class="provider-field-label">Domain Patterns (comma-separated wildcards)</span>
-          <input type="text" class="provider-patterns-input" placeholder="e.g. *dood*, *cloudatacdn.com*" value="${escapeHtml(patternsStr)}">
-        </div>
-      `;
-
-      card.querySelector('.btn-remove-provider').onclick = () => {
-        card.remove();
-      };
-
-      providersList.appendChild(card);
-    });
+    (providers || []).forEach(p => providersList.appendChild(buildProviderCard(p)));
   }
 
   if (btnAddProvider) {
     btnAddProvider.addEventListener('click', () => {
-      const card = document.createElement('div');
-      card.className = 'provider-card';
-      card.innerHTML = `
-        <div class="provider-card-header">
-          <div class="provider-field flex-grow">
-            <span class="provider-field-label">Provider Name</span>
-            <input type="text" class="provider-name-input" placeholder="e.g. Doodstream" value="">
-          </div>
-          <div class="provider-field limit-field">
-            <span class="provider-field-label">Max Limit</span>
-            <input type="number" class="provider-limit-input" min="1" max="10" value="1">
-          </div>
-          <div class="provider-field action-field">
-            <span class="provider-field-label">&nbsp;</span>
-            <button type="button" class="btn-remove-provider" title="Delete Provider" aria-label="Delete Provider">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-            </button>
-          </div>
-        </div>
-        <div class="provider-field full-width">
-          <span class="provider-field-label">Domain Patterns (comma-separated wildcards)</span>
-          <input type="text" class="provider-patterns-input" placeholder="e.g. *domain.com*, *keyword*" value="">
-        </div>
-      `;
-      card.querySelector('.btn-remove-provider').onclick = () => card.remove();
+      const card = buildProviderCard();
       providersList.appendChild(card);
       card.querySelector('.provider-name-input').focus();
     });
@@ -99,6 +82,10 @@ export function initSettings({ refresh: fetchQueue }) {
         if (settingProviderConcurrency) {
           settingProviderConcurrency.value = data.settings.max_concurrent_per_provider || 1;
           valProviderConcurrency.textContent = settingProviderConcurrency.value;
+        }
+        if (settingFragmentConcurrency) {
+          settingFragmentConcurrency.value = data.settings.concurrent_fragment_downloads || 1;
+          valFragmentConcurrency.textContent = settingFragmentConcurrency.value;
         }
         settingFolder.value = data.settings.download_dir || '';
         settingQuality.value = data.settings.default_quality || 'best';
@@ -135,6 +122,15 @@ export function initSettings({ refresh: fetchQueue }) {
     });
   }
 
+  if (settingFragmentConcurrency) {
+    settingFragmentConcurrency.addEventListener('input', () => {
+      valFragmentConcurrency.textContent = settingFragmentConcurrency.value;
+      providersList.querySelectorAll('.provider-fragments-input').forEach(input => {
+        input.placeholder = settingFragmentConcurrency.value;
+      });
+    });
+  }
+
   formSettings.addEventListener('submit', async (e) => {
     e.preventDefault();
 
@@ -145,13 +141,16 @@ export function initSettings({ refresh: fetchQueue }) {
       const name = card.querySelector('.provider-name-input').value.trim();
       const patternsRaw = card.querySelector('.provider-patterns-input').value.trim();
       const limit = parseInt(card.querySelector('.provider-limit-input').value, 10) || 1;
+      const fragmentsInput = card.querySelector('.provider-fragments-input');
+      const fragments = fragmentsInput ? parseInt(fragmentsInput.value, 10) : NaN;
       if (name) {
         const patterns = patternsRaw.split(',').map(x => x.trim()).filter(Boolean);
         providers.push({
           id: name.toLowerCase().replace(/[^a-z0-9_-]/g, ''),
           name: name,
           patterns: patterns,
-          max_concurrent: limit
+          max_concurrent: limit,
+          max_fragments: Number.isNaN(fragments) ? null : Math.min(16, Math.max(1, fragments))
         });
       }
     });
@@ -159,6 +158,7 @@ export function initSettings({ refresh: fetchQueue }) {
     const updated = {
       max_concurrent: parseInt(settingConcurrency.value, 10),
       max_concurrent_per_provider: settingProviderConcurrency ? parseInt(settingProviderConcurrency.value, 10) : 1,
+      concurrent_fragment_downloads: settingFragmentConcurrency ? parseInt(settingFragmentConcurrency.value, 10) : 1,
       providers: providers,
       download_dir: settingFolder.value.trim(),
       default_quality: settingQuality.value,

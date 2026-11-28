@@ -46,7 +46,8 @@
         "*luluvid*",
         "*lulu.st*"
       ],
-      "max_concurrent": 1
+      "max_concurrent": 1,
+      "max_fragments": 1
     },
     {
       "id": "s1q2105",
@@ -66,5 +67,6 @@
     "^moz-extension://.*",
     "^extension://.*"
   ],
-  "tls_mode": "auto"
+  "tls_mode": "auto",
+  "concurrent_fragment_downloads": 1
 }

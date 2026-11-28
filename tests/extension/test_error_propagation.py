@@ -9,70 +9,116 @@ UTILS_JS = (EXTENSION_DIR / "utils.js").read_text(encoding="utf-8")
 BACKGROUND_JS = (EXTENSION_DIR / "background.js").read_text(encoding="utf-8")
 
 
+MOCK_CHROME_JS = """sessionSeed => {
+    window.__mockStorage = {};
+    window.__sessionStorage = JSON.parse(JSON.stringify(sessionSeed || {}));
+    window.__messageListeners = [];
+    window.__contextMenus = [];
+    window.__requestListeners = [];
+    window.__responseListeners = [];
+    window.__sendHeadersListeners = [];
+    window.__tabRemovedListeners = [];
+    window.__tabUpdatedListeners = [];
+    const clone = value => JSON.parse(JSON.stringify(value));
+    window.chrome = {
+        runtime: {
+            onMessage: {
+                addListener: (cb) => window.__messageListeners.push(cb)
+            },
+            onInstalled: { addListener: () => {} }
+        },
+        storage: {
+            local: {
+                get: (keys, cb) => {
+                    const res = {};
+                    for (const k of keys) {
+                        if (window.__mockStorage[k] !== undefined) res[k] = window.__mockStorage[k];
+                    }
+                    if (cb) cb(res);
+                    return Promise.resolve(res);
+                },
+                set: (obj, cb) => {
+                    Object.assign(window.__mockStorage, obj);
+                    if (cb) cb();
+                    return Promise.resolve();
+                }
+            },
+            session: {
+                // Resolve on a later task, like the real API, so events that
+                // arrive while the worker is waking race the restore.
+                get: () => new Promise(resolve => setTimeout(() => resolve(clone(window.__sessionStorage)), 0)),
+                set: (obj) => {
+                    Object.assign(window.__sessionStorage, clone(obj));
+                    return Promise.resolve();
+                },
+                remove: (keys) => {
+                    for (const k of [].concat(keys)) delete window.__sessionStorage[k];
+                    return Promise.resolve();
+                }
+            }
+        },
+        webRequest: {
+            onBeforeRequest: { addListener: cb => window.__requestListeners.push(cb) },
+            onBeforeSendHeaders: { addListener: cb => window.__sendHeadersListeners.push(cb) },
+            onSendHeaders: { addListener: () => {} },
+            onHeadersReceived: { addListener: cb => window.__responseListeners.push(cb) }
+        },
+        tabs: {
+            onRemoved: { addListener: cb => window.__tabRemovedListeners.push(cb) },
+            onUpdated: { addListener: cb => window.__tabUpdatedListeners.push(cb) }
+        },
+        contextMenus: {
+            create: (menu) => window.__contextMenus.push(menu),
+            onClicked: { addListener: () => {} }
+        },
+        action: {
+            setBadgeText: () => {},
+            setBadgeBackgroundColor: () => {}
+        }
+    };
+    window.__getStreams = tabId => new Promise(resolve =>
+        window.__messageListeners[0]({action: "GET_TAB_STREAMS", tabId}, {}, r => resolve(r.streams)));
+}"""
+
+
+def load_background(page, session_seed=None):
+    """Loads the background script into a page with mock extension APIs, like a fresh worker start."""
+    page.evaluate(MOCK_CHROME_JS, session_seed or {})
+    page.evaluate(UTILS_JS)
+    page.evaluate(BACKGROUND_JS)
+
+
 @pytest.fixture(scope="module")
-def extension_page():
-    """Launches headless Chromium and sets up extension environment with mock Chrome APIs."""
+def browser():
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
-        page = browser.new_page()
-
-        # Set up mock Chrome extension environment
-        page.evaluate("""
-            window.__mockStorage = {};
-            window.__messageListeners = [];
-            window.__contextMenus = [];
-            window.__requestListeners = [];
-            window.__responseListeners = [];
-            window.chrome = {
-                runtime: {
-                    onMessage: {
-                        addListener: (cb) => window.__messageListeners.push(cb)
-                    },
-                    onInstalled: { addListener: () => {} }
-                },
-                storage: {
-                    local: {
-                        get: (keys, cb) => {
-                            const res = {};
-                            for (const k of keys) {
-                                if (window.__mockStorage[k] !== undefined) res[k] = window.__mockStorage[k];
-                            }
-                            if (cb) cb(res);
-                            return Promise.resolve(res);
-                        },
-                        set: (obj, cb) => {
-                            Object.assign(window.__mockStorage, obj);
-                            if (cb) cb();
-                            return Promise.resolve();
-                        }
-                    }
-                },
-                webRequest: {
-                    onBeforeRequest: { addListener: cb => window.__requestListeners.push(cb) },
-                    onBeforeSendHeaders: { addListener: () => {} },
-                    onSendHeaders: { addListener: () => {} },
-                    onHeadersReceived: { addListener: cb => window.__responseListeners.push(cb) }
-                },
-                tabs: {
-                    onRemoved: { addListener: () => {} },
-                    onUpdated: { addListener: () => {} }
-                },
-                contextMenus: {
-                    create: (menu) => window.__contextMenus.push(menu),
-                    onClicked: { addListener: () => {} }
-                },
-                action: {
-                    setBadgeText: () => {},
-                    setBadgeBackgroundColor: () => {}
-                }
-            };
-        """)
-
-        page.evaluate(UTILS_JS)
-        page.evaluate(BACKGROUND_JS)
-
-        yield page
+        yield browser
         browser.close()
+
+
+@pytest.fixture(scope="module")
+def extension_page(browser):
+    """A background script instance with mock Chrome APIs, shared across tests in this module."""
+    page = browser.new_page()
+    load_background(page)
+    yield page
+    page.close()
+
+
+@pytest.fixture
+def fresh_worker(browser):
+    """Returns a factory that starts a new background instance, optionally seeded with session storage."""
+    pages = []
+
+    def start(session_seed=None):
+        page = browser.new_page()
+        pages.append(page)
+        load_background(page, session_seed)
+        return page
+
+    yield start
+    for page in pages:
+        page.close()
 
 
 @pytest.mark.parametrize(
@@ -88,14 +134,12 @@ def extension_page():
     ids=["refresh-master", "keep-master-over-child", "prefer-master", "refresh-child", "refresh-mp4", "keep-distinct-master"],
 )
 def test_stream_registration_refreshes_signed_urls(extension_page, initial_path, next_path, expected_path):
-    result = extension_page.evaluate("""([initialPath, nextPath]) => {
+    result = extension_page.evaluate("""async ([initialPath, nextPath]) => {
         const tabId = window.__nextStreamTestTab = (window.__nextStreamTestTab || 100) + 1;
         const base = "https://cdn.example.com/video/";
         registerStream(tabId, base + initialPath, "", "", "https://player.example.com/", "Video", {"User-Agent": "Captured"});
         registerStream(tabId, base + nextPath);
-        let streams;
-        window.__messageListeners[0]({action: "GET_TAB_STREAMS", tabId}, {}, (response) => { streams = response.streams; });
-        return streams;
+        return await window.__getStreams(tabId);
     }""", [initial_path, next_path])
     assert len(result) == 1
     assert result[0]["url"] == "https://cdn.example.com/video/" + expected_path
@@ -105,7 +149,7 @@ def test_stream_registration_refreshes_signed_urls(extension_page, initial_path,
 
 @pytest.mark.parametrize("late_source", ["response", "dom"])
 def test_late_discovery_cannot_restore_old_token(extension_page, late_source):
-    streams = extension_page.evaluate("""source => {
+    streams = extension_page.evaluate("""async source => {
         const tabId = window.__nextStreamTestTab = (window.__nextStreamTestTab || 100) + 1;
         const oldUrl = "https://cdn.example.com/video/master.m3u8?t=old";
         const newUrl = "https://cdn.example.com/video/master.m3u8?t=new";
@@ -118,25 +162,96 @@ def test_late_discovery_cannot_restore_old_token(extension_page, late_source):
         } else {
             window.__messageListeners[0]({action: "REGISTER_DOM_MEDIA", url: oldUrl}, {tab: {id: tabId}}, () => {});
         }
-        let result;
-        window.__messageListeners[0]({action: "GET_TAB_STREAMS", tabId}, {}, r => result = r.streams);
-        return result;
+        return await window.__getStreams(tabId);
     }""", late_source)
     assert len(streams) == 1
     assert streams[0]["url"].endswith("?t=new")
 
 
 def test_response_can_discover_unregistered_stream(extension_page):
-    streams = extension_page.evaluate("""() => {
+    streams = extension_page.evaluate("""async () => {
         const tabId = window.__nextStreamTestTab = (window.__nextStreamTestTab || 100) + 1;
         window.__responseListeners[0]({tabId, url: "https://cdn.example.com/video/stream",
             type: "xmlhttprequest", responseHeaders: [{name: "Content-Type", value: "video/mp4"}]});
-        let result;
-        window.__messageListeners[0]({action: "GET_TAB_STREAMS", tabId}, {}, r => result = r.streams);
-        return result;
+        return await window.__getStreams(tabId);
     }""")
     assert len(streams) == 1
     assert streams[0]["url"] == "https://cdn.example.com/video/stream"
+
+
+def test_streams_survive_background_restart(fresh_worker):
+    first = fresh_worker()
+    session = first.evaluate("""async () => {
+        const tabId = 7;
+        const url = "https://cdn.example.com/video/master.m3u8?t=abc";
+        window.__requestListeners[0]({tabId, url, type: "media", initiator: "https://player.example.com"});
+        window.__sendHeadersListeners[0]({tabId, url, requestHeaders: [
+            {name: "User-Agent", value: "CapturedUA"},
+            {name: "Cookie", value: "session=1"}
+        ]});
+        await window.__getStreams(tabId);
+        return window.__sessionStorage;
+    }""")
+
+    # A new instance has an empty Map and must rebuild it from storage.session.
+    restored = fresh_worker(session).evaluate("() => window.__getStreams(7)")
+    assert [s["url"] for s in restored] == ["https://cdn.example.com/video/master.m3u8?t=abc"]
+    assert restored[0]["headers"] == {"User-Agent": "CapturedUA", "Cookie": "session=1"}
+    assert restored[0]["referer"] == "https://player.example.com"
+
+
+def test_event_during_restore_keeps_both_streams(fresh_worker):
+    seed = {"tabStreams:7": [{"url": "https://cdn.example.com/a/master.m3u8", "type": "hls", "isMaster": True,
+                              "filename": "master.m3u8", "referer": "", "headers": {}, "title": "", "timestamp": 1}]}
+    page = fresh_worker(seed)
+    streams = page.evaluate("""async () => {
+        // Fires synchronously after load, before the session read resolves.
+        window.__requestListeners[0]({tabId: 7, url: "https://cdn.example.com/b/video.mp4", type: "media"});
+        return await window.__getStreams(7);
+    }""")
+    assert {s["url"] for s in streams} == {"https://cdn.example.com/a/master.m3u8", "https://cdn.example.com/b/video.mp4"}
+    assert len(page.evaluate("() => window.__sessionStorage")["tabStreams:7"]) == 2
+
+
+@pytest.mark.parametrize(
+    "event_js",
+    [
+        "window.__tabRemovedListeners[0](tabId, {})",
+        "window.__tabUpdatedListeners[0](tabId, {status: 'loading'})",
+    ],
+    ids=["tab-closed", "tab-navigated"],
+)
+def test_tab_lifecycle_clears_persisted_streams(fresh_worker, event_js):
+    page = fresh_worker()
+    result = page.evaluate(f"""async () => {{
+        const tabId = 9;
+        window.__requestListeners[0]({{tabId, url: "https://cdn.example.com/v/master.m3u8", type: "media"}});
+        await window.__getStreams(tabId);
+        const before = Object.keys(window.__sessionStorage);
+        {event_js};
+        return {{before, streams: await window.__getStreams(tabId), after: Object.keys(window.__sessionStorage)}};
+    }}""")
+    assert result["before"] == ["tabStreams:9"]
+    assert result["streams"] == []
+    assert result["after"] == []
+
+
+def test_repeated_segment_headers_do_not_rewrite_storage(fresh_worker):
+    writes = fresh_worker().evaluate("""async () => {
+        const tabId = 5;
+        const url = "https://cdn.example.com/v/master.m3u8";
+        window.__requestListeners[0]({tabId, url, type: "media"});
+        await window.__getStreams(tabId);
+        let count = 0;
+        const realSet = chrome.storage.session.set;
+        chrome.storage.session.set = obj => { count++; return realSet(obj); };
+        const segment = {tabId, url: "https://cdn.example.com/v/seg1.ts",
+                         requestHeaders: [{name: "User-Agent", value: "UA"}]};
+        for (let i = 0; i < 5; i++) window.__sendHeadersListeners[0](segment);
+        await window.__getStreams(tabId);
+        return count;
+    }""")
+    assert writes == 1
 
 
 def test_captured_language_reaches_download_api(extension_page):

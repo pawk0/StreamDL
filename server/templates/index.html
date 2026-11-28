@@ -196,6 +196,15 @@
               <small class="form-hint">Fallback simultaneous limit for any individual provider/CDN to prevent rate-limiting.</small>
             </div>
 
+            <div class="form-group">
+              <label for="setting-fragment-concurrency">
+                <span>Parallel Fragments per Download</span>
+                <span class="range-val-badge" id="val-fragment-concurrency">1</span>
+              </label>
+              <input type="range" id="setting-fragment-concurrency" min="1" max="16" step="1" value="1">
+              <small class="form-hint">HLS/DASH segments fetched at once for each video. Higher is faster, but some CDNs rate-limit or block bursts of requests.</small>
+            </div>
+
             <div class="providers-section">
               <div class="providers-section-header">
                 <div>
