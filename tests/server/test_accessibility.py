@@ -71,3 +71,6 @@ def test_app_js_dynamic_buttons_have_aria_labels():
 
     # Verify btn-open-file has aria-label
     assert re.search(r'class="[^"]*btn-open-file[^"]*"[^>]*aria-label="Open Video File"', js_content)
+
+    # Verify btn-retry has aria-label
+    assert re.search(r'class="[^"]*btn-retry[^"]*"[^>]*aria-label="Retry download"', js_content)

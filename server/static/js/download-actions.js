@@ -12,7 +12,7 @@ export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilt
   const btnClearCompleted = document.getElementById('btn-clear-completed');
   const btnOpenFolder = document.getElementById('btn-open-folder');
 
-  // Delegated event listener for task cards (cancel, open file, map provider)
+  // Delegated event listener for task cards (clear, pause/resume, retry, cancel, open file, map provider)
   tasksContainer.addEventListener('click', async (e) => {
     const clearBtn = e.target.closest('.btn-clear-task');
     if (clearBtn) {
@@ -44,6 +44,22 @@ export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilt
         showToast(err.message || `Failed to ${action} download`, 'error');
       } finally {
         controlBtn.disabled = false;
+      }
+      return;
+    }
+    const retryBtn = e.target.closest('.btn-retry');
+    if (retryBtn) {
+      retryBtn.disabled = true;
+      try {
+        const res = await fetch(`/api/retry/${encodeURIComponent(retryBtn.dataset.id)}`, { method: 'POST' });
+        const json = await res.json();
+        if (!res.ok || !json.success) throw new Error(apiError(json, 'Failed to retry download'));
+        showToast('Download re-queued', 'info');
+        fetchQueue();
+      } catch (err) {
+        showToast(err.message || 'Failed to retry download', 'error');
+      } finally {
+        retryBtn.disabled = false;
       }
       return;
     }

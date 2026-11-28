@@ -28,6 +28,10 @@ class DuplicateTaskError(ValueError):
 
 
 
+# Tasks that still own (or will own) a worker, a queue slot or a reserved filename.
+LIVE_STATUSES = frozenset({"queued", "downloading", "processing", "pausing", "paused", "resuming"})
+
+
 class DownloadManager:
     """
     Manages the queue, concurrency limits, and thread dispatching for downloads.
@@ -82,6 +86,37 @@ class DownloadManager:
             cls._instance = cls()
         return cls._instance
 
+    def _raise_if_duplicate_locked(self, url: str, title: str | None, exclude_id: str | None = None) -> None:
+        """Reject a task whose sanitized title and URL match a live task (call under the lock)."""
+        norm_url = normalize_url(url)
+        clean_title = sanitize_filename(title) if title else None
+        clean_title_lower = (
+            clean_title.lower()
+            if clean_title and not is_generic_title(clean_title)
+            else None
+        )
+        for existing in self.tasks.values():
+            if existing.id == exclude_id or existing.status not in LIVE_STATUSES:
+                continue
+            ex_clean = sanitize_filename(existing.title) if existing.title else None
+            ex_sanitized = (
+                ex_clean.lower()
+                if ex_clean and not is_generic_title(ex_clean)
+                else None
+            )
+            ex_url = normalize_url(existing.url)
+
+            # Same sanitized name + same url -> reject
+            if clean_title_lower and ex_sanitized and clean_title_lower == ex_sanitized:
+                if norm_url == ex_url:
+                    raise DuplicateTaskError(
+                        f"Task with name '{title}' and URL '{url}' is already queued or downloading"
+                    )
+            elif not clean_title_lower and not ex_sanitized and norm_url == ex_url:
+                raise DuplicateTaskError(
+                    f"Task for '{url}' is already queued or downloading"
+                )
+
     def add_task(
         self,
         url: str,
@@ -93,14 +128,8 @@ class DownloadManager:
         provider_name: str | None = None,
         provider_limit: int | None = None,
     ) -> DownloadTask:
-        norm_url = normalize_url(url)
         clean_title = sanitize_filename(title) if title else None
-        clean_title_lower = (
-            clean_title.lower()
-            if clean_title and not is_generic_title(clean_title)
-            else None
-        )
-        has_title = clean_title_lower is not None
+        has_title = bool(clean_title and not is_generic_title(clean_title))
 
         task_id = str(uuid.uuid4())[:8]
 
@@ -113,27 +142,7 @@ class DownloadManager:
             for tid in dead_ids:
                 del self._reserved_names[tid]
 
-            # Check for duplicate tasks in active states
-            for existing in self.tasks.values():
-                if existing.status in ["queued", "downloading", "processing", "pausing", "paused", "resuming"]:
-                    ex_clean = sanitize_filename(existing.title) if existing.title else None
-                    ex_sanitized = (
-                        ex_clean.lower()
-                        if ex_clean and not is_generic_title(ex_clean)
-                        else None
-                    )
-                    ex_url = normalize_url(existing.url)
-
-                    # Same sanitized name + same url -> reject
-                    if clean_title_lower and ex_sanitized and clean_title_lower == ex_sanitized:
-                        if norm_url == ex_url:
-                            raise DuplicateTaskError(
-                                f"Task with name '{title}' and URL '{url}' is already queued or downloading"
-                            )
-                    elif not clean_title_lower and not ex_sanitized and norm_url == ex_url:
-                        raise DuplicateTaskError(
-                            f"Task for '{url}' is already queued or downloading"
-                        )
+            self._raise_if_duplicate_locked(url, title)
 
             # Compute unique title and register reservation under lock
             final_title = title
@@ -189,6 +198,51 @@ class DownloadManager:
             else:
                 self._start_task_locked(task)
             return True
+
+    def retry_task(self, task_id: str) -> bool:
+        """Re-queue a failed task in place.
+
+        The task keeps its output template and tracked files, so the retry writes to the
+        same filename and yt-dlp can continue from any partial file the failed run left.
+        Raises DuplicateTaskError if an equivalent task or the same filename is now live.
+        """
+        with self._lock:
+            task = self.tasks.get(task_id)
+            if self._stop_dispatcher or not task or task.status != "failed":
+                return False
+            thread = self._active_threads.get(task_id)
+            if thread and thread.is_alive():
+                # The failed worker has not unwound yet; starting now would overlap it.
+                return False
+            self._raise_if_duplicate_locked(task.url, task.title, exclude_id=task_id)
+
+            clean_title = sanitize_filename(task.title) if task.title else None
+            if clean_title and not is_generic_title(clean_title):
+                reserved = clean_title.lower()
+                if any(
+                    name == reserved and tid != task_id and tid in self.tasks
+                    and self.tasks[tid].status in LIVE_STATUSES
+                    for tid, name in self._reserved_names.items()
+                ):
+                    raise DuplicateTaskError(
+                        f"Another task is already downloading to '{clean_title}'"
+                    )
+                self._reserved_names[task_id] = reserved
+
+            task.status = "queued"
+            task.error_message = None
+            task.cancel_requested = False
+            task.pause_requested = False
+            task.resume_requested = False
+            task.progress = 0.0
+            task.speed = "0 B/s"
+            task.speed_raw = 0
+            task.eta = "--:--"
+            task.started_at = None
+            task.completed_at = None
+        self._wake.set()
+        logger.info("Task %s re-queued for retry", task_id)
+        return True
 
     def _start_task_locked(self, task: DownloadTask) -> None:
         """Start under the manager lock; explicit resumes bypass queue limits."""

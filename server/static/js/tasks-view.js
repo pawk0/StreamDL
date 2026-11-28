@@ -186,6 +186,10 @@ export function createTasksView() {
         actionButtons = `<button class="btn btn-secondary btn-sm btn-resume" data-id="${escapeHtml(task.id)}" aria-label="Resume download">Resume</button>` + actionButtons;
       }
 
+      if (task.status === 'failed') {
+        actionButtons += `<button class="btn btn-secondary btn-sm btn-retry" data-id="${escapeHtml(task.id)}" title="Retry download" aria-label="Retry download">Retry</button>`;
+      }
+
       if (['completed', 'failed', 'cancelled'].includes(task.status)) {
         actionButtons += `<button class="btn btn-ghost btn-sm btn-clear-task" data-id="${escapeHtml(task.id)}" title="Clear task from list" aria-label="Clear task">Clear</button>`;
       }

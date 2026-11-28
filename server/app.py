@@ -195,6 +195,25 @@ def resume_task(task_id: str, manager: Manager):
 
 
 @router.post(
+    "/api/retry/{task_id}",
+    response_model=ActionResponse,
+    response_model_exclude_unset=True,
+    responses={409: {"model": DomainError}},
+)
+def retry_task(task_id: str, manager: Manager):
+    try:
+        retried = manager.retry_task(task_id)
+    except DuplicateTaskError as e:
+        return JSONResponse({"success": False, "error": str(e)}, status_code=409)
+    if retried:
+        return {"success": True, "task": manager.get_task(task_id)}
+    return JSONResponse(
+        {"success": False, "error": "Task not found or has not failed"},
+        status_code=409,
+    )
+
+
+@router.post(
     "/api/clear", response_model=ActionResponse, response_model_exclude_unset=True
 )
 def clear_tasks(manager: Manager):

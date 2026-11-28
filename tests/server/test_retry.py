@@ -1,0 +1,147 @@
+import threading
+import time
+
+import pytest
+
+from server.task import DownloadTask
+
+
+def wait_until(predicate):
+    deadline = time.monotonic() + 5
+    while not predicate():
+        assert time.monotonic() < deadline, "Worker did not reach expected state"
+        time.sleep(0.01)
+
+
+def test_retry_requeues_failed_task_in_place(client, manager, monkeypatch, isolated_env):
+    partial = isolated_env["download_dir"] / "Retry Me.mp4.part"
+    runs = []
+
+    def execute(task):
+        runs.append((task.output_template, task.error_message, task.started_at))
+        task.started_at = time.time()
+        if len(runs) == 1:
+            task.output_template = str(isolated_env["download_dir"] / "Retry Me.%(ext)s")
+            partial.write_bytes(b"partial")
+            task.tracked_files.add(str(partial))
+            task.progress = 42.0
+            task.status = "failed"
+            task.error_message = "connection reset"
+        else:
+            task.status = "completed"
+            task.progress = 100.0
+        task.completed_at = time.time()
+
+    monkeypatch.setattr("server.downloader.execute_download", execute)
+    task = manager.add_task("https://example.com/retry.mp4", title="Retry Me")
+    wait_until(lambda: task.status == "failed" and task.id not in manager._active_threads)
+    assert task.id not in manager._reserved_names
+    first_template = task.output_template
+
+    response = client.post(f"/api/retry/{task.id}")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["success"] is True
+    assert body["task"]["id"] == task.id
+
+    wait_until(lambda: task.status == "completed")
+    assert len(runs) == 2
+    # The second run starts clean but writes to the same name next to the partial file.
+    assert runs[1] == (first_template, None, None)
+    assert partial.exists()
+    assert task.error_message is None
+    assert task.progress == 100.0
+    assert task.completed_at is not None
+    assert manager.task_order.count(task.id) == 1
+    assert client.post(f"/api/retry/{task.id}").status_code == 409
+
+
+@pytest.mark.manual_dispatch
+def test_retry_waits_for_a_free_slot(manager):
+    task = DownloadTask("failed", "https://example.com/a.mp4", title="My Clip")
+    task.status = "failed"
+    task.error_message = "boom"
+    task.completed_at = time.time()
+    manager.tasks[task.id] = task
+    manager.task_order.append(task.id)
+
+    assert manager.retry_task(task.id)
+    assert task.to_dict()["status"] == "queued"
+    assert task.completed_at is None
+    assert manager._reserved_names[task.id] == "my clip"
+    assert task.id not in manager._active_threads
+
+
+@pytest.mark.parametrize(
+    "status", ["queued", "downloading", "processing", "paused", "completed", "cancelled"]
+)
+@pytest.mark.manual_dispatch
+def test_retry_rejects_tasks_that_have_not_failed(client, manager, status):
+    task = DownloadTask("target", "https://example.com/a.mp4")
+    task.status = status
+    manager.tasks[task.id] = task
+    response = client.post(f"/api/retry/{task.id}")
+    assert response.status_code == 409
+    assert response.json()["success"] is False
+    assert task.status == status
+    assert client.post("/api/retry/missing").status_code == 409
+
+
+@pytest.mark.parametrize("conflict", ["same-task", "same-filename"])
+@pytest.mark.manual_dispatch
+def test_retry_rejects_live_duplicates(client, manager, conflict):
+    failed = DownloadTask("failed", "https://example.com/a.mp4", title="My Clip")
+    failed.status = "failed"
+    failed.error_message = "boom"
+    manager.tasks[failed.id] = failed
+    manager.task_order.append(failed.id)
+    if conflict == "same-task":
+        manager.add_task(failed.url, title=failed.title)
+    else:
+        other = DownloadTask("other", "https://example.com/b.mp4", title="Other")
+        manager.tasks[other.id] = other
+        manager._reserved_names[other.id] = "my clip"
+
+    response = client.post(f"/api/retry/{failed.id}")
+    assert response.status_code == 409
+    assert "already" in response.json()["error"]
+    assert failed.status == "failed"
+    assert failed.error_message == "boom"
+    assert failed.id not in manager._reserved_names
+
+
+def test_retry_waits_for_failed_worker_to_unwind(manager, monkeypatch):
+    failed = threading.Event()
+    release = threading.Event()
+    runs = []
+
+    def execute(task):
+        runs.append(task.id)
+        if len(runs) == 1:
+            task.status = "failed"
+            failed.set()
+            assert release.wait(5)
+        else:
+            task.status = "completed"
+
+    monkeypatch.setattr("server.downloader.execute_download", execute)
+    task = manager.add_task("https://example.com/a.mp4")
+    try:
+        assert failed.wait(5)
+        assert not manager.retry_task(task.id)
+        assert task.status == "failed"
+    finally:
+        release.set()
+    wait_until(lambda: task.id not in manager._active_threads)
+    assert manager.retry_task(task.id)
+    wait_until(lambda: task.status == "completed")
+    assert runs == [task.id, task.id]
+
+
+def test_retry_refused_after_shutdown(manager):
+    task = DownloadTask("failed", "https://example.com/a.mp4")
+    task.status = "failed"
+    manager.tasks[task.id] = task
+    manager.stop()
+    assert not manager.retry_task(task.id)
+    assert task.status == "failed"
