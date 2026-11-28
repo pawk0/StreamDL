@@ -1,4 +1,5 @@
 import gc
+import http.cookiejar
 import logging
 import os
 import re
@@ -8,6 +9,7 @@ from collections.abc import Callable
 from typing import Any, cast
 
 import yt_dlp
+from yt_dlp.cookies import LenientSimpleCookie
 
 from server.cleanup import cleanup_task_files, release_file_handles
 from server.config import load_settings, match_provider
@@ -56,6 +58,44 @@ MAX_RETRY_SLEEP_SECONDS = 30.0
 def retry_backoff(n: int) -> float:
     """Exponential backoff for the n-th (0-based) retry, capped at MAX_RETRY_SLEEP_SECONDS."""
     return min(float(2 ** n), MAX_RETRY_SLEEP_SECONDS)
+
+
+def get_cookie_header(headers: dict[str, str] | None) -> str | None:
+    """Return the captured Cookie header value, matching the name case-insensitively."""
+    for name, value in (headers or {}).items():
+        if name.lower() == "cookie" and value:
+            return value
+    return None
+
+
+def scope_cookie_header(cookiejar: http.cookiejar.CookieJar, cookie_header: str | None, url: str) -> int:
+    """
+    Load a captured Cookie header into yt-dlp's cookie jar, scoped to the download URL's host.
+
+    yt-dlp deprecates cookies passed through ``http_headers`` and logs a warning for each one,
+    then applies the same host scoping itself. Loading the jar directly keeps the cookies on the
+    wire unchanged for that host (and its subdomains) without the deprecation noise.
+    Returns the number of cookies loaded.
+    """
+    if not cookie_header:
+        return 0
+    try:
+        hostname = urllib.parse.urlsplit(url).hostname
+    except ValueError:
+        hostname = None
+    if not hostname:
+        return 0
+
+    count = 0
+    for morsel in LenientSimpleCookie(cookie_header).values():
+        cookiejar.set_cookie(http.cookiejar.Cookie(
+            version=0, name=morsel.key, value=morsel.value, port=None, port_specified=False,
+            domain=f".{hostname}", domain_specified=True, domain_initial_dot=True,
+            path="/", path_specified=False, secure=False, expires=None, discard=True,
+            comment=None, comment_url=None, rest={},
+        ))
+        count += 1
+    return count
 
 
 def build_ydl_options(
@@ -146,7 +186,8 @@ def build_ydl_options(
             elif k_lower == "origin":
                 headers["Origin"] = v
             elif k_lower == "cookie":
-                headers["Cookie"] = v
+                # Loaded into the cookie jar by scope_cookie_header(); yt-dlp deprecates the header.
+                continue
             elif k_lower == "accept-language":
                 headers["Accept-Language"] = v
             else:
@@ -313,6 +354,9 @@ def execute_download(
     def _run_ydl(opts: dict[str, Any]) -> None:
         logger.debug("Task %s effective headers: %s; TLS mode=%s", task.id, summarize_headers(opts["http_headers"]), tls_mode)
         with yt_dlp.YoutubeDL(cast(Any, opts)) as ydl:
+            cookie_header = get_cookie_header(download_headers)
+            if cookie_header:
+                scope_cookie_header(ydl.cookiejar, cookie_header, download_url)
             # First extract info (without re-downloading if we can fetch title/thumbnail)
             try:
                 info = ydl.extract_info(download_url, download=False)
