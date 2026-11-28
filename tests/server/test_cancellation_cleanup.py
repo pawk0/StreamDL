@@ -383,7 +383,7 @@ def test_cleanup_with_tracked_files(tmp_path):
 def test_task_direct_track_and_close_streams(tmp_path):
     """Verify DownloadTask directly tracks open stream descriptors and closes them."""
     test_file = str(tmp_path / "stream.part")
-    f = open(test_file, "wb")  # noqa: SIM115
+    f = open(test_file, "wb")  # noqa: SIM115 - handle must outlive the block so the task can track and close it
     f.write(b"test data")
     f.flush()
 
@@ -411,7 +411,7 @@ def test_cleanup_task_files_with_tracked_stream_bypasses_gc_get_objects(tmp_path
     save_settings({"download_dir": download_dir})
 
     frag_file = os.path.join(download_dir, "Video.mp4.part")
-    f = open(frag_file, "wb")  # noqa: SIM115
+    f = open(frag_file, "wb")  # noqa: SIM115 - handle must stay open until cleanup releases it
     f.write(b"in-flight data")
     f.flush()
 
@@ -443,7 +443,7 @@ def test_remove_file_with_retry_with_task_bypasses_gc_get_objects(tmp_path, monk
     download_dir = str(tmp_path)
     test_file = os.path.join(download_dir, "locked_retry.part")
 
-    f = open(test_file, "wb")  # noqa: SIM115
+    f = open(test_file, "wb")  # noqa: SIM115 - handle stays open to simulate a locked file during retry
     f.write(b"data")
     f.flush()
 

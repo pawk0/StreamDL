@@ -222,7 +222,7 @@ video_dl/
 
 StreamDL includes a comprehensive test suite covering the local FastAPI server, concurrency dispatcher, cancellation cleanup, and the browser extension.
 
-Install the development tooling first with `.\setup.bat --dev` (or `uv sync` followed by `uv run playwright install chromium`), then run the test suite using pytest. The same `uv run` commands work on Windows, macOS and Linux:
+Install the development tooling first with `.\setup.bat --dev` (or `uv sync --locked` followed by `uv run playwright install chromium`), then run the test suite using pytest. The same `uv run` commands work on Windows, macOS and Linux:
 
 ```powershell
 # Run all fast unit and integration tests (500+ tests)

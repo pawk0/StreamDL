@@ -80,3 +80,6 @@ test_downloads*/
 *.xpi
 *.pem
 extension.zip
+
+# Local user settings (written by the server at runtime)
+/settings.json
