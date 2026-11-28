@@ -608,3 +608,51 @@ def test_dashboard_validation_errors_exclude_inputs(browser_context, body, expec
         assert 'secret' not in result
     finally:
         page.close()
+
+
+def test_retry_failed_task_dashboard_control(browser_context):
+    from playwright.sync_api import expect
+
+    page = browser_context.new_page()
+    page.route("https://**/*", lambda route: route.abort())
+    page.add_init_script("""
+        window.__eventSources = [];
+        window.EventSource = class {
+            constructor(url) { this.url = url; this.closed = false; window.__eventSources.push(this); }
+            addEventListener(name, callback) {
+                if (name === 'queue') fetch('/api/queue').then(r => r.json()).then(data => callback({ data: JSON.stringify({ providers: [], ...data }) }));
+            }
+            close() { this.closed = true; }
+        };
+    """)
+    tasks: list[dict[str, object]] = [
+        {"id": "broken", "title": "Broken", "status": "failed", "progress": 40, "error_message": "connection reset"},
+        {"id": "done", "title": "Done", "status": "completed", "progress": 100},
+        {"id": "gone", "title": "Gone", "status": "cancelled", "progress": 10},
+    ]
+    requests = []
+    page.route("**/*", lambda route: route.abort())
+    page.route(f"{BASE_TEST_URL}/", lambda route: route.fulfill(
+        content_type="text/html", body=INDEX_HTML_PATH.read_text(encoding="utf-8")))
+    page.route(f"{BASE_TEST_URL}/static/js/*.js", lambda route: route.fulfill(
+        content_type="application/javascript", body=(APP_JS_PATH.parent / route.request.url.rsplit("/", 1)[-1]).read_text(encoding="utf-8")))
+    page.route(f"{BASE_TEST_URL}/api/queue", lambda route: route.fulfill(json={"tasks": tasks}))
+
+    def retry(route):
+        requests.append((route.request.url, route.request.method))
+        tasks[0] = {"id": "broken", "title": "Broken", "status": "queued", "progress": 0, "error_message": None}
+        route.fulfill(json={"success": True})
+
+    page.route(f"{BASE_TEST_URL}/api/retry/*", retry)
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        expect(page.locator('[data-id="broken"] .task-error-text')).to_be_visible()
+        expect(page.locator('[data-id="done"] .btn-retry')).to_have_count(0)
+        expect(page.locator('[data-id="gone"] .btn-retry')).to_have_count(0)
+        page.get_by_role("button", name="Retry download", exact=True).click()
+        expect(page.locator('[data-id="broken"] .badge-queued')).to_have_text("Queued #1")
+        expect(page.locator('[data-id="broken"] .task-error-text')).to_have_count(0)
+        expect(page.locator('.btn-retry')).to_have_count(0)
+        assert requests == [(f"{BASE_TEST_URL}/api/retry/broken", "POST")]
+    finally:
+        page.close()
