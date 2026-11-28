@@ -3,7 +3,54 @@ if (typeof importScripts === "function") {
   importScripts("utils.js");
 }
 
+// In-memory cache of detected streams. The MV3 background (a service worker in
+// Chrome, an event page in Firefox) is unloaded after ~30s idle, so the cache is
+// mirrored to storage.session and rehydrated on wake. Every handler that reads
+// or writes it must run through whenReady() so it never sees a half-loaded map.
 const streamsByTab = new Map();
+const STREAM_KEY_PREFIX = "tabStreams:";
+const sessionStore =
+  typeof chrome !== "undefined" && chrome.storage && chrome.storage.session ? chrome.storage.session : null;
+
+const streamsReady = sessionStore
+  ? sessionStore
+      .get(null)
+      .then((stored) => {
+        for (const [key, streams] of Object.entries(stored || {})) {
+          if (!key.startsWith(STREAM_KEY_PREFIX) || !Array.isArray(streams)) continue;
+          const tabId = Number(key.slice(STREAM_KEY_PREFIX.length));
+          if (Number.isInteger(tabId) && !streamsByTab.has(tabId)) streamsByTab.set(tabId, streams);
+        }
+      })
+      .catch((err) => console.error("Failed to restore detected streams:", err))
+  : Promise.resolve();
+
+function whenReady(fn) {
+  return streamsReady.then(fn);
+}
+
+function persistTab(tabId) {
+  if (!sessionStore) return;
+  const key = STREAM_KEY_PREFIX + tabId;
+  const streams = streamsByTab.get(tabId);
+  const write = streams && streams.length > 0 ? sessionStore.set({ [key]: streams }) : sessionStore.remove(key);
+  write.catch((err) => console.error("Failed to persist detected streams:", err));
+}
+
+function forgetTab(tabId) {
+  streamsByTab.delete(tabId);
+  persistTab(tabId);
+}
+
+// Merges captured headers into a stream; returns whether anything changed so
+// per-segment requests don't rewrite storage when nothing is new.
+function mergeHeaders(stream, headers) {
+  if (!headers) return false;
+  const current = stream.headers || {};
+  const changed = Object.keys(headers).some((name) => current[name] !== headers[name]);
+  if (changed) stream.headers = { ...current, ...headers };
+  return changed;
+}
 
 function registerStream(tabId, url, typeHint = "", contentType = "", referer = "", pageTitle = "", headers = {}, refreshUrl = true) {
   if (tabId < 0 || !url || !url.startsWith("http")) return;
@@ -17,12 +64,13 @@ function registerStream(tabId, url, typeHint = "", contentType = "", referer = "
   // Check if we already have this exact URL
   const exactIndex = tabStreams.findIndex((s) => s.url === url);
   if (exactIndex !== -1) {
-    if (referer && !tabStreams[exactIndex].referer) {
-      tabStreams[exactIndex].referer = referer;
+    const existing = tabStreams[exactIndex];
+    let changed = mergeHeaders(existing, headers);
+    if (referer && !existing.referer) {
+      existing.referer = referer;
+      changed = true;
     }
-    if (headers && Object.keys(headers).length > 0) {
-      tabStreams[exactIndex].headers = { ...(tabStreams[exactIndex].headers || {}), ...headers };
-    }
+    if (changed) persistTab(tabId);
     return;
   }
 
@@ -72,6 +120,7 @@ function registerStream(tabId, url, typeHint = "", contentType = "", referer = "
   }
 
   streamsByTab.set(tabId, tabStreams);
+  persistTab(tabId);
   updateBadge(tabId, tabStreams.length);
 }
 
@@ -79,12 +128,14 @@ function registerStream(tabId, url, typeHint = "", contentType = "", referer = "
 chrome.webRequest.onBeforeRequest.addListener(
   (details) => {
     if (details.tabId < 0) return;
-    registerStream(
-      details.tabId,
-      details.url,
-      details.type,
-      "",
-      details.initiator || details.originUrl || details.documentUrl || ""
+    whenReady(() =>
+      registerStream(
+        details.tabId,
+        details.url,
+        details.type,
+        "",
+        details.initiator || details.originUrl || details.documentUrl || ""
+      )
     );
   },
   {
@@ -97,12 +148,14 @@ chrome.webRequest.onBeforeRequest.addListener(
 chrome.webRequest.onBeforeRequest.addListener(
   (details) => {
     if (details.tabId < 0) return;
-    registerStream(
-      details.tabId,
-      details.url,
-      details.type,
-      "",
-      details.initiator || details.originUrl || details.documentUrl || ""
+    whenReady(() =>
+      registerStream(
+        details.tabId,
+        details.url,
+        details.type,
+        "",
+        details.initiator || details.originUrl || details.documentUrl || ""
+      )
     );
   },
   {
@@ -142,15 +195,17 @@ chrome.webRequest.onHeadersReceived.addListener(
       contentType.includes("application/x-mpegurl") ||
       contentType.includes("application/dash+xml")
     ) {
-      registerStream(
-        details.tabId,
-        details.url,
-        details.type,
-        contentType,
-        details.initiator || details.originUrl || details.documentUrl || "",
-        "",
-        {},
-        false
+      whenReady(() =>
+        registerStream(
+          details.tabId,
+          details.url,
+          details.type,
+          contentType,
+          details.initiator || details.originUrl || details.documentUrl || "",
+          "",
+          {},
+          false
+        )
       );
     }
   },
@@ -178,18 +233,23 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
     const captured = extractHeaders(details.requestHeaders);
     if (Object.keys(captured).length === 0) return;
 
-    const tabStreams = streamsByTab.get(details.tabId);
-    if (!tabStreams) return;
+    whenReady(() => {
+      const tabStreams = streamsByTab.get(details.tabId);
+      if (!tabStreams) return;
 
-    const baseKey = getStreamKey(details.url);
-    for (const s of tabStreams) {
-      if (s.url === details.url || getStreamKey(s.url) === baseKey) {
-        s.headers = { ...(s.headers || {}), ...captured };
-        if (captured["Referer"] && !s.referer) {
-          s.referer = captured["Referer"];
+      const baseKey = getStreamKey(details.url);
+      let changed = false;
+      for (const s of tabStreams) {
+        if (s.url === details.url || getStreamKey(s.url) === baseKey) {
+          if (mergeHeaders(s, captured)) changed = true;
+          if (captured["Referer"] && !s.referer) {
+            s.referer = captured["Referer"];
+            changed = true;
+          }
         }
       }
-    }
+      if (changed) persistTab(details.tabId);
+    });
   },
   {
     urls: ["<all_urls>"]
@@ -211,12 +271,12 @@ function updateBadge(tabId, count) {
 
 // Clean up streams when tab is closed or navigated
 chrome.tabs.onRemoved.addListener((tabId) => {
-  streamsByTab.delete(tabId);
+  whenReady(() => forgetTab(tabId));
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === "loading") {
-    streamsByTab.delete(tabId);
+    whenReady(() => forgetTab(tabId));
     updateBadge(tabId, 0);
   }
 });
@@ -237,6 +297,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 
     let streamHeaders = {};
     if (tab && tab.id) {
+      await streamsReady;
       const tabStreams = streamsByTab.get(tab.id) || [];
       const matched = tabStreams.find((s) => s.url === targetUrl);
       if (matched && matched.headers) {
@@ -257,8 +318,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.action === "GET_TAB_STREAMS") {
     const tabId = message.tabId;
-    const streams = streamsByTab.get(tabId) || [];
-    sendResponse({ streams });
+    whenReady(() => sendResponse({ streams: streamsByTab.get(tabId) || [] }));
     return true;
   } else if (message.action === "SEND_DOWNLOAD") {
     sendDownloadRequest(message.payload)
@@ -268,15 +328,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   } else if (message.action === "REGISTER_DOM_MEDIA") {
     const tabId = sender.tab ? sender.tab.id : null;
     if (tabId) {
-      registerStream(
-        tabId,
-        message.url,
-        "media",
-        "",
-        message.referer || (sender.tab ? sender.tab.url : ""),
-        message.title || "",
-        {},
-        false
+      whenReady(() =>
+        registerStream(
+          tabId,
+          message.url,
+          "media",
+          "",
+          message.referer || (sender.tab ? sender.tab.url : ""),
+          message.title || "",
+          {},
+          false
+        )
       );
     }
   }
