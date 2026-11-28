@@ -15,7 +15,12 @@ from yt_dlp.networking.exceptions import SSLError, TransportError
 from yt_dlp.utils import ContentTooShortError, DownloadError
 
 from server.cleanup import cleanup_task_files, release_file_handles
-from server.config import clamp_concurrent_fragments, load_settings, match_provider
+from server.config import (
+    clamp_concurrent_fragments,
+    load_settings,
+    match_provider,
+    resolve_fragment_limit,
+)
 from server.diagnostics import (
     YtdlpLogger,
     redact_message,
@@ -403,7 +408,7 @@ def execute_download(
         postprocessor_hook=postprocessor_hook,
         custom_headers=download_headers if download_headers else None,
         tls_mode=tls_mode,
-        concurrent_fragments=settings.get("concurrent_fragment_downloads"),
+        concurrent_fragments=resolve_fragment_limit(settings, task.provider_id),
     )
 
     def _run_ydl(opts: dict[str, Any]) -> None:

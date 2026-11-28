@@ -11,7 +11,9 @@ from server.config import (
     DEFAULT_CONCURRENT_FRAGMENTS,
     DEFAULT_SETTINGS,
     MAX_CONCURRENT_FRAGMENTS,
+    clamp_provider_fragments,
     load_settings,
+    resolve_fragment_limit,
     save_settings,
 )
 from server.engine import build_ydl_options, execute_download
@@ -83,6 +85,80 @@ def test_build_ydl_options_reads_saved_setting_unless_overridden():
     assert _options()["concurrent_fragment_downloads"] == 5
     assert _options(concurrent_fragments=3)["concurrent_fragment_downloads"] == 3
     assert _options(concurrent_fragments=500)["concurrent_fragment_downloads"] == MAX_CONCURRENT_FRAGMENTS
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, None),
+        ("", None),
+        ("  ", None),
+        ("fast", None),
+        (True, None),
+        ([2], None),
+        (3, 3),
+        ("8", 8),
+        (0, 1),
+        (99, MAX_CONCURRENT_FRAGMENTS),
+    ],
+)
+def test_clamp_provider_fragments_treats_blank_as_inherit(value, expected):
+    assert clamp_provider_fragments(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("provider_id", "expected"),
+    [("fast", 8), ("slow", 1), ("inherit", 4), ("unknown.com", 4), (None, 4)],
+)
+def test_resolve_fragment_limit_prefers_provider_value(provider_id, expected):
+    settings = {
+        "concurrent_fragment_downloads": 4,
+        "providers": [
+            {"id": "fast", "patterns": ["*fast*"], "max_fragments": 8},
+            {"id": "slow", "patterns": ["*slow*"], "max_fragments": 1},
+            {"id": "inherit", "patterns": ["*inherit*"], "max_fragments": None},
+        ],
+    }
+    assert resolve_fragment_limit(settings, provider_id) == expected
+
+
+def test_save_settings_stores_provider_fragment_limit():
+    saved = save_settings({
+        "concurrent_fragment_downloads": 2,
+        "providers": [
+            {"name": "Fast", "patterns": ["*fast*"], "max_fragments": 12},
+            {"name": "Huge", "patterns": ["*huge*"], "max_fragments": 500},
+            {"name": "Plain", "patterns": ["*plain*"]},
+        ],
+    })
+    reloaded = load_settings(force_reload=True)
+    assert [p["max_fragments"] for p in saved["providers"]] == [12, MAX_CONCURRENT_FRAGMENTS, None]
+    assert reloaded["providers"] == saved["providers"]
+    assert [resolve_fragment_limit(reloaded, pid) for pid in ("fast", "huge", "plain")] == [12, 16, 2]
+
+
+def test_load_settings_sanitizes_hand_edited_provider_fragments(isolated_env):
+    settings_file = isolated_env["settings_file"]
+    data = json.loads(settings_file.read_text(encoding="utf-8"))
+    data["providers"] = [
+        {"id": "a", "name": "A", "patterns": ["*a*"], "max_fragments": "lots"},
+        {"id": "b", "name": "B", "patterns": ["*b*"], "max_fragments": 64},
+        {"id": "c", "name": "C", "patterns": ["*c*"]},
+    ]
+    settings_file.write_text(json.dumps(data), encoding="utf-8")
+    providers = load_settings(force_reload=True)["providers"]
+    assert [p.get("max_fragments") for p in providers] == [None, MAX_CONCURRENT_FRAGMENTS, None]
+    assert "max_fragments" not in providers[2]
+
+
+@pytest.mark.parametrize(("value", "status"), [(None, 200), (1, 200), (MAX_CONCURRENT_FRAGMENTS, 200), (0, 422), (17, 422)])
+def test_settings_api_validates_provider_fragments(client, value, status):
+    body = {"providers": [{"name": "Example", "patterns": ["*example.com*"], "max_fragments": value}]}
+    response = client.post("/api/settings", json=body)
+    assert response.status_code == status
+    if status == 200:
+        assert response.json()["settings"]["providers"][0]["max_fragments"] == value
+        assert client.get("/api/settings").json()["settings"]["providers"][0]["max_fragments"] == value
 
 
 def _serve_hls(segments, delay):
@@ -233,3 +309,25 @@ def test_native_hls_fetches_fragments_in_parallel(isolated_env, threads):
     assert (directory / "Parallel HLS.mp4").read_bytes() == b"".join(segments)
     assert sorted(p.name for p in directory.iterdir()) == ["Parallel HLS.mp4"]
     assert (peak() == 1) if threads == 1 else (1 < peak() <= threads)
+
+
+@pytest.mark.parametrize(("global_threads", "provider_threads"), [(1, 4), (4, 1)])
+def test_provider_fragment_limit_overrides_global_setting(isolated_env, global_threads, provider_threads):
+    segments = [bytes([index]) * 188 * 20 for index in range(12)]
+    save_settings({
+        "concurrent_fragment_downloads": global_threads,
+        "providers": [{"name": "Loopback", "patterns": ["127.0.0.1"], "max_fragments": provider_threads}],
+    })
+    directory = isolated_env["download_dir"]
+    server, peak = _serve_hls(segments, delay=lambda index: 0.05)
+    try:
+        task = DownloadTask("frag-provider", f"http://127.0.0.1:{server.server_port}/index.m3u8", title="Provider HLS")
+        execute_download(task, str(directory), resolver=lambda *_: None)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert task.provider_id == "loopback"
+    assert task.status == "completed", task.error_message
+    assert (directory / "Provider HLS.mp4").read_bytes() == b"".join(segments)
+    assert (peak() == 1) if provider_threads == 1 else (1 < peak() <= provider_threads)

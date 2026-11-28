@@ -56,6 +56,8 @@ class Provider(BaseModel):
     name: str
     patterns: str | list[str] = Field(default_factory=list)
     max_concurrent: int | None = Field(default=None, ge=1, le=10)
+    # Parallel fragment requests for this provider; None inherits concurrent_fragment_downloads.
+    max_fragments: int | None = Field(default=None, ge=MIN_CONCURRENT_FRAGMENTS, le=MAX_CONCURRENT_FRAGMENTS)
 
 
 class SettingsPatch(BaseModel):
@@ -125,6 +127,7 @@ class ProviderResponse(BaseModel):
     name: str
     patterns: list[str]
     max_concurrent: int | None = None
+    max_fragments: int | None = None
 
 
 class SettingsResponse(BaseModel):

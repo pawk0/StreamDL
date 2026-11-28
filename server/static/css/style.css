@@ -882,7 +882,8 @@ select option {
   font-family: 'JetBrains Mono', monospace;
 }
 
-.provider-limit-input {
+.provider-limit-input,
+.provider-fragments-input {
   width: 100%;
   box-sizing: border-box;
   text-align: center;
@@ -894,6 +895,25 @@ select option {
   font-size: 0.86rem;
   font-family: 'JetBrains Mono', monospace;
   font-weight: 700;
+}
+
+@media (max-width: 480px) {
+  .provider-card-header {
+    flex-wrap: wrap;
+  }
+
+  .provider-field.flex-grow {
+    flex-basis: 100%;
+  }
+
+  .provider-field.full-width .provider-field-label {
+    white-space: normal;
+  }
+}
+
+.provider-fragments-input::placeholder {
+  color: var(--text-dim);
+  font-weight: 400;
 }
 
 .btn-remove-provider {
