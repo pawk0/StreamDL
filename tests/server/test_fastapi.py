@@ -4,7 +4,7 @@ import socket
 import threading
 import time
 
-import httpx
+import httpx2
 import pytest
 import uvicorn
 
@@ -265,7 +265,7 @@ def next_event(lines):
 
 def test_sse_wire_snapshot_change_heartbeat_reconnect(streaming_server):
     base, app, _, _ = streaming_server
-    with httpx.Client(base_url=base, timeout=3) as client:
+    with httpx2.Client(base_url=base, timeout=3) as client:
         expected = client.get("/api/queue").json()
         with client.stream("GET", "/api/events") as response:
             assert response.status_code == 200
@@ -326,7 +326,7 @@ def test_queue_and_sse_accept_estimated_sizes(streaming_server, manager, total_b
         manager.task_order.append(task.id)
 
     base, _, _, _ = streaming_server
-    with httpx.Client(base_url=base, timeout=3) as client:
+    with httpx2.Client(base_url=base, timeout=3) as client:
         response = client.get("/api/queue")
         assert response.status_code == 200
         snapshot = response.json()
@@ -339,7 +339,7 @@ def test_queue_and_sse_accept_estimated_sizes(streaming_server, manager, total_b
 
 def test_uvicorn_shutdown_with_open_stream(streaming_server, caplog):
     base, _, server, thread = streaming_server
-    with httpx.stream("GET", base + "/api/events", timeout=3) as response:
+    with httpx2.stream("GET", base + "/api/events", timeout=3) as response:
         assert "event: queue" in next_event(response.iter_lines())
         server.should_exit = True
         thread.join(6)

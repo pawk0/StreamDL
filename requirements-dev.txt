@@ -2,6 +2,7 @@
 -r requirements.txt
 types-yt-dlp
 pytest>=8.0.0
+httpx2>=2.0
 playwright>=1.40
 ruff>=0.8
 pyrefly>=0.40
