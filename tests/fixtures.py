@@ -46,7 +46,10 @@ def isolated_env(tmp_path, monkeypatch, request):
             while not task.pause_requested and not task.cancel_requested:
                 time.sleep(0.01)
         monkeypatch.setattr("server.downloader.execute_download", local_download)
-    if not manual_dispatch:
+    if manual_dispatch:
+        # Also covers the app lifespan (client fixture), which calls manager.start() itself.
+        monkeypatch.setattr(manager, "start", lambda: None)
+    else:
         manager.start()
 
     yield {
