@@ -1,0 +1,52 @@
+name: Latest yt-dlp
+
+# setup.bat upgrades yt-dlp past the version in uv.lock, so users run a newer
+# yt-dlp than CI does. This catches breakage from new yt-dlp releases (and,
+# in the live job, from sites changing) before users hit it.
+
+on:
+  schedule:
+    - cron: "17 4 * * 1" # Mondays 04:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests with latest yt-dlp
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          playwright: "true"
+      - name: Upgrade yt-dlp (as setup.bat does)
+        run: uv pip install --upgrade yt-dlp
+      - name: Show yt-dlp version
+        run: uv run --no-sync yt-dlp --version
+      # --no-sync keeps uv from reverting yt-dlp to the locked version.
+      - name: Pytest
+        run: uv run --no-sync pytest -ra
+
+  live:
+    name: Live network tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Depends on external sites, so it reports problems without failing the run.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      # Real HLS downloads are remuxed to mp4, which needs ffmpeg.
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Upgrade yt-dlp (as setup.bat does)
+        run: uv pip install --upgrade yt-dlp
+      - name: Pytest (live)
+        run: uv run --no-sync pytest -m live -ra
