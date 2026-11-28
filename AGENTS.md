@@ -33,5 +33,5 @@
 ## Git Commit Standards
 - Structure all commit messages using **Conventional Commits**:
   - Format: `<type>(<optional-scope>): <concise-description>`
-  - Types: `fix`, `feat`, `refactor`, `test`, `chore`, `docs`, `perf`, `style`.
+  - Types: `fix`, `feat`, `refactor`, `test`, `chore`, `docs`, `perf`, `style`, `build`.
   - Body: Use bullet points detailing key structural changes, modernized patterns, or newly added configurations.
