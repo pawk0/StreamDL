@@ -8,6 +8,12 @@ inputs:
   playwright:
     description: Install Playwright's Chromium (needed by the browser-driven tests).
     default: "false"
+  save-cache:
+    description: >-
+      Save the uv cache after the run. Jobs in one workflow run that install the
+      same locked dependencies share a cache key, so only one of them should save;
+      the others fail to reserve the key and log a warning.
+    default: "true"
 
 runs:
   using: composite
@@ -17,6 +23,7 @@ runs:
         python-version: ${{ inputs.python-version }}
         enable-cache: true
         cache-dependency-glob: uv.lock
+        save-cache: ${{ inputs.save-cache }}
 
     - name: Install locked dependencies
       shell: bash
