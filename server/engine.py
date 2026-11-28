@@ -3,6 +3,7 @@ import http.cookiejar
 import logging
 import os
 import re
+import threading
 import time
 import urllib.parse
 from collections.abc import Callable
@@ -307,65 +308,83 @@ def execute_download(
         if task.pause_requested:
             raise DownloadPausedError("Download paused by user.")
 
-    # Highest byte count seen per stream file. Separate video/audio downloads each report
-    # their own counter, so progress is only comparable within the same file.
+    # Highest byte count and percentage seen per stream file. Separate video/audio downloads
+    # each report their own counters, so progress is only comparable within the same file.
     stream_high_water: dict[str, int] = {}
+    stream_progress: dict[str, float] = {}
     progress_events = 0
+    # With concurrent_fragment_downloads > 1 yt-dlp calls this hook from every fragment
+    # worker at once, all sharing one mutable state dict.
+    progress_lock = threading.Lock()
+
+    def report_progress(d: dict[str, Any], stream_key: str | None) -> None:
+        nonlocal progress_events
+        task.status = "downloading"
+        downloaded = d.get("downloaded_bytes") or 0
+        total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+        speed = d.get("speed") or 0
+        eta = d.get("eta")
+
+        # Handle HLS fragments progress if byte count isn't available
+        frag_index = d.get("fragment_index")
+        frag_count = d.get("fragment_count")
+
+        progress: float | None = None
+        if total > 0:
+            progress = round((downloaded / total) * 100, 1)
+            task.total_bytes = total
+        elif frag_count and frag_count > 0:
+            progress = round(((frag_index or 0) / frag_count) * 100, 1)
+        elif "_percent_str" in d:
+            try:
+                progress = float(re.sub(r'[^\d.]', '', d["_percent_str"]))
+            except (ValueError, TypeError) as e:
+                logger.debug(f"Failed to parse percent string {d.get('_percent_str')}: {e}")
+
+        if stream_key:
+            if downloaded > stream_high_water.get(stream_key, 0):
+                stream_high_water[stream_key] = downloaded
+                progress_events += 1
+            downloaded = stream_high_water.get(stream_key, downloaded)
+            # yt-dlp re-estimates fragmented totals as fragments land (faster with parallel
+            # fragments), so a raw ratio can dip; the bar only moves forward within a file.
+            if progress is not None:
+                progress = max(progress, stream_progress.get(stream_key, 0.0))
+                stream_progress[stream_key] = progress
+
+        if progress is not None:
+            task.progress = min(progress, 100.0)
+        task.downloaded_bytes = downloaded
+        task.speed_raw = speed
+        task.speed = f"{format_bytes(speed)}/s" if speed else "Calculating..."
+        task.eta = format_eta(eta)
 
     def progress_hook(d):
-        nonlocal progress_events
+        # Snapshot first: other fragment threads keep mutating yt-dlp's shared dict.
+        d = dict(d)
         status = d.get("status")
         fn = d.get("filename")
         tmpfn = d.get("tmpfilename")
-        if fn:
-            task.tracked_files.add(os.path.abspath(fn))
-            if not task.filename:
-                task.filepath = os.path.abspath(fn)
-                task.filename = os.path.basename(fn)
-        if tmpfn:
-            task.tracked_files.add(os.path.abspath(tmpfn))
-
-        check_interruption()
-        if status == "downloading":
-            task.status = "downloading"
-            downloaded = d.get("downloaded_bytes") or 0
-            total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
-            speed = d.get("speed") or 0
-            eta = d.get("eta")
-
-            # Handle HLS fragments progress if byte count isn't available
-            frag_index = d.get("fragment_index")
-            frag_count = d.get("fragment_count")
-
-            if total > 0:
-                task.progress = round((downloaded / total) * 100, 1)
-                task.total_bytes = total
-            elif frag_count and frag_count > 0:
-                task.progress = round((frag_index / frag_count) * 100, 1)
-            elif "_percent_str" in d:
-                try:
-                    clean_str = re.sub(r'[^\d.]', '', d["_percent_str"])
-                    task.progress = float(clean_str)
-                except (ValueError, TypeError) as e:
-                    logger.debug(f"Failed to parse percent string {d.get('_percent_str')}: {e}")
-
-            task.downloaded_bytes = downloaded
-            stream_key = tmpfn or fn
-            if stream_key and downloaded > stream_high_water.get(stream_key, 0):
-                stream_high_water[stream_key] = downloaded
-                progress_events += 1
-            task.speed_raw = speed
-            task.speed = f"{format_bytes(speed)}/s" if speed else "Calculating..."
-            task.eta = format_eta(eta)
-
-        elif status == "finished":
-            task.status = "processing"
-            task.progress = 100.0
-            task.speed = "Finalizing..."
-            task.eta = "00:00"
+        with progress_lock:
             if fn:
-                task.filepath = os.path.abspath(fn)
-                task.filename = os.path.basename(fn)
+                task.tracked_files.add(os.path.abspath(fn))
+                if not task.filename:
+                    task.filepath = os.path.abspath(fn)
+                    task.filename = os.path.basename(fn)
+            if tmpfn:
+                task.tracked_files.add(os.path.abspath(tmpfn))
+
+            check_interruption()
+            if status == "downloading":
+                report_progress(d, tmpfn or fn)
+            elif status == "finished":
+                task.status = "processing"
+                task.progress = 100.0
+                task.speed = "Finalizing..."
+                task.eta = "00:00"
+                if fn:
+                    task.filepath = os.path.abspath(fn)
+                    task.filename = os.path.basename(fn)
 
     def postprocessor_hook(d):
         fn = d.get("filepath")

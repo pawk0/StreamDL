@@ -2,9 +2,11 @@ import json
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import ClassVar
 
 import pytest
 
+from server import engine
 from server.config import (
     DEFAULT_CONCURRENT_FRAGMENTS,
     DEFAULT_SETTINGS,
@@ -83,51 +85,151 @@ def test_build_ydl_options_reads_saved_setting_unless_overridden():
     assert _options(concurrent_fragments=500)["concurrent_fragment_downloads"] == MAX_CONCURRENT_FRAGMENTS
 
 
-@pytest.mark.parametrize("threads", [1, 4])
-def test_native_hls_fetches_fragments_in_parallel(isolated_env, threads):
-    segments = [bytes([index]) * 188 * 20 for index in range(12)]
+def _serve_hls(segments, delay):
+    """Serve a VOD playlist; returns the server plus a function giving peak parallel fragment requests."""
     manifest = (
         "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n"
         + "".join(f"#EXTINF:1,\n{index}.ts\n" for index in range(len(segments)))
         + "#EXT-X-ENDLIST\n"
     ).encode()
     lock = threading.Lock()
-    in_flight = peak = 0
+    counts = {"in_flight": 0, "peak": 0}
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            nonlocal in_flight, peak
             if self.path.endswith(".m3u8"):
                 body = manifest
             else:
-                body = segments[int(self.path.strip("/").removesuffix(".ts"))]
+                index = int(self.path.strip("/").removesuffix(".ts"))
+                body = segments[index]
                 with lock:
-                    in_flight += 1
-                    peak = max(peak, in_flight)
-                time.sleep(0.05)
+                    counts["in_flight"] += 1
+                    counts["peak"] = max(counts["peak"], counts["in_flight"])
+                time.sleep(delay(index))
                 with lock:
-                    in_flight -= 1
+                    counts["in_flight"] -= 1
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            # Chunked writes make yt-dlp report progress mid-fragment, as with a real CDN.
+            for offset in range(0, len(body), 16384):
+                self.wfile.write(body[offset:offset + 16384])
 
         def log_message(self, format, *args):
             pass
 
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    return server, lambda: counts["peak"]
+
+
+def test_parallel_fragment_progress_never_moves_backwards(isolated_env, monkeypatch):
+    # Uneven segment sizes and finish times make yt-dlp's running size estimate swing.
+    segments = [bytes([index]) * 188 * (150 if index % 3 else 900) for index in range(40)]
+    save_settings({"concurrent_fragment_downloads": 4})
+    directory = isolated_env["download_dir"]
+    server, peak = _serve_hls(segments, delay=lambda index: 0.005 * (index % 5))
+    task = DownloadTask("frag-progress", f"http://127.0.0.1:{server.server_port}/index.m3u8", title="Progress HLS")
+    seen: list[tuple[float, int]] = []
+    hook_threads: set[int] = set()
+    build = engine.build_ydl_options
+
+    def recording_options(**kwargs):
+        opts = build(**kwargs)
+        hook = opts["progress_hooks"][0]
+
+        def record(data):
+            hook(data)
+            seen.append((task.progress, task.downloaded_bytes))
+            hook_threads.add(threading.get_ident())
+
+        opts["progress_hooks"] = [record]
+        return opts
+
+    monkeypatch.setattr(engine, "build_ydl_options", recording_options)
+    try:
+        execute_download(task, str(directory), resolver=lambda *_: None)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    progress = [value for value, _ in seen]
+    assert task.status == "completed", task.error_message
+    assert (directory / "Progress HLS.mp4").read_bytes() == b"".join(segments)
+    assert peak() > 1
+    assert len(hook_threads) > 1
+    assert len(set(progress)) > 10
+    assert progress == sorted(progress)
+    assert [count for _, count in seen] == sorted(count for _, count in seen)
+    assert all(0 <= value <= 100 for value in progress)
+    assert progress[-1] == 100
+
+
+class EstimateYDL:
+    """Fake YoutubeDL replaying (stream, downloaded, estimate) events and recording task progress."""
+
+    events: ClassVar[tuple[tuple[str, int, int], ...]] = ()
+    task: ClassVar[DownloadTask]
+    recorded: ClassVar[list[float]] = []
+
+    def __init__(self, opts):
+        self.opts = opts
+        self.params = opts
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def extract_info(self, url, download=True):
+        if not download:
+            return None
+        hook = self.opts["progress_hooks"][0]
+        for stream, downloaded, estimate in self.events:
+            hook({"status": "downloading", "tmpfilename": stream,
+                  "downloaded_bytes": downloaded, "total_bytes_estimate": estimate})
+            EstimateYDL.recorded.append(EstimateYDL.task.progress)
+        return {}
+
+
+def test_progress_floor_is_per_stream(monkeypatch, tmp_path):
+    video, audio = str(tmp_path / "v.f137.mp4.part"), str(tmp_path / "v.f140.m4a.part")
+    task = DownloadTask("per-stream", "https://example.com/v.m3u8", title="Split Streams")
+    monkeypatch.setattr(EstimateYDL, "task", task, raising=False)
+    monkeypatch.setattr(EstimateYDL, "recorded", [])
+    monkeypatch.setattr(EstimateYDL, "events", (
+        (video, 100, 1000),
+        (video, 300, 1500),
+        (video, 320, 2000),  # estimate grows: raw 16% must not undo the 20% shown
+        (video, 1000, 1000),
+        (audio, 50, 500),  # a new stream legitimately starts over
+        (audio, 60, 1000),
+        (audio, 700, 650),  # overshooting estimate is capped
+    ))
+    monkeypatch.setattr(engine.yt_dlp, "YoutubeDL", EstimateYDL)
+
+    execute_download(task, str(tmp_path), resolver=lambda *_: None)
+
+    assert EstimateYDL.recorded == [10.0, 20.0, 20.0, 100.0, 10.0, 10.0, 100.0]
+    assert task.status == "completed", task.error_message
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_native_hls_fetches_fragments_in_parallel(isolated_env, threads):
+    segments = [bytes([index]) * 188 * 20 for index in range(12)]
     save_settings({"concurrent_fragment_downloads": threads})
     directory = isolated_env["download_dir"]
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-        worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
-        worker.start()
-        try:
-            task = DownloadTask("frag-hls", f"http://127.0.0.1:{server.server_port}/index.m3u8", title="Parallel HLS")
-            execute_download(task, str(directory), resolver=lambda *_: None)
-        finally:
-            server.shutdown()
+    server, peak = _serve_hls(segments, delay=lambda index: 0.05)
+    try:
+        task = DownloadTask("frag-hls", f"http://127.0.0.1:{server.server_port}/index.m3u8", title="Parallel HLS")
+        execute_download(task, str(directory), resolver=lambda *_: None)
+    finally:
+        server.shutdown()
+        server.server_close()
 
     assert task.status == "completed", task.error_message
     assert task.progress == 100
     assert (directory / "Parallel HLS.mp4").read_bytes() == b"".join(segments)
     assert sorted(p.name for p in directory.iterdir()) == ["Parallel HLS.mp4"]
-    assert (peak == 1) if threads == 1 else (1 < peak <= threads)
+    assert (peak() == 1) if threads == 1 else (1 < peak() <= threads)
