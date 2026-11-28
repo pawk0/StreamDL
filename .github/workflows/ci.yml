@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: Lint and type check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Ruff
+        run: uv run --no-sync ruff check --output-format=github .
+      - name: Pyrefly
+        run: uv run --no-sync pyrefly check
+
+  lockfile:
+    name: Lockfile and requirements in sync
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+      - name: Check uv.lock matches pyproject.toml
+        run: uv lock --check
+      # Same commands as AGENTS.md: the exported header records the command line,
+      # so any change to the flags shows up as drift.
+      - name: Check exported requirements match uv.lock
+        run: |
+          uv export --no-dev --no-hashes -o requirements.txt
+          uv export --no-hashes -o requirements-dev.txt
+          if ! git diff --exit-code -- requirements.txt requirements-dev.txt; then
+            echo "::error::requirements*.txt are out of date with uv.lock. Run:"
+            echo "::error::uv export --no-dev --no-hashes -o requirements.txt && uv export --no-hashes -o requirements-dev.txt"
+            exit 1
+          fi
+
+  test:
+    name: Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          playwright: "true"
+      - name: Pytest
+        run: uv run --no-sync pytest -ra
