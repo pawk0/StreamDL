@@ -47,6 +47,16 @@ DEFAULT_HTTP_HEADERS: dict[str, str] = {
     "Sec-Fetch-Site": "cross-site",
 }
 
+# yt-dlp's CLI defaults to 10 retries, but the embedded API defaults to 0, so a
+# single dropped connection would abort a large download instead of resuming it.
+DOWNLOAD_RETRIES = 10
+MAX_RETRY_SLEEP_SECONDS = 30.0
+
+
+def retry_backoff(n: int) -> float:
+    """Exponential backoff for the n-th (0-based) retry, capped at MAX_RETRY_SLEEP_SECONDS."""
+    return min(float(2 ** n), MAX_RETRY_SLEEP_SECONDS)
+
 
 def build_ydl_options(
     task: DownloadTask,
@@ -82,6 +92,11 @@ def build_ydl_options(
         "nocheckcertificate": nocheckcertificate,
         "overwrites": False,
         "continuedl": True,
+        # Truncated responses resume from the .part file via a Range request.
+        "retries": DOWNLOAD_RETRIES,
+        "fragment_retries": DOWNLOAD_RETRIES,
+        "file_access_retries": 3,
+        "retry_sleep_functions": {"http": retry_backoff, "fragment": retry_backoff},
     }
     verbose = os.environ.get("VIDEO_DL_DEBUG", "").lower() in {"1", "true", "yes"}
     ydl_opts["logger"] = YtdlpLogger(task.id)
