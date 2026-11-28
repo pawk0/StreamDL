@@ -10,6 +10,8 @@ from typing import Any, cast
 
 import yt_dlp
 from yt_dlp.cookies import LenientSimpleCookie
+from yt_dlp.networking.exceptions import SSLError, TransportError
+from yt_dlp.utils import ContentTooShortError, DownloadError
 
 from server.cleanup import cleanup_task_files, release_file_handles
 from server.config import load_settings, match_provider
@@ -58,6 +60,23 @@ MAX_RETRY_SLEEP_SECONDS = 30.0
 def retry_backoff(n: int) -> float:
     """Exponential backoff for the n-th (0-based) retry, capped at MAX_RETRY_SLEEP_SECONDS."""
     return min(float(2 ** n), MAX_RETRY_SLEEP_SECONDS)
+
+
+def is_resumable_transfer_error(err: BaseException) -> bool:
+    """True when yt-dlp gave up on a dropped or truncated transfer that a fresh run could resume.
+
+    yt-dlp's retry budget is shared by the whole download and never resets on progress,
+    so servers that drop connections every few hundred KB exhaust it on large files.
+    """
+    if not isinstance(err, DownloadError):
+        return False
+    cause = err.exc_info[1] if err.exc_info else None
+    # TLS failures go straight to the TLS-mode handling instead of another run.
+    if isinstance(cause, SSLError) or is_tls_cert_error(err):
+        return False
+    if isinstance(cause, (ContentTooShortError, TransportError)):
+        return True
+    return "giving up after" in str(err).lower()
 
 
 def get_cookie_header(headers: dict[str, str] | None) -> str | None:
@@ -282,7 +301,13 @@ def execute_download(
         if task.pause_requested:
             raise DownloadPausedError("Download paused by user.")
 
+    # Highest byte count seen per stream file. Separate video/audio downloads each report
+    # their own counter, so progress is only comparable within the same file.
+    stream_high_water: dict[str, int] = {}
+    progress_events = 0
+
     def progress_hook(d):
+        nonlocal progress_events
         status = d.get("status")
         fn = d.get("filename")
         tmpfn = d.get("tmpfilename")
@@ -319,6 +344,10 @@ def execute_download(
                     logger.debug(f"Failed to parse percent string {d.get('_percent_str')}: {e}")
 
             task.downloaded_bytes = downloaded
+            stream_key = tmpfn or fn
+            if stream_key and downloaded > stream_high_water.get(stream_key, 0):
+                stream_high_water[stream_key] = downloaded
+                progress_events += 1
             task.speed_raw = speed
             task.speed = f"{format_bytes(speed)}/s" if speed else "Calculating..."
             task.eta = format_eta(eta)
@@ -436,10 +465,34 @@ def execute_download(
                             task.filepath = os.path.abspath(req_fn)
                             task.filename = os.path.basename(req_fn)
 
+    def _run_ydl_resuming(opts: dict[str, Any]) -> None:
+        """Re-run yt-dlp after retry exhaustion as long as the previous run made progress.
+
+        Each run resumes from the .part file (continuedl), so a flaky server only fails
+        the task once a whole run of retries passes without receiving any new bytes.
+        """
+        while True:
+            events_before = progress_events
+            try:
+                _run_ydl(opts)
+                return
+            except Exception as err:
+                if task.cancel_requested or task.pause_requested or not is_resumable_transfer_error(err):
+                    raise
+                # A run made progress if any stream file grew past its previous high-water mark.
+                if progress_events == events_before:
+                    raise
+                logger.warning(
+                    "Task %s exhausted retries after receiving new data; resuming: %s",
+                    # yt-dlp error text embeds "\r", which would overwrite this console line.
+                    task.id, " ".join(redact_message(str(err)).split()),
+                )
+            check_interruption()
+
     try:
         try:
             check_interruption()
-            _run_ydl(ydl_opts)
+            _run_ydl_resuming(ydl_opts)
         except Exception as first_err:
             if task.cancel_requested or task.pause_requested or isinstance(first_err, (DownloadCancelledError, DownloadPausedError)):
                 raise
@@ -456,7 +509,7 @@ def execute_download(
                         )
                         retry_opts = dict(ydl_opts)
                         retry_opts["nocheckcertificate"] = True
-                        _run_ydl(retry_opts)
+                        _run_ydl_resuming(retry_opts)
                     else:
                         raise ValueError(
                             f"SSL_ERROR: SSL Certificate Verification Failed for {download_url} ({first_err}). "
