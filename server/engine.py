@@ -14,7 +14,7 @@ from yt_dlp.networking.exceptions import SSLError, TransportError
 from yt_dlp.utils import ContentTooShortError, DownloadError
 
 from server.cleanup import cleanup_task_files, release_file_handles
-from server.config import load_settings, match_provider
+from server.config import clamp_concurrent_fragments, load_settings, match_provider
 from server.diagnostics import (
     YtdlpLogger,
     redact_message,
@@ -124,8 +124,10 @@ def build_ydl_options(
     postprocessor_hook: Callable[[dict[str, Any]], None],
     custom_headers: dict[str, str] | None = None,
     tls_mode: str | None = None,
+    concurrent_fragments: int | None = None,
 ) -> dict[str, Any]:
-    """Builds yt-dlp configuration options based on task quality, target format, and TLS policy."""
+    """Builds yt-dlp configuration options based on task quality, target format, TLS policy
+    and the number of parallel HLS/DASH fragment requests."""
     clean_base = None
     if task.title and not is_generic_title(task.title):
         clean_base = sanitize_filename(task.title)
@@ -135,9 +137,13 @@ def build_ydl_options(
     else:
         out_template = os.path.join(download_dir, "%(title).150s.%(ext)s")
 
-    if tls_mode is None:
+    if tls_mode is None or concurrent_fragments is None:
         settings = load_settings()
-        tls_mode = str(settings.get("tls_mode", "auto")).lower()
+        if tls_mode is None:
+            tls_mode = str(settings.get("tls_mode", "auto")).lower()
+        if concurrent_fragments is None:
+            concurrent_fragments = settings.get("concurrent_fragment_downloads")
+    concurrent_fragments = clamp_concurrent_fragments(concurrent_fragments)
     nocheckcertificate = (tls_mode == "permissive")
 
     ydl_opts: dict[str, Any] = {
@@ -223,7 +229,7 @@ def build_ydl_options(
             logger.debug(f"Failed to derive Origin from Referer {referer_val}: {e}")
 
     ydl_opts["http_headers"] = headers
-    ydl_opts["concurrent_fragment_downloads"] = 1
+    ydl_opts["concurrent_fragment_downloads"] = concurrent_fragments
 
     return ydl_opts
 
@@ -378,10 +384,14 @@ def execute_download(
         postprocessor_hook=postprocessor_hook,
         custom_headers=download_headers if download_headers else None,
         tls_mode=tls_mode,
+        concurrent_fragments=settings.get("concurrent_fragment_downloads"),
     )
 
     def _run_ydl(opts: dict[str, Any]) -> None:
-        logger.debug("Task %s effective headers: %s; TLS mode=%s", task.id, summarize_headers(opts["http_headers"]), tls_mode)
+        logger.debug(
+            "Task %s effective headers: %s; TLS mode=%s; fragment threads=%s",
+            task.id, summarize_headers(opts["http_headers"]), tls_mode, opts["concurrent_fragment_downloads"],
+        )
         with yt_dlp.YoutubeDL(cast(Any, opts)) as ydl:
             cookie_header = get_cookie_header(download_headers)
             if cookie_header:
