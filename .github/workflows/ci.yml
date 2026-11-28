@@ -22,7 +22,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # Tests (ubuntu-latest) installs the same dependencies and saves the cache.
       - uses: ./.github/actions/setup
+        with:
+          save-cache: "false"
       - name: Ruff
         run: uv run --no-sync ruff check --output-format=github .
       - name: Pyrefly
