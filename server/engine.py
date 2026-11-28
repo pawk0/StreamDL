@@ -10,7 +10,7 @@ from typing import Any, cast
 
 import yt_dlp
 from yt_dlp.cookies import LenientSimpleCookie
-from yt_dlp.networking.exceptions import TransportError
+from yt_dlp.networking.exceptions import SSLError, TransportError
 from yt_dlp.utils import ContentTooShortError, DownloadError
 
 from server.cleanup import cleanup_task_files, release_file_handles
@@ -71,6 +71,9 @@ def is_resumable_transfer_error(err: BaseException) -> bool:
     if not isinstance(err, DownloadError):
         return False
     cause = err.exc_info[1] if err.exc_info else None
+    # TLS failures go straight to the TLS-mode handling instead of another run.
+    if isinstance(cause, SSLError) or is_tls_cert_error(err):
+        return False
     if isinstance(cause, (ContentTooShortError, TransportError)):
         return True
     return "giving up after" in str(err).lower()

@@ -4,6 +4,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import ClassVar
 
 import pytest
+from yt_dlp.networking.exceptions import (
+    CertificateVerifyError,
+    IncompleteRead,
+    SSLError,
+)
 from yt_dlp.utils import ContentTooShortError, DownloadError
 
 from server import engine
@@ -193,10 +198,10 @@ def test_non_transfer_error_is_not_rerun(chunking_server, ydl_runs, tmp_path):
     assert len(ydl_runs) == 1
 
 
-def _download_error_caused_by(cause: ContentTooShortError) -> DownloadError:
+def _download_error_caused_by(cause: Exception) -> DownloadError:
     try:
         raise cause
-    except ContentTooShortError as e:
+    except Exception as e:  # noqa: BLE001 - re-wraps whichever cause the test case passes in
         assert e.__traceback__ is not None
         return DownloadError("ERROR: download failed", (type(e), e, e.__traceback__))
 
@@ -206,10 +211,17 @@ def _download_error_caused_by(cause: ContentTooShortError) -> DownloadError:
     [
         (DownloadError("ERROR: [download] Got error: 10 bytes read, 5 more expected. Giving up after 10 retries"), True),
         (_download_error_caused_by(ContentTooShortError(10, 15)), True),
+        (_download_error_caused_by(IncompleteRead(10, 5)), True),
+        (_download_error_caused_by(SSLError("handshake failed")), False),
+        (_download_error_caused_by(CertificateVerifyError("certificate verify failed")), False),
+        (DownloadError("ERROR: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed. Giving up after 10 retries"), False),
         (DownloadError("ERROR: HTTP Error 404: Not Found"), False),
         (ValueError("giving up after 10 retries"), False),
     ],
-    ids=["giving-up-message", "content-too-short-cause", "http-404", "not-download-error"],
+    ids=[
+        "giving-up-message", "content-too-short-cause", "incomplete-read-cause", "ssl-cause",
+        "certificate-cause", "certificate-giving-up-message", "http-404", "not-download-error",
+    ],
 )
 def test_is_resumable_transfer_error(err, expected):
     assert engine.is_resumable_transfer_error(err) is expected
