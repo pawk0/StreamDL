@@ -12,6 +12,9 @@ from server.engine import execute_download
 from server.task import DownloadTask
 from server.utils import get_unique_base, sanitize_filename
 
+# These tests cover enqueue-time naming and set task state by hand; no dispatcher may run.
+pytestmark = pytest.mark.manual_dispatch
+
 
 class SimpleVideoHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, format, *args):

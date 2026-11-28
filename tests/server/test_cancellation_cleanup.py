@@ -92,6 +92,7 @@ def test_release_file_handles_allows_locked_file_deletion(tmp_path):
     assert not os.path.exists(locked_file)
 
 
+@pytest.mark.manual_dispatch
 def test_mock_ytdlp_cancellation_cleans_up_disk_files(manager, tmp_path, monkeypatch):
     download_dir = str(tmp_path / "stream_downloads")
     os.makedirs(download_dir, exist_ok=True)
@@ -132,6 +133,7 @@ def test_mock_ytdlp_cancellation_cleans_up_disk_files(manager, tmp_path, monkeyp
     assert remaining == [], f"Expected download dir to be clean, found: {remaining}"
 
 
+@pytest.mark.manual_dispatch
 def test_cancel_task_method_and_clear_finished(manager, tmp_path):
     download_dir = str(tmp_path)
     save_settings({"download_dir": download_dir})
@@ -156,6 +158,7 @@ def test_cancel_task_method_and_clear_finished(manager, tmp_path):
     assert manager.get_task(task.id) is None
 
 
+@pytest.mark.manual_dispatch
 def test_real_ytdlp_hls_cancellation_cleans_up_and_unlocks(manager, tmp_path):
     """
     End-to-end integration test with real yt-dlp HlsFD downloading a multi-segment stream.

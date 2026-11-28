@@ -42,6 +42,8 @@ class DownloadManager:
         self._active_threads: dict[str, threading.Thread] = {}
         self._reserved_names: dict[str, str] = {}
         self._stop_dispatcher = False
+        # Set to make the dispatcher re-scan immediately instead of finishing its poll interval.
+        self._wake = threading.Event()
 
         self._dispatcher_thread: threading.Thread | None = None
 
@@ -51,6 +53,7 @@ class DownloadManager:
             if self._dispatcher_thread and self._dispatcher_thread.is_alive():
                 return
             self._stop_dispatcher = False
+            self._wake.clear()
             self._dispatcher_thread = threading.Thread(target=self._dispatcher_loop, daemon=True)
             self._dispatcher_thread.start()
 
@@ -59,6 +62,7 @@ class DownloadManager:
         deadline = time.monotonic() + timeout
         with self._lock:
             self._stop_dispatcher = True
+            self._wake.set()
             for task in self.tasks.values():
                 task.resume_requested = False
                 if task.status in {"queued", "downloading", "processing", "resuming", "pausing"}:
@@ -153,6 +157,7 @@ class DownloadManager:
             )
             self.tasks[task_id] = task
             self.task_order.append(task_id)
+        self._wake.set()
 
         logger.info("Task %s [%s] added to queue for %s", task_id, task.provider_name, redact_url(url))
         return task
@@ -288,7 +293,9 @@ class DownloadManager:
 
     def _dispatcher_loop(self):
         while not self._stop_dispatcher:
-            time.sleep(0.5)
+            # Poll for settings edits, but wake at once on stop, new tasks or when a worker frees a slot.
+            self._wake.wait(0.5)
+            self._wake.clear()
             if self._stop_dispatcher:
                 break
             settings = load_settings()
@@ -354,3 +361,5 @@ class DownloadManager:
                     task.status = "paused"
                     if task.resume_requested and not self._stop_dispatcher:
                         self._start_task_locked(task)
+            # A worker slot was freed; let the dispatcher start the next queued task now.
+            self._wake.set()

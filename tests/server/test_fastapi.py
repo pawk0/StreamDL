@@ -137,6 +137,28 @@ def test_manager_lifecycle_is_explicit_and_idempotent(isolated_env):
     assert not manager.resume_task(task.id)
 
 
+def test_manager_stop_wakes_idle_dispatcher(isolated_env):
+    """stop() must interrupt the dispatcher's poll wait instead of sleeping it out."""
+    manager = DownloadManager()
+    manager.start()
+    dispatcher = manager._dispatcher_thread
+    assert dispatcher is not None
+    started = time.monotonic()
+    manager.stop()
+    elapsed = time.monotonic() - started
+    assert not dispatcher.is_alive()
+    assert elapsed < 0.25
+
+
+def test_add_task_wakes_dispatcher(manager):
+    """A new task starts without waiting out the dispatcher's poll interval."""
+    task = manager.add_task("https://example.com/prompt-dispatch")
+    deadline = time.monotonic() + 0.25
+    while task.status == "queued" and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert task.status == "downloading"
+
+
 def test_publisher_latest_only_idle_and_recovery():
     async def scenario():
         state = {"value": 0}

@@ -35,6 +35,7 @@ pythonpath = ["."]
 addopts = '-m "not live"'
 markers = [
     "live: marks live network integration tests (run explicitly with '-m live')",
+    "manual_dispatch: no dispatcher runs, so tasks stay queued unless the test drives them (manager._execute_download uses the real engine)",
 ]
 
 [tool.pyrefly]
