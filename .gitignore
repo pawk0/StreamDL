@@ -80,3 +80,6 @@ test_downloads*/
 *.xpi
 *.pem
 extension.zip
+
+# Personal settings file
+settings.json
