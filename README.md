@@ -68,10 +68,10 @@ We provide automated 1-click Windows batch scripts:
    ```powershell
    .\setup.bat
    ```
-   *This automatically creates the `.venv` virtual environment and installs `fastapi`, `uvicorn`, `pydantic`, `jinja2`, `httpx`, and `yt-dlp`.*
+   *This automatically creates the `.venv` virtual environment and installs `fastapi`, `uvicorn`, `pydantic`, `jinja2`, `yt-dlp`, and `pycryptodomex`.*
    When `uv` is on `PATH`, setup installs the exact versions pinned in `uv.lock` (`uv sync --locked`). Without uv, it falls back to `python -m venv` and `pip install -r requirements.txt`. Either way, `yt-dlp` is then upgraded to its newest release, because sites change often; re-run `setup.bat` to pick up a new yt-dlp.
 
-   To also install the test, lint and type-check tools (pytest, Playwright with Chromium, ruff, pyrefly), run `.\setup.bat --dev`.
+   To also install the test, lint and type-check tools (pytest, httpx2, Playwright with Chromium, ruff, pyrefly), run `.\setup.bat --dev`.
 
 2. **Start the Local Server**:
    Double-click `run_server.bat` or run:

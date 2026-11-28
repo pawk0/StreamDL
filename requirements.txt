@@ -7,28 +7,15 @@ annotated-types==0.8.0
 anyio==4.16.0
     # via
     #   fastapi
-    #   httpx
     #   starlette
-certifi==2026.11.20
-    # via
-    #   httpcore
-    #   httpx
 click==8.5.1
     # via uvicorn
 fastapi==0.165.0
     # via streamdl
 h11==0.16.0
-    # via
-    #   httpcore
-    #   uvicorn
-httpcore==1.0.9
-    # via httpx
-httpx==0.29.0
-    # via streamdl
+    # via uvicorn
 idna==3.20
-    # via
-    #   anyio
-    #   httpx
+    # via anyio
 jinja2==3.1.6
     # via streamdl
 markupsafe==3.0.4

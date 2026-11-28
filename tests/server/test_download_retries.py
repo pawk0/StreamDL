@@ -1,8 +1,15 @@
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import ClassVar
 
 import pytest
+from yt_dlp.networking.exceptions import (
+    CertificateVerifyError,
+    IncompleteRead,
+    SSLError,
+)
+from yt_dlp.utils import ContentTooShortError, DownloadError
 
 from server import engine
 from server.engine import (
@@ -79,4 +86,206 @@ def test_truncated_response_resumes(truncating_server, tmp_path, monkeypatch):
     assert task.filepath is not None
     with open(task.filepath, "rb") as f:
         assert f.read() == PAYLOAD
-    assert f"bytes={CUT_AT}-" in ranges
+    # The resume offset is however many bytes reached the client before the cut,
+    # which varies by OS socket buffering, so only require a mid-file resume.
+    offsets = [int(m.group(1)) for r in ranges if r and (m := re.fullmatch(r"bytes=(\d+)-", r))]
+    assert any(0 < offset <= CUT_AT for offset in offsets), ranges
+
+
+CHUNK = 65536
+
+
+@pytest.fixture
+def chunking_server():
+    """Serve a media file that drops every connection after CHUNK bytes; ranges from `stall_at` get 503."""
+    state: dict[str, int | None] = {"stall_at": None}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if not self.path.endswith(".mp4"):
+                self.send_error(404)
+                return
+            match = re.fullmatch(r"bytes=(\d+)-", self.headers.get("Range") or "")
+            start = int(match.group(1)) if match else 0
+            stall_at = state["stall_at"]
+            if stall_at is not None and start >= stall_at:
+                self.send_error(503)
+                return
+            if start:
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{len(PAYLOAD) - 1}/{len(PAYLOAD)}")
+            else:
+                self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(len(PAYLOAD) - start))
+            self.end_headers()
+            end = start + CHUNK if stall_at is None else min(start + CHUNK, stall_at)
+            self.wfile.write(PAYLOAD[start:end])
+            self.wfile.flush()
+            self.close_connection = True
+
+        def log_message(self, format, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as srv:
+        worker = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{srv.server_port}", state
+        finally:
+            srv.shutdown()
+            worker.join(timeout=2)
+
+
+@pytest.fixture
+def ydl_runs(monkeypatch):
+    """Use a tiny per-run retry budget and count how many yt-dlp runs the engine starts."""
+    monkeypatch.setattr(engine, "DOWNLOAD_RETRIES", 2)
+    monkeypatch.setattr(engine, "retry_backoff", lambda n: 0)
+    runs = []
+    real_ydl = engine.yt_dlp.YoutubeDL
+
+    class CountingYDL(real_ydl):
+        def __init__(self, *args, **kwargs):
+            runs.append(1)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(engine.yt_dlp, "YoutubeDL", CountingYDL)
+    return runs
+
+
+def test_resumes_past_retry_budget_while_progressing(chunking_server, ydl_runs, tmp_path):
+    base, _ = chunking_server
+    task = DownloadTask("flaky-task", base + "/video.mp4", title="Flaky Video")
+
+    execute_download(task, str(tmp_path))
+
+    assert task.status == "completed", task.error_message
+    assert task.progress == 100.0
+    assert task.filepath is not None
+    with open(task.filepath, "rb") as f:
+        assert f.read() == PAYLOAD
+    # 16 dropped connections cannot fit in one run of 3 attempts.
+    assert len(ydl_runs) > 1
+    assert not list(tmp_path.glob("*.part"))
+
+
+def test_gives_up_after_run_without_progress(chunking_server, ydl_runs, tmp_path):
+    base, state = chunking_server
+    state["stall_at"] = CHUNK * 2
+    task = DownloadTask("stalled-task", base + "/video.mp4", title="Stalled Video")
+
+    execute_download(task, str(tmp_path))
+
+    assert task.status == "failed"
+    # The final run only saw 503s, i.e. it made no progress, and the task failed instead of looping.
+    assert "giving up after" in (task.error_message or "").lower()
+    assert "503" in (task.error_message or "")
+    # Bytes per connection vary by OS socket buffering, so only bound them by the stall point.
+    assert 0 < task.downloaded_bytes <= CHUNK * 2
+    assert len(ydl_runs) >= 2
+    assert list(tmp_path.glob("*.part"))
+
+
+def test_non_transfer_error_is_not_rerun(chunking_server, ydl_runs, tmp_path):
+    base, _ = chunking_server
+    task = DownloadTask("missing-task", base + "/missing.bin", title="Missing Video")
+
+    execute_download(task, str(tmp_path))
+
+    assert task.status == "failed"
+    assert len(ydl_runs) == 1
+
+
+def _download_error_caused_by(cause: Exception) -> DownloadError:
+    try:
+        raise cause
+    except Exception as e:  # noqa: BLE001 - re-wraps whichever cause the test case passes in
+        assert e.__traceback__ is not None
+        return DownloadError("ERROR: download failed", (type(e), e, e.__traceback__))
+
+
+@pytest.mark.parametrize(
+    ("err", "expected"),
+    [
+        (DownloadError("ERROR: [download] Got error: 10 bytes read, 5 more expected. Giving up after 10 retries"), True),
+        (_download_error_caused_by(ContentTooShortError(10, 15)), True),
+        (_download_error_caused_by(IncompleteRead(10, 5)), True),
+        (_download_error_caused_by(SSLError("handshake failed")), False),
+        (_download_error_caused_by(CertificateVerifyError("certificate verify failed")), False),
+        (DownloadError("ERROR: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed. Giving up after 10 retries"), False),
+        (DownloadError("ERROR: HTTP Error 404: Not Found"), False),
+        (ValueError("giving up after 10 retries"), False),
+    ],
+    ids=[
+        "giving-up-message", "content-too-short-cause", "incomplete-read-cause", "ssl-cause",
+        "certificate-cause", "certificate-giving-up-message", "http-404", "not-download-error",
+    ],
+)
+def test_is_resumable_transfer_error(err, expected):
+    assert engine.is_resumable_transfer_error(err) is expected
+
+
+class ScriptedYDL:
+    """Fake YoutubeDL whose download runs replay scripted per-stream progress, then fail or finish."""
+
+    runs: ClassVar[list[list[tuple[str, int]]]] = []
+    started: ClassVar[int] = 0
+
+    def __init__(self, opts):
+        self.opts = opts
+        self.params = opts
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def extract_info(self, url, download=True):
+        if not download:
+            return
+        run = ScriptedYDL.runs[ScriptedYDL.started]
+        ScriptedYDL.started += 1
+        for stream, downloaded in run:
+            for hook in self.opts["progress_hooks"]:
+                hook({"status": "downloading", "tmpfilename": stream, "downloaded_bytes": downloaded, "total_bytes": 1000})
+        if ScriptedYDL.started < len(ScriptedYDL.runs):
+            raise DownloadError("ERROR: [download] Got error: 1 bytes read, 9 more expected. Giving up after 10 retries")
+
+
+def run_scripted(monkeypatch, tmp_path, runs):
+    monkeypatch.setattr(ScriptedYDL, "runs", runs)
+    monkeypatch.setattr(ScriptedYDL, "started", 0)
+    monkeypatch.setattr(engine.yt_dlp, "YoutubeDL", ScriptedYDL)
+    task = DownloadTask("split-task", "https://example.com/v.mp4", title="Split Video")
+    execute_download(task, str(tmp_path), resolver=lambda url, headers: None)
+    return task, ScriptedYDL.started
+
+
+def test_progress_on_second_stream_counts_as_progress(monkeypatch, tmp_path):
+    video, audio = str(tmp_path / "v.f137.mp4.part"), str(tmp_path / "v.f140.m4a.part")
+    task, started = run_scripted(monkeypatch, tmp_path, [
+        [(video, 0), (video, 600)],
+        # Video finishes, then audio drops early: its counter stays below the video's 600.
+        [(video, 600), (video, 1000), (audio, 0), (audio, 50)],
+        [(audio, 50), (audio, 1000)],
+    ])
+
+    assert task.status == "completed", task.error_message
+    assert started == 3
+
+
+def test_resumed_offset_alone_is_not_progress(monkeypatch, tmp_path):
+    audio = str(tmp_path / "v.f140.m4a.part")
+    task, started = run_scripted(monkeypatch, tmp_path, [
+        [(audio, 0), (audio, 50)],
+        # yt-dlp reports the resume offset first; no bytes beyond it arrive.
+        [(audio, 50)],
+        [(audio, 1000)],
+    ])
+
+    assert task.status == "failed"
+    assert "giving up after" in (task.error_message or "").lower()
+    assert started == 2

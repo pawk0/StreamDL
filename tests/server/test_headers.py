@@ -136,7 +136,8 @@ def test_build_ydl_options_case_insensitive_and_custom_origin():
     assert headers["Referer"] == "https://site.org/page"
     assert headers["Origin"] == "https://custom-origin.org"
     assert headers["User-Agent"] == "MyCustomBrowser/2.0"
-    assert headers["Cookie"] == "session=xyz123"
+    # Cookies travel through the scoped cookie jar, not the deprecated yt-dlp header option.
+    assert "Cookie" not in headers
 
 
 def test_api_download_headers_propagation(client, manager):
