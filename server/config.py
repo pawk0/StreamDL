@@ -88,6 +88,33 @@ def clamp_concurrent_fragments(value: object) -> int:
         return DEFAULT_CONCURRENT_FRAGMENTS
     return max(MIN_CONCURRENT_FRAGMENTS, min(MAX_CONCURRENT_FRAGMENTS, count))
 
+
+def clamp_provider_fragments(value: object) -> int | None:
+    """Coerce a provider's optional `max_fragments`; None means "inherit the global setting"."""
+    if value is None or isinstance(value, bool) or (isinstance(value, str) and not value.strip()):
+        return None
+    if not isinstance(value, (int, float, str)):
+        return None
+    try:
+        int(value)
+    except (ValueError, OverflowError):
+        return None
+    return clamp_concurrent_fragments(value)
+
+
+def resolve_fragment_limit(settings: dict, provider_id: str | None) -> int:
+    """Parallel fragment requests for a provider: its `max_fragments`, else the global setting."""
+    providers = settings.get("providers")
+    if provider_id and isinstance(providers, list):
+        for p in providers:
+            if isinstance(p, dict) and p.get("id") == provider_id:
+                override = clamp_provider_fragments(p.get("max_fragments"))
+                if override is not None:
+                    return override
+                break
+    return clamp_concurrent_fragments(settings.get("concurrent_fragment_downloads"))
+
+
 DEFAULT_SETTINGS = {
     "download_dir": DEFAULT_DOWNLOAD_DIR,
     "max_concurrent": 3,
@@ -173,6 +200,9 @@ def load_settings(force_reload: bool = False) -> dict:
         settings["concurrent_fragment_downloads"] = clamp_concurrent_fragments(
             settings.get("concurrent_fragment_downloads")
         )
+        for p in settings["providers"]:
+            if isinstance(p, dict) and "max_fragments" in p:
+                p["max_fragments"] = clamp_provider_fragments(p["max_fragments"])
 
         _cached_settings = copy.deepcopy(settings)
         _cached_path = settings_file
@@ -255,7 +285,8 @@ def save_settings(new_settings: dict) -> dict:
                     "id": pid,
                     "name": name,
                     "patterns": patterns,
-                    "max_concurrent": max_c
+                    "max_concurrent": max_c,
+                    "max_fragments": clamp_provider_fragments(p.get("max_fragments")),
                 })
             # Always assign cleaned_providers if "providers" is in new_settings, allowing clearance to []
             settings["providers"] = cleaned_providers

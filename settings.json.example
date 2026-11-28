@@ -46,7 +46,8 @@
         "*luluvid*",
         "*lulu.st*"
       ],
-      "max_concurrent": 1
+      "max_concurrent": 1,
+      "max_fragments": 1
     },
     {
       "id": "s1q2105",
