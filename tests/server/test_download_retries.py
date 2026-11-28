@@ -79,4 +79,7 @@ def test_truncated_response_resumes(truncating_server, tmp_path, monkeypatch):
     assert task.filepath is not None
     with open(task.filepath, "rb") as f:
         assert f.read() == PAYLOAD
-    assert f"bytes={CUT_AT}-" in ranges
+    # The resume offset is however many bytes reached the client before the cut,
+    # which varies by OS socket buffering, so only require a mid-file resume.
+    offsets = [int(m.group(1)) for r in ranges if r and (m := re.fullmatch(r"bytes=(\d+)-", r))]
+    assert any(0 < offset <= CUT_AT for offset in offsets), ranges
