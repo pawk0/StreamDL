@@ -17,6 +17,10 @@ def isolated_env(tmp_path, monkeypatch, request):
     2. Sets VIDEO_DL_SETTINGS_FILE and VIDEO_DL_PORT (17921).
     3. Creates and shuts down a fresh manager for each test.
     4. Guarantees that production settings.json is never touched.
+    5. Outside live tests, replaces the engine the dispatcher runs with a fake that
+       idles until paused or cancelled, so queued tasks never reach the network.
+       Tests marked manual_dispatch get no dispatcher (tasks stay queued) and the
+       real engine, for driving manager._execute_download or task state themselves.
     """
     test_settings_file = tmp_path / "test_settings.json"
     test_download_dir = tmp_path / "downloads"
@@ -35,13 +39,15 @@ def isolated_env(tmp_path, monkeypatch, request):
 
     manager = DownloadManager()
     monkeypatch.setattr(DownloadManager, "_instance", manager)
-    if "client" in request.fixturenames and request.node.get_closest_marker("live") is None:
+    manual_dispatch = request.node.get_closest_marker("manual_dispatch") is not None
+    if not manual_dispatch and request.node.get_closest_marker("live") is None:
         def local_download(task):
             task.status = "downloading"
             while not task.pause_requested and not task.cancel_requested:
                 time.sleep(0.01)
         monkeypatch.setattr("server.downloader.execute_download", local_download)
-    manager.start()
+    if not manual_dispatch:
+        manager.start()
 
     yield {
         "settings_file": test_settings_file,

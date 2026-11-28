@@ -157,6 +157,7 @@ class DownloadManager:
             )
             self.tasks[task_id] = task
             self.task_order.append(task_id)
+        self._wake.set()
 
         logger.info("Task %s [%s] added to queue for %s", task_id, task.provider_name, redact_url(url))
         return task
@@ -292,7 +293,7 @@ class DownloadManager:
 
     def _dispatcher_loop(self):
         while not self._stop_dispatcher:
-            # Poll for new tasks and settings edits, but wake at once on stop or when a worker frees a slot.
+            # Poll for settings edits, but wake at once on stop, new tasks or when a worker frees a slot.
             self._wake.wait(0.5)
             self._wake.clear()
             if self._stop_dispatcher:

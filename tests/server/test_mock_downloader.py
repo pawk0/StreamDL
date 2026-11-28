@@ -210,6 +210,7 @@ def test_resolve_doodstream_failure(monkeypatch):
 # Mock yt-dlp Execution Tests
 # =========================================================================
 
+@pytest.mark.manual_dispatch
 def test_mock_ytdlp_successful_download(manager, monkeypatch):
     monkeypatch.setattr("yt_dlp.YoutubeDL", MockYoutubeDL)
 
@@ -235,6 +236,7 @@ def test_mock_ytdlp_successful_download(manager, monkeypatch):
     assert instance.opts["merge_output_format"] == "mp4"
 
 
+@pytest.mark.manual_dispatch
 def test_mock_ytdlp_extract_title_override_generic(manager, monkeypatch):
     monkeypatch.setattr("yt_dlp.YoutubeDL", MockYoutubeDL)
 
@@ -261,6 +263,7 @@ def test_mock_ytdlp_extract_title_override_generic(manager, monkeypatch):
     ("480p", "mp4", "height<=480", "mp4", None),
     ("best", "mp4", "bestvideo*+bestaudio/best", "mp4", None),
 ])
+@pytest.mark.manual_dispatch
 def test_mock_ytdlp_quality_options(manager, monkeypatch, quality, fmt, expected_format_substr, expected_merge_fmt, expected_postproc):
     monkeypatch.setattr("yt_dlp.YoutubeDL", MockYoutubeDL)
 
@@ -278,6 +281,7 @@ def test_mock_ytdlp_quality_options(manager, monkeypatch, quality, fmt, expected
 
 
 
+@pytest.mark.manual_dispatch
 def test_mock_ytdlp_custom_headers(manager, monkeypatch):
     monkeypatch.setattr("yt_dlp.YoutubeDL", MockYoutubeDL)
 
@@ -295,6 +299,7 @@ def test_mock_ytdlp_custom_headers(manager, monkeypatch):
     assert instance.opts["http_headers"]["User-Agent"] == "CustomUA"
 
 
+@pytest.mark.manual_dispatch
 def test_mock_ytdlp_hls_fragments_progress(manager, monkeypatch):
     class FragmentMockYDL(MockYoutubeDL):
         def extract_info(self, url, download=True):
@@ -324,6 +329,7 @@ def test_mock_ytdlp_hls_fragments_progress(manager, monkeypatch):
     assert task.progress == 100.0
 
 
+@pytest.mark.manual_dispatch
 def test_mock_ytdlp_download_error(manager, monkeypatch):
     class FailingMockYDL(MockYoutubeDL):
         def extract_info(self, url, download=True):
@@ -340,6 +346,7 @@ def test_mock_ytdlp_download_error(manager, monkeypatch):
     assert task.completed_at is not None
 
 
+@pytest.mark.manual_dispatch
 def test_mock_ytdlp_cancellation_during_download(manager, monkeypatch):
     class CancelOnProgressYDL(MockYoutubeDL):
         def extract_info(self, url, download=True):
@@ -358,6 +365,7 @@ def test_mock_ytdlp_cancellation_during_download(manager, monkeypatch):
     assert task.completed_at is not None
 
 
+@pytest.mark.manual_dispatch
 def test_mock_ytdlp_requested_downloads_filename_detection(manager, monkeypatch):
     class RequestedDownloadsYDL(MockYoutubeDL):
         def extract_info(self, url, download=True):
@@ -379,6 +387,7 @@ def test_mock_ytdlp_requested_downloads_filename_detection(manager, monkeypatch)
     assert task.filepath.endswith("output_merged.mp4")
 
 
+@pytest.mark.manual_dispatch
 def test_mock_ytdlp_doodstream_resolution_integration(manager, monkeypatch):
     monkeypatch.setattr("yt_dlp.YoutubeDL", MockYoutubeDL)
 
@@ -434,6 +443,7 @@ def test_resolve_doodstream_no_match(monkeypatch):
     assert resolve_doodstream(embed_url) is None
 
 
+@pytest.mark.manual_dispatch
 def test_mock_ytdlp_cancellation_pre_download(manager, monkeypatch):
     class CancelPreDownloadYDL(MockYoutubeDL):
         def extract_info(self, url, download=True):
@@ -450,6 +460,7 @@ def test_mock_ytdlp_cancellation_pre_download(manager, monkeypatch):
     assert task.status == "cancelled"
 
 
+@pytest.mark.manual_dispatch
 def test_mock_ytdlp_postprocessor_cancellation(manager, monkeypatch):
     class CancelPostProcYDL(MockYoutubeDL):
         def extract_info(self, url, download=True):
@@ -467,6 +478,7 @@ def test_mock_ytdlp_postprocessor_cancellation(manager, monkeypatch):
     assert task.status == "cancelled"
 
 
+@pytest.mark.manual_dispatch
 def test_mock_ytdlp_generic_title_fallback(manager, monkeypatch):
     class GenericTitleYDL(MockYoutubeDL):
         def extract_info(self, url, download=True):
@@ -485,6 +497,7 @@ def test_cancel_nonexistent_task(manager):
     assert manager.cancel_task("nonexistent-id-9999") is False
 
 
+@pytest.mark.manual_dispatch
 def test_mock_ytdlp_percent_str_exception(manager, monkeypatch):
     class MalformedPercentYDL(MockYoutubeDL):
         def extract_info(self, url, download=True):
