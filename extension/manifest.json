@@ -17,8 +17,7 @@
     "storage",
     "contextMenus",
     "activeTab",
-    "tabs",
-    "notifications"
+    "tabs"
   ],
   "host_permissions": [
     "<all_urls>",

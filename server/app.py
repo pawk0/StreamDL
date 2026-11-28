@@ -7,12 +7,18 @@ from typing import Annotated
 import uvicorn
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.sse import EventSourceResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from server.config import DEFAULT_ALLOWED_ORIGIN_PATTERNS, load_settings, save_settings
+from server.config import (
+    ALLOWED_HOSTS,
+    DEFAULT_ALLOWED_ORIGIN_PATTERNS,
+    load_settings,
+    save_settings,
+)
 from server.downloader import DownloadManager, DuplicateTaskError
 from server.events import QueuePublisher
 from server.models import (
@@ -403,6 +409,8 @@ def create_app(manager: DownloadManager | None = None) -> FastAPI:
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["Content-Type"],
     )
+    # Added last so it runs first: reject foreign Host headers before CORS.
+    application.add_middleware(TrustedHostMiddleware, allowed_hosts=list(ALLOWED_HOSTS))
     application.include_router(router)
     application.mount(
         "/static",
