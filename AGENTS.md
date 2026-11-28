@@ -1,11 +1,17 @@
 # Repository Guidelines
 
-## Tooling (Windows, project venv)
+## Tooling (uv, project venv)
 
-- Setup: `.\setup.bat --dev` installs `requirements-dev.txt` and Playwright Chromium.
-- Lint: `.\.venv\Scripts\python.exe -m ruff check <path>`
-- Types: `.\.venv\Scripts\python.exe -m pyrefly check`
-- Tests: `.\.venv\Scripts\python.exe -m pytest`
+- Setup: `uv sync` (or `.\setup.bat --dev` on Windows), then `uv run playwright install chromium`.
+- Lint: `uv run ruff check <path>`
+- Types: `uv run pyrefly check`
+- Tests: `uv run pytest`
+- Without uv, call the venv interpreter instead, e.g. `.\.venv\Scripts\python.exe -m pytest`.
+
+## Dependencies
+
+- Declare dependencies in `pyproject.toml` (`[project]` for runtime, `[dependency-groups] dev` for tooling); `uv.lock` is the source of truth.
+- Never hand-edit `uv.lock`, `requirements.txt` or `requirements-dev.txt`. After any dependency change run `uv lock`, then `uv export --no-dev --no-hashes -o requirements.txt` and `uv export --no-hashes -o requirements-dev.txt`, and commit all four files together.
 
 ## Code
 
@@ -14,9 +20,9 @@
 ## Testing
 
 - **Live vs. Fast Test Execution**:
-  - End-to-end integration tests that touch external networks are marked `@pytest.mark.live` and excluded by default via `pytest.ini` (`addopts = -m "not live"`).
-  - Always run fast, local unit/mock tests during development (`.\.venv\sScripts\python.exe -m pytest`).
-  - Never run live tests unconditionally; only run `.\.venv\Scripts\python.exe -m pytest -m live` when explicitly verifying external network connectivity.
+  - End-to-end integration tests that touch external networks are marked `@pytest.mark.live` and excluded by default via `[tool.pytest.ini_options]` in `pyproject.toml` (`addopts = -m "not live"`).
+  - Always run fast, local unit/mock tests during development (`uv run pytest`).
+  - Never run live tests unconditionally; only run `uv run pytest -m live` when explicitly verifying external network connectivity.
 - **Parametrization vs. Multiple Assertions**:
   - **Parametrize** pure transformation functions, validators, and option matrices (e.g. quality options, provider configs) using `@pytest.mark.parametrize`. Each boundary case must run as an independent, descriptive test node.
   - **Use multiple assertions** for action workflows and state machine transitions where a single execution produces a compound state outcome (e.g., verifying `status`, `progress`, `filepath`, and `completed_at` of a finished download).

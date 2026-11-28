@@ -53,7 +53,8 @@ A modern, robust personal media archiving solution that captures video streams d
 ## Getting Started
 
 ### Prerequisites
-- **Python 3.10+** (Python 3.13 and 3.14 are verified and supported)
+- **[uv](https://docs.astral.sh/uv/)** (recommended): `winget install --id=astral-sh.uv -e`. With uv installed, a separate Python install is optional; uv downloads a suitable interpreter automatically.
+- **Python 3.13+** if you don't use uv (Python 3.13 and 3.14 are verified and supported)
 - **ffmpeg** (Used for merging video and audio streams into a single MP4)
 
 ---
@@ -68,6 +69,7 @@ We provide automated 1-click Windows batch scripts:
    .\setup.bat
    ```
    *This automatically creates the `.venv` virtual environment and installs `fastapi`, `uvicorn`, `pydantic`, `jinja2`, `yt-dlp`, and `pycryptodomex`.*
+   When `uv` is on `PATH`, setup installs the exact versions pinned in `uv.lock` (`uv sync --locked`). Without uv, it falls back to `python -m venv` and `pip install -r requirements.txt`. Either way, `yt-dlp` is then upgraded to its newest release, because sites change often; re-run `setup.bat` to pick up a new yt-dlp.
 
    To also install the test, lint and type-check tools (pytest, httpx2, Playwright with Chromium, ruff, pyrefly), run `.\setup.bat --dev`.
 
@@ -154,9 +156,11 @@ Settings are saved in `settings.json`.
 ```
 video_dl/
 ├── .venv/                      # Python virtual environment
-├── requirements.txt            # Python dependencies (FastAPI, Uvicorn, Pydantic, Jinja2, HTTPX, yt-dlp)
-├── requirements-dev.txt        # Development tooling (pytest, Playwright, ruff, pyrefly)
-├── setup.bat                   # 1-click environment setup script (`--dev` adds test tooling)
+├── pyproject.toml              # Dependencies, dev tooling group, pytest & pyrefly config
+├── uv.lock                     # Locked dependency versions (source of truth)
+├── requirements.txt            # Pinned runtime deps exported from uv.lock (pip fallback)
+├── requirements-dev.txt        # Pinned runtime + dev deps exported from uv.lock (pip fallback)
+├── setup.bat                   # 1-click setup: uv if available, else venv + pip (`--dev` adds test tooling)
 ├── run_server.bat              # 1-click server launch script
 ├── run_server.py               # Server entry point
 ├── settings.json               # Persisted user settings
@@ -218,17 +222,33 @@ video_dl/
 
 StreamDL includes a comprehensive test suite covering the local FastAPI server, concurrency dispatcher, cancellation cleanup, and the browser extension.
 
-Install the development tooling first with `.\setup.bat --dev` (or `pip install -r requirements-dev.txt` followed by `python -m playwright install chromium`), then run the test suite using pytest:
+Install the development tooling first with `.\setup.bat --dev` (or `uv sync` followed by `uv run playwright install chromium`), then run the test suite using pytest. The same `uv run` commands work on Windows, macOS and Linux:
 
 ```powershell
-# Run all fast unit and integration tests (230+ tests)
-.\.venv\Scripts\python.exe -m pytest
+# Run all fast unit and integration tests (500+ tests)
+uv run pytest
 
 # Run browser extension unit tests (headless Playwright)
-.\.venv\Scripts\python.exe -m pytest tests/extension/
+uv run pytest tests/extension/
 
 # Run server-side unit tests
-.\.venv\Scripts\python.exe -m pytest tests/server/
+uv run pytest tests/server/
+
+# Lint and type-check
+uv run ruff check .
+uv run pyrefly check
+```
+
+Without uv, run the same tools through the venv interpreter, e.g. `.\.venv\Scripts\python.exe -m pytest`.
+
+### Updating dependencies
+
+`pyproject.toml` declares the dependencies and `uv.lock` pins them. After changing either, regenerate the lock and the pip fallback files, and commit all of them:
+
+```powershell
+uv lock                      # or: uv lock --upgrade-package yt-dlp
+uv export --no-dev --no-hashes -o requirements.txt
+uv export --no-hashes -o requirements-dev.txt
 ```
 
 ---
@@ -254,7 +274,7 @@ This project is licensed under the [MIT License](LICENSE).
 
 ## HTTP API and live queue
 
-The local server uses FastAPI (0.135 or later), Pydantic v2, explicit Jinja2 templates, and Uvicorn. The existing `run_server.py`, `run_server.bat`, and `setup.bat` entry points remain supported. Install dependencies with `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`.
+The local server uses FastAPI (0.135 or later), Pydantic v2, explicit Jinja2 templates, and Uvicorn. The existing `run_server.py`, `run_server.bat`, and `setup.bat` entry points remain supported. Install dependencies with `.\setup.bat` (or `uv sync --no-dev`).
 
 Open `/docs` for interactive OpenAPI documentation, `/redoc` for the reference, or `/openapi.json` for the machine-readable contract. Existing REST routes and the `/download` alias retain their success envelopes and domain-error responses. Invalid request fields now return FastAPI's standard HTTP 422 `detail` response. Settings updates are partial: omitted fields retain their saved values. Quality choices are `best`, `1080p`, `720p`, `480p`, and `audio`; formats are `mp4`, `mkv`, and `mp3`. Concurrency limits range from 1 to 10, ports from 1 to 65535, and TLS modes are `auto`, `strict`, and `permissive`. Legacy `tls_verify` and `check_certificate` settings are accepted.
 
