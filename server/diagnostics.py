@@ -43,20 +43,30 @@ def summarize_headers(headers: Mapping[str, str]) -> dict[str, str]:
     return result
 
 
+# yt-dlp reports retry exhaustion through error() before raising; the engine decides the outcome.
+_RETRIES_EXHAUSTED = re.compile(r"\[download\] Got error: .*Giving up after \d+ retries", re.DOTALL)
+
+
+def console_safe(message: str) -> str:
+    # yt-dlp embeds "\r" in some errors, which would overwrite the log prefix on a console.
+    return " ".join(redact_message(message).split())
+
+
 class YtdlpLogger:
     def __init__(self, task_id: str):
         self.task_id = task_id
 
     def debug(self, message: str) -> None:
         # yt-dlp sends both routine output and verbose diagnostics through debug().
-        logger.debug("Task %s yt-dlp: %s", self.task_id, redact_message(message))
+        logger.debug("Task %s yt-dlp: %s", self.task_id, console_safe(message))
 
     def warning(self, message: str) -> None:
-        logger.warning("Task %s yt-dlp: %s", self.task_id, redact_message(message))
+        logger.warning("Task %s yt-dlp: %s", self.task_id, console_safe(message))
 
     def error(self, message: str) -> None:
         # yt-dlp's deprecated_feature() sends the same notice to warning() and then error().
-        if message.startswith("Deprecated Feature:"):
-            logger.debug("Task %s yt-dlp: %s", self.task_id, redact_message(message))
+        # Retry exhaustion is re-raised, and the engine logs a resume warning or the task failure.
+        if message.startswith("Deprecated Feature:") or _RETRIES_EXHAUSTED.search(message):
+            logger.debug("Task %s yt-dlp: %s", self.task_id, console_safe(message))
             return
-        logger.error("Task %s yt-dlp: %s", self.task_id, redact_message(message))
+        logger.error("Task %s yt-dlp: %s", self.task_id, console_safe(message))

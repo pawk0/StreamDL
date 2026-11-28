@@ -23,6 +23,7 @@ from server.config import (
 )
 from server.diagnostics import (
     YtdlpLogger,
+    console_safe,
     redact_message,
     redact_url,
     summarize_headers,
@@ -518,8 +519,7 @@ def execute_download(
                     raise
                 logger.warning(
                     "Task %s exhausted retries after receiving new data; resuming: %s",
-                    # yt-dlp error text embeds "\r", which would overwrite this console line.
-                    task.id, " ".join(redact_message(str(err)).split()),
+                    task.id, console_safe(str(err)),
                 )
             check_interruption()
 
@@ -585,7 +585,7 @@ def execute_download(
         else:
             task.status = "failed"
             task.error_message = str(e)
-            logger.error("Task %s failed: %s", task.id, redact_message(str(e)))
+            logger.error("Task %s failed: %s", task.id, console_safe(str(e)))
         if task.status != "pausing":
             task.completed_at = time.time()
         del e
