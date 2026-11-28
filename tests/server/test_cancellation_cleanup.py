@@ -184,6 +184,12 @@ def test_real_ytdlp_hls_cancellation_cleans_up_and_unlocks(manager, tmp_path):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=str(server_dir), **kwargs)
 
+        def do_GET(self):
+            # Throttle segments so the cancel reliably lands mid-stream, even on fast loopback.
+            if self.path.endswith(".ts"):
+                time.sleep(0.5)
+            super().do_GET()
+
         def log_message(self, format, *args):
             pass
 
@@ -449,6 +455,17 @@ def test_remove_file_with_retry_with_task_bypasses_gc_get_objects(tmp_path, monk
         return original_get_objects()
 
     monkeypatch.setattr(gc, "get_objects", tracked_get_objects)
+
+    # Emulate Windows sharing semantics on every platform: removal fails while the handle is open,
+    # so the retry path must release the task's streams before the file can be deleted.
+    real_remove = os.remove
+
+    def locked_remove(path, *args, **kwargs):
+        if os.path.abspath(path) == os.path.abspath(test_file) and not f.closed:
+            raise PermissionError(32, "The process cannot access the file because it is being used", path)
+        return real_remove(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "remove", locked_remove)
 
     success = remove_file_with_retry(test_file, max_retries=3, delay=0.01, task=task)
     assert success is True

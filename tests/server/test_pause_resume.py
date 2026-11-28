@@ -165,7 +165,7 @@ def test_http_partial_download_resumes_or_restarts(monkeypatch, isolated_env, su
     thread.start()
     from server.engine import build_ydl_options
 
-    task = DownloadTask("range", f"http://127.0.0.1:{server.server_port}/video.mp4", title="Video")
+    task = DownloadTask("range", f"http://127.0.0.1:{server.server_port}/video.mp4", title="Range Clip")
     pause_once = True
 
     def options(**kwargs):
@@ -188,16 +188,16 @@ def test_http_partial_download_resumes_or_restarts(monkeypatch, isolated_env, su
     try:
         execute_download(task, str(directory), resolver=lambda *_: None)
         assert task.status == "pausing"
-        partial = directory / "Video.mp4.part"
+        partial = directory / "Range Clip.mp4.part"
         assert 0 < partial.stat().st_size < len(payload)
         started_at = task.started_at
         task.pause_requested = False
         execute_download(task, str(directory), resolver=lambda *_: None)
         assert task.status == "completed", task.error_message
         assert task.started_at == started_at
-        assert (directory / "Video.mp4").read_bytes() == payload
+        assert (directory / "Range Clip.mp4").read_bytes() == payload
         assert not partial.exists()
-        assert not (directory / "Video (1).mp4").exists()
+        assert not (directory / "Range Clip (1).mp4").exists()
         assert any(value and value != "bytes=0-" for value in ranges)
     finally:
         server.shutdown()
