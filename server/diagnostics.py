@@ -55,4 +55,8 @@ class YtdlpLogger:
         logger.warning("Task %s yt-dlp: %s", self.task_id, redact_message(message))
 
     def error(self, message: str) -> None:
+        # yt-dlp's deprecated_feature() sends the same notice to warning() and then error().
+        if message.startswith("Deprecated Feature:"):
+            logger.debug("Task %s yt-dlp: %s", self.task_id, redact_message(message))
+            return
         logger.error("Task %s yt-dlp: %s", self.task_id, redact_message(message))

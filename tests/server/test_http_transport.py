@@ -14,7 +14,12 @@ from server.diagnostics import (
     redact_url,
     summarize_headers,
 )
-from server.engine import build_ydl_options, execute_download
+from server.engine import (
+    build_ydl_options,
+    execute_download,
+    get_cookie_header,
+    scope_cookie_header,
+)
 from server.patches import apply_ytdlp_patches
 from server.task import DownloadTask
 
@@ -116,6 +121,7 @@ def test_failed_download_diagnostics(media_server, tmp_path, caplog):
     assert "Accept-Language=present" in caplog.text
     assert "via requests" in caplog.text or "via urllib" in caplog.text
     assert "metadata pre-extraction failed" in caplog.text
+    assert "Deprecated Feature" not in caplog.text
     for secret in ("stream-secret", "cookie-secret", "referer-secret", "header-secret"):
         assert secret not in caplog.text
     assert received
@@ -173,6 +179,52 @@ def test_downloader_problems_remain_visible(caplog, method, level):
         getattr(YtdlpLogger("problem"), method)("HTTP failure")
     assert len(caplog.records) == 1
     assert caplog.records[0].levelno == level
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        pytest.param("https://media.example.com/master.m3u8", {"a": "1", "b": "x=y"}, id="same-host"),
+        pytest.param("https://cdn.media.example.com/seg.ts", {"a": "1", "b": "x=y"}, id="subdomain"),
+        pytest.param("https://example.com/seg.ts", {}, id="parent-domain"),
+        pytest.param("https://other.org/seg.ts", {}, id="other-domain"),
+    ],
+)
+def test_cookie_header_scoped_to_download_host(url, expected):
+    with YoutubeDL(cast(Any, {"quiet": True})) as ydl:
+        loaded = scope_cookie_header(ydl.cookiejar, 'a=1; b="x=y"', "https://media.example.com/master.m3u8")
+        assert loaded == 2
+        cookies = {c.name: c.value for c in ydl.cookiejar.get_cookies_for_url(url)}
+    assert cookies == expected
+
+
+@pytest.mark.parametrize(
+    ("headers", "expected"),
+    [
+        pytest.param({"cookie": "a=1"}, "a=1", id="lowercase"),
+        pytest.param({"COOKIE": "a=1", "Referer": "x"}, "a=1", id="uppercase"),
+        pytest.param({"Cookie": ""}, None, id="empty"),
+        pytest.param(None, None, id="no-headers"),
+    ],
+)
+def test_get_cookie_header(headers, expected):
+    assert get_cookie_header(headers) == expected
+
+
+def test_cookie_header_without_host_is_ignored():
+    with YoutubeDL(cast(Any, {"quiet": True})) as ydl:
+        assert scope_cookie_header(ydl.cookiejar, "a=1", "not-a-url") == 0
+        assert len(ydl.cookiejar) == 0
+
+
+def test_deprecated_feature_logged_once(caplog):
+    with (
+        caplog.at_level(logging.DEBUG, logger="video_dl"),
+        YoutubeDL(cast(Any, {"logger": YtdlpLogger("deprecated")})) as ydl,
+    ):
+        ydl.deprecated_feature("old option")
+    problems = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert [r.levelno for r in problems] == [logging.WARNING]
 
 
 def test_transport_patch_is_idempotent():
