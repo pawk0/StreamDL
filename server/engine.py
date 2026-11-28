@@ -298,7 +298,13 @@ def execute_download(
         if task.pause_requested:
             raise DownloadPausedError("Download paused by user.")
 
+    # Highest byte count seen per stream file. Separate video/audio downloads each report
+    # their own counter, so progress is only comparable within the same file.
+    stream_high_water: dict[str, int] = {}
+    progress_events = 0
+
     def progress_hook(d):
+        nonlocal progress_events
         status = d.get("status")
         fn = d.get("filename")
         tmpfn = d.get("tmpfilename")
@@ -335,6 +341,10 @@ def execute_download(
                     logger.debug(f"Failed to parse percent string {d.get('_percent_str')}: {e}")
 
             task.downloaded_bytes = downloaded
+            stream_key = tmpfn or fn
+            if stream_key and downloaded > stream_high_water.get(stream_key, 0):
+                stream_high_water[stream_key] = downloaded
+                progress_events += 1
             task.speed_raw = speed
             task.speed = f"{format_bytes(speed)}/s" if speed else "Calculating..."
             task.eta = format_eta(eta)
@@ -459,19 +469,20 @@ def execute_download(
         the task once a whole run of retries passes without receiving any new bytes.
         """
         while True:
-            bytes_before = task.downloaded_bytes or 0
+            events_before = progress_events
             try:
                 _run_ydl(opts)
                 return
             except Exception as err:
                 if task.cancel_requested or task.pause_requested or not is_resumable_transfer_error(err):
                     raise
-                if (task.downloaded_bytes or 0) <= bytes_before:
+                # A run made progress if any stream file grew past its previous high-water mark.
+                if progress_events == events_before:
                     raise
                 logger.warning(
-                    "Task %s exhausted retries after progress (%s -> %s bytes); resuming: %s",
+                    "Task %s exhausted retries after receiving new data; resuming: %s",
                     # yt-dlp error text embeds "\r", which would overwrite this console line.
-                    task.id, bytes_before, task.downloaded_bytes, " ".join(redact_message(str(err)).split()),
+                    task.id, " ".join(redact_message(str(err)).split()),
                 )
             check_interruption()
 

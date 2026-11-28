@@ -1,6 +1,7 @@
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import ClassVar
 
 import pytest
 from yt_dlp.utils import ContentTooShortError, DownloadError
@@ -212,3 +213,67 @@ def _download_error_caused_by(cause: ContentTooShortError) -> DownloadError:
 )
 def test_is_resumable_transfer_error(err, expected):
     assert engine.is_resumable_transfer_error(err) is expected
+
+
+class ScriptedYDL:
+    """Fake YoutubeDL whose download runs replay scripted per-stream progress, then fail or finish."""
+
+    runs: ClassVar[list[list[tuple[str, int]]]] = []
+    started: ClassVar[int] = 0
+
+    def __init__(self, opts):
+        self.opts = opts
+        self.params = opts
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def extract_info(self, url, download=True):
+        if not download:
+            return
+        run = ScriptedYDL.runs[ScriptedYDL.started]
+        ScriptedYDL.started += 1
+        for stream, downloaded in run:
+            for hook in self.opts["progress_hooks"]:
+                hook({"status": "downloading", "tmpfilename": stream, "downloaded_bytes": downloaded, "total_bytes": 1000})
+        if ScriptedYDL.started < len(ScriptedYDL.runs):
+            raise DownloadError("ERROR: [download] Got error: 1 bytes read, 9 more expected. Giving up after 10 retries")
+
+
+def run_scripted(monkeypatch, tmp_path, runs):
+    monkeypatch.setattr(ScriptedYDL, "runs", runs)
+    monkeypatch.setattr(ScriptedYDL, "started", 0)
+    monkeypatch.setattr(engine.yt_dlp, "YoutubeDL", ScriptedYDL)
+    task = DownloadTask("split-task", "https://example.com/v.mp4", title="Split Video")
+    execute_download(task, str(tmp_path), resolver=lambda url, headers: None)
+    return task, ScriptedYDL.started
+
+
+def test_progress_on_second_stream_counts_as_progress(monkeypatch, tmp_path):
+    video, audio = str(tmp_path / "v.f137.mp4.part"), str(tmp_path / "v.f140.m4a.part")
+    task, started = run_scripted(monkeypatch, tmp_path, [
+        [(video, 0), (video, 600)],
+        # Video finishes, then audio drops early: its counter stays below the video's 600.
+        [(video, 600), (video, 1000), (audio, 0), (audio, 50)],
+        [(audio, 50), (audio, 1000)],
+    ])
+
+    assert task.status == "completed", task.error_message
+    assert started == 3
+
+
+def test_resumed_offset_alone_is_not_progress(monkeypatch, tmp_path):
+    audio = str(tmp_path / "v.f140.m4a.part")
+    task, started = run_scripted(monkeypatch, tmp_path, [
+        [(audio, 0), (audio, 50)],
+        # yt-dlp reports the resume offset first; no bytes beyond it arrive.
+        [(audio, 50)],
+        [(audio, 1000)],
+    ])
+
+    assert task.status == "failed"
+    assert "giving up after" in (task.error_message or "").lower()
+    assert started == 2
