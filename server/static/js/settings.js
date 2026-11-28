@@ -12,6 +12,8 @@ export function initSettings({ refresh: fetchQueue }) {
   const valConcurrency = document.getElementById('val-concurrency');
   const settingProviderConcurrency = document.getElementById('setting-provider-concurrency');
   const valProviderConcurrency = document.getElementById('val-provider-concurrency');
+  const settingFragmentConcurrency = document.getElementById('setting-fragment-concurrency');
+  const valFragmentConcurrency = document.getElementById('val-fragment-concurrency');
   const providersList = document.getElementById('providers-list');
   const btnAddProvider = document.getElementById('btn-add-provider');
   const settingFolder = document.getElementById('setting-folder');
@@ -100,6 +102,10 @@ export function initSettings({ refresh: fetchQueue }) {
           settingProviderConcurrency.value = data.settings.max_concurrent_per_provider || 1;
           valProviderConcurrency.textContent = settingProviderConcurrency.value;
         }
+        if (settingFragmentConcurrency) {
+          settingFragmentConcurrency.value = data.settings.concurrent_fragment_downloads || 1;
+          valFragmentConcurrency.textContent = settingFragmentConcurrency.value;
+        }
         settingFolder.value = data.settings.download_dir || '';
         settingQuality.value = data.settings.default_quality || 'best';
         settingFormat.value = data.settings.default_format || 'mp4';
@@ -135,6 +141,12 @@ export function initSettings({ refresh: fetchQueue }) {
     });
   }
 
+  if (settingFragmentConcurrency) {
+    settingFragmentConcurrency.addEventListener('input', () => {
+      valFragmentConcurrency.textContent = settingFragmentConcurrency.value;
+    });
+  }
+
   formSettings.addEventListener('submit', async (e) => {
     e.preventDefault();
 
@@ -159,6 +171,7 @@ export function initSettings({ refresh: fetchQueue }) {
     const updated = {
       max_concurrent: parseInt(settingConcurrency.value, 10),
       max_concurrent_per_provider: settingProviderConcurrency ? parseInt(settingProviderConcurrency.value, 10) : 1,
+      concurrent_fragment_downloads: settingFragmentConcurrency ? parseInt(settingFragmentConcurrency.value, 10) : 1,
       providers: providers,
       download_dir: settingFolder.value.trim(),
       default_quality: settingQuality.value,

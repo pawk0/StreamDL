@@ -71,6 +71,23 @@ ALLOWED_HOSTS: tuple[str, ...] = ("localhost", "127.0.0.1")
 
 VALID_TLS_MODES: tuple[str, ...] = ("auto", "strict", "permissive")
 
+# Parallel fragment requests per HLS/DASH download (yt-dlp's concurrent_fragment_downloads).
+# Defaults to 1 because many CDNs rate-limit bursts of fragment requests.
+MIN_CONCURRENT_FRAGMENTS = 1
+MAX_CONCURRENT_FRAGMENTS = 16
+DEFAULT_CONCURRENT_FRAGMENTS = 1
+
+
+def clamp_concurrent_fragments(value: object) -> int:
+    """Coerce a stored value to a fragment thread count, falling back to the default."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return DEFAULT_CONCURRENT_FRAGMENTS
+    try:
+        count = int(value)
+    except (ValueError, OverflowError):
+        return DEFAULT_CONCURRENT_FRAGMENTS
+    return max(MIN_CONCURRENT_FRAGMENTS, min(MAX_CONCURRENT_FRAGMENTS, count))
+
 DEFAULT_SETTINGS = {
     "download_dir": DEFAULT_DOWNLOAD_DIR,
     "max_concurrent": 3,
@@ -81,6 +98,7 @@ DEFAULT_SETTINGS = {
     "port": 7921,
     "allowed_origins": list(DEFAULT_ALLOWED_ORIGIN_PATTERNS),
     "tls_mode": "auto",
+    "concurrent_fragment_downloads": DEFAULT_CONCURRENT_FRAGMENTS,
 }
 
 
@@ -152,6 +170,10 @@ def load_settings(force_reload: bool = False) -> dict:
             else:
                 settings["tls_mode"] = "auto"
 
+        settings["concurrent_fragment_downloads"] = clamp_concurrent_fragments(
+            settings.get("concurrent_fragment_downloads")
+        )
+
         _cached_settings = copy.deepcopy(settings)
         _cached_path = settings_file
         _cached_mtime = file_mtime
@@ -197,6 +219,11 @@ def save_settings(new_settings: dict) -> dict:
             settings["tls_mode"] = "auto" if bool(new_settings["tls_verify"]) else "permissive"
         elif "check_certificate" in new_settings:
             settings["tls_mode"] = "auto" if bool(new_settings["check_certificate"]) else "permissive"
+
+        if "concurrent_fragment_downloads" in new_settings:
+            settings["concurrent_fragment_downloads"] = clamp_concurrent_fragments(
+                new_settings["concurrent_fragment_downloads"]
+            )
 
         if "providers" in new_settings and isinstance(new_settings["providers"], list):
             cleaned_providers = []
@@ -249,6 +276,10 @@ def save_settings(new_settings: dict) -> dict:
                     temp_file.unlink()
                 except OSError:
                     pass
+
+        settings["concurrent_fragment_downloads"] = clamp_concurrent_fragments(
+            settings.get("concurrent_fragment_downloads")
+        )
 
         _cached_settings = copy.deepcopy(settings)
         _cached_path = settings_file

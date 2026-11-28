@@ -66,5 +66,6 @@
     "^moz-extension://.*",
     "^extension://.*"
   ],
-  "tls_mode": "auto"
+  "tls_mode": "auto",
+  "concurrent_fragment_downloads": 1
 }

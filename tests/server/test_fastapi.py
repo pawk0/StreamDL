@@ -39,6 +39,8 @@ def test_download_validation(client, body, path):
         ("max_concurrent", 0),
         ("max_concurrent", 11),
         ("max_concurrent_per_provider", 11),
+        ("concurrent_fragment_downloads", 0),
+        ("concurrent_fragment_downloads", 17),
         ("port", 0),
         ("port", 65536),
         ("tls_mode", "off"),
@@ -56,6 +58,8 @@ def test_settings_validation(client, field, value):
     [
         ("max_concurrent", 1),
         ("max_concurrent", 10),
+        ("concurrent_fragment_downloads", 1),
+        ("concurrent_fragment_downloads", 16),
         ("port", 1),
         ("port", 65535),
         ("tls_mode", "strict"),
