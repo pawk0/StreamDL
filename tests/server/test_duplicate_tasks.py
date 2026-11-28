@@ -2,6 +2,7 @@ import concurrent.futures
 import http.server
 import json
 import os
+import sys
 import threading
 
 import pytest
@@ -53,17 +54,19 @@ def test_reproduce_duplicate_filename_collision_and_fix(manager, isolated_env, v
 
     # 2. Simulate file being locked in-use (e.g. by Windows Explorer thumbnailing or a media player)
     with open(t1.filepath, "rb"):
-        # Demonstrate root cause: on Windows, renaming a .part file over a locked destination raises WinError 32
-        fake_part = os.path.join(download_dir, "vid_example.mp4.part")
-        with open(fake_part, "wb") as pf:
-            pf.write(b"part_data")
-        try:
-            with pytest.raises(PermissionError) as exc_info:
-                os.replace(fake_part, t1.filepath)
-            assert "WinError 32" in str(exc_info.value) or "Access is denied" in str(exc_info.value)
-        finally:
-            if os.path.exists(fake_part):
-                os.remove(fake_part)
+        # Demonstrate root cause: on Windows, renaming a .part file over a locked destination raises WinError 32.
+        # POSIX filesystems allow replacing an open file, so the root cause only reproduces on Windows.
+        if sys.platform == "win32":
+            fake_part = os.path.join(download_dir, "vid_example.mp4.part")
+            with open(fake_part, "wb") as pf:
+                pf.write(b"part_data")
+            try:
+                with pytest.raises(PermissionError) as exc_info:
+                    os.replace(fake_part, t1.filepath)
+                assert "WinError 32" in str(exc_info.value) or "Access is denied" in str(exc_info.value)
+            finally:
+                if os.path.exists(fake_part):
+                    os.remove(fake_part)
 
         # 3. Enqueuing through the manager with a different URL auto-disambiguates at enqueue time:
         t2 = manager.add_task(url=f"{video_server}?alt=1", title="vid_example")

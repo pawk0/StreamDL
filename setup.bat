@@ -21,12 +21,24 @@ if not exist ".venv\Scripts\python.exe" (
 
 echo [*] Upgrading pip and installing requirements...
 ".venv\Scripts\python.exe" -m pip install --upgrade pip
-".venv\Scripts\pip.exe" install -r requirements.txt
+set "REQS=requirements.txt"
+if /i "%~1"=="--dev" set "REQS=requirements-dev.txt"
+".venv\Scripts\pip.exe" install -r "%REQS%"
 
 if %errorlevel% neq 0 (
     echo [!] Failed to install requirements.
     pause
     exit /b 1
+)
+
+if /i "%~1"=="--dev" (
+    echo [*] Installing Playwright Chromium for the test suite...
+    ".venv\Scripts\python.exe" -m playwright install chromium
+    if errorlevel 1 (
+        echo [!] Failed to install Playwright Chromium.
+        pause
+        exit /b 1
+    )
 )
 
 echo.
