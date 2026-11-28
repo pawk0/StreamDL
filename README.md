@@ -67,9 +67,9 @@ We provide automated 1-click Windows batch scripts:
    ```powershell
    .\setup.bat
    ```
-   *This automatically creates the `.venv` virtual environment and installs `fastapi`, `uvicorn`, `pydantic`, `jinja2`, `httpx`, and `yt-dlp`.*
+   *This automatically creates the `.venv` virtual environment and installs `fastapi`, `uvicorn`, `pydantic`, `jinja2`, `yt-dlp`, and `pycryptodomex`.*
 
-   To also install the test, lint and type-check tools (pytest, Playwright with Chromium, ruff, pyrefly), run `.\setup.bat --dev`.
+   To also install the test, lint and type-check tools (pytest, httpx2, Playwright with Chromium, ruff, pyrefly), run `.\setup.bat --dev`.
 
 2. **Start the Local Server**:
    Double-click `run_server.bat` or run:
