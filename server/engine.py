@@ -426,7 +426,8 @@ def execute_download(
                     raise
                 logger.warning(
                     "Task %s exhausted retries after progress (%s -> %s bytes); resuming: %s",
-                    task.id, bytes_before, task.downloaded_bytes, redact_message(str(err)),
+                    # yt-dlp error text embeds "\r", which would overwrite this console line.
+                    task.id, bytes_before, task.downloaded_bytes, " ".join(redact_message(str(err)).split()),
                 )
             check_interruption()
 
