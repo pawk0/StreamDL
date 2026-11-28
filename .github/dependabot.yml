@@ -16,7 +16,11 @@ updates:
       include: scope
 
   - package-ecosystem: github-actions
-    directory: /
+    # "/" only covers .github/workflows; composite actions need their own entry,
+    # or their pins fall behind the workflows' (setup-uv sat at v7 while ci.yml had v10).
+    directories:
+      - /
+      - /.github/actions/*
     schedule:
       interval: weekly
     groups:
