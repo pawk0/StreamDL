@@ -25,7 +25,6 @@ The StreamDL browser companion extension requests only the minimum necessary per
 | `storage` | Stores your local extension preferences (e.g., custom local server port, cached provider definitions). Data is stored exclusively in `chrome.storage.local` on your device. |
 | `activeTab` & `tabs` | Reads the title and URL of the active tab when you click the extension popup to display stream context and let you queue downloads with one click. |
 | `contextMenus` | Provides the convenient right-click context menu option ("Download with yt-dlp") to queue a video link directly to your local server. |
-| `notifications` | Displays optional local desktop notifications when a download completes or fails. |
 | `host_permissions` (`<all_urls>`, `localhost`) | Required to monitor media network requests across arbitrary websites and send download commands to your local server (`http://localhost:7921/*` and `http://127.0.0.1:7921/*`). |
 
 ---

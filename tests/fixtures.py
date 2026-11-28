@@ -65,7 +65,7 @@ def isolated_env(tmp_path, monkeypatch, request):
 @pytest.fixture
 def client(isolated_env):
     """Run ASGI lifespan while isolated settings still exist."""
-    with TestClient(create_app(isolated_env["manager"])) as client:
+    with TestClient(create_app(isolated_env["manager"]), base_url="http://127.0.0.1") as client:
         yield client
 
 

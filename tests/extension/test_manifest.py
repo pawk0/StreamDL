@@ -27,9 +27,9 @@ def test_manifest_permissions():
         "contextMenus",
         "activeTab",
         "tabs",
-        "notifications",
     }
     assert required_permissions.issubset(permissions)
+    assert "notifications" not in permissions
 
 
 def test_manifest_host_permissions():

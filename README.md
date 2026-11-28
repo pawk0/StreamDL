@@ -260,7 +260,7 @@ StreamDL is built with a strict **local-first, privacy-by-design** philosophy:
 - **100% Local Execution**: All stream sniffing, format analysis, and video downloads occur entirely on your machine.
 - **Zero Telemetry**: No analytics, tracking beacons, error reports, or telemetry data are collected or sent to any remote server.
 - **Direct Connection Only**: The browser extension communicates strictly with your local Python server at `http://localhost:7921`. Stream downloads are fetched directly by `yt-dlp` from the media provider's CDN—no intermediary proxy or cloud relay is ever used.
-- **Minimal Permissions**: Extension permissions (`webRequest`, `storage`, `activeTab`, `contextMenus`, `notifications`) are used exclusively for core functionality on your local computer.
+- **Minimal Permissions**: Extension permissions (`webRequest`, `storage`, `activeTab`, `tabs`, `contextMenus`) are used exclusively for core functionality on your local computer.
 
 For complete details, see the full [Privacy Policy](PRIVACY.md).
 

@@ -65,6 +65,10 @@ DEFAULT_ALLOWED_ORIGIN_PATTERNS: list[str] = [
     r"^extension://.*",
 ]
 
+# The server binds to loopback only; rejecting any other Host header blocks
+# DNS-rebinding pages from gaining same-origin access to the API.
+ALLOWED_HOSTS: tuple[str, ...] = ("localhost", "127.0.0.1")
+
 VALID_TLS_MODES: tuple[str, ...] = ("auto", "strict", "permissive")
 
 DEFAULT_SETTINGS = {
