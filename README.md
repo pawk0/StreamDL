@@ -54,7 +54,7 @@ A modern, robust personal media archiving solution that captures video streams d
 
 ### Prerequisites
 - **[uv](https://docs.astral.sh/uv/)** (recommended): `winget install --id=astral-sh.uv -e`. With uv installed, a separate Python install is optional; uv downloads a suitable interpreter automatically.
-- **Python 3.10+** if you don't use uv (Python 3.13 and 3.14 are verified and supported)
+- **Python 3.13+** if you don't use uv (Python 3.13 and 3.14 are verified and supported)
 - **ffmpeg** (Used for merging video and audio streams into a single MP4)
 
 ---
