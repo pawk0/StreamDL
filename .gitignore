@@ -81,5 +81,5 @@ test_downloads*/
 *.pem
 extension.zip
 
-# Personal settings file
-settings.json
+# Local user settings (written by the server at runtime)
+/settings.json
