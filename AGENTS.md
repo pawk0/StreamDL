@@ -2,6 +2,7 @@
 
 ## Tooling (Windows, project venv)
 
+- Setup: `.\setup.bat --dev` installs `requirements-dev.txt` and Playwright Chromium.
 - Lint: `.\.venv\Scripts\python.exe -m ruff check <path>`
 - Types: `.\.venv\Scripts\python.exe -m pyrefly check`
 - Tests: `.\.venv\Scripts\python.exe -m pytest`

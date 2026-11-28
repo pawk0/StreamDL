@@ -69,6 +69,8 @@ We provide automated 1-click Windows batch scripts:
    ```
    *This automatically creates the `.venv` virtual environment and installs `fastapi`, `uvicorn`, `pydantic`, `jinja2`, `httpx`, and `yt-dlp`.*
 
+   To also install the test, lint and type-check tools (pytest, Playwright with Chromium, ruff, pyrefly), run `.\setup.bat --dev`.
+
 2. **Start the Local Server**:
    Double-click `run_server.bat` or run:
    ```powershell
@@ -153,7 +155,8 @@ Settings are saved in `settings.json`.
 video_dl/
 ├── .venv/                      # Python virtual environment
 ├── requirements.txt            # Python dependencies (FastAPI, Uvicorn, Pydantic, Jinja2, HTTPX, yt-dlp)
-├── setup.bat                   # 1-click environment setup script
+├── requirements-dev.txt        # Development tooling (pytest, Playwright, ruff, pyrefly)
+├── setup.bat                   # 1-click environment setup script (`--dev` adds test tooling)
 ├── run_server.bat              # 1-click server launch script
 ├── run_server.py               # Server entry point
 ├── settings.json               # Persisted user settings
@@ -215,7 +218,7 @@ video_dl/
 
 StreamDL includes a comprehensive test suite covering the local FastAPI server, concurrency dispatcher, cancellation cleanup, and the browser extension.
 
-Run the test suite using pytest:
+Install the development tooling first with `.\setup.bat --dev` (or `pip install -r requirements-dev.txt` followed by `python -m playwright install chromium`), then run the test suite using pytest:
 
 ```powershell
 # Run all fast unit and integration tests (230+ tests)
