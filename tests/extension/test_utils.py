@@ -176,6 +176,38 @@ def test_analyze_stream_url_content_type(
     assert (res and res["type"]) == expected_type
 
 
+PROXY = "https://proxy.example/proxy"
+
+
+@pytest.mark.parametrize(
+    ("url", "type_hint", "content_type", "expected_type"),
+    [
+        # Segments behind a proxy are judged by the upstream URL in the query
+        (f"{PROXY}?url=https://cdn.example/hls/segment-1.m4s", "", "video/mp4", None),
+        (f"{PROXY}?url=https%3A%2F%2Fcdn.example%2Fhls%2Fseg1.m4s", "", "video/mp4", None),
+        (f"{PROXY}.php?id=7&src=https://cdn.example/hls/chunk_3.ts", "media", "", None),
+        (f"{PROXY}?url=https://cdn.example/a/seg-4.mp4?sig=x", "", "video/mp4", None),
+        # Playlists and media behind a proxy are still offered
+        (f"{PROXY}?url=https://cdn.example/hls/master.m3u8", "", "", "HLS (.m3u8)"),
+        (f"{PROXY}?url=https://cdn.example/files/movie.mp4", "", "video/mp4", "MP4 Video"),
+        (f"{PROXY}?ref=https://site.example/watch&id=1", "media", "", "Direct Media Stream"),
+        # A stream file's own name wins over unrelated URLs in its query
+        ("https://cdn.example/hls/master.m3u8?poster=https://cdn.example/a.jpg", "", "",
+         "HLS (.m3u8)"),
+        ("https://cdn.example/files/movie.mp4?sub=https://cdn.example/en.vtt", "", "",
+         "MP4 Video"),
+    ],
+)
+def test_analyze_stream_url_proxied_upstream(
+    browser_page, url: str, type_hint: str, content_type: str, expected_type: str | None
+):
+    res = browser_page.evaluate(
+        "([url, hint, ct]) => StreamDLUtils.analyzeStreamUrl(url, hint, ct)",
+        [url, type_hint, content_type],
+    )
+    assert (res and res["type"]) == expected_type
+
+
 def test_get_stream_key_groups_variants(browser_page):
     key1 = browser_page.evaluate(
         "() => StreamDLUtils.getStreamKey('https://cdn.example.com/hls/live/master.m3u8')"
