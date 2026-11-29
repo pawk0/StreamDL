@@ -55,13 +55,15 @@ A modern, robust personal media archiving solution that captures video streams d
 ## Getting Started
 
 ### Prerequisites
-- **[uv](https://docs.astral.sh/uv/)** (recommended): `winget install --id=astral-sh.uv -e`. With uv installed, a separate Python install is optional; uv downloads a suitable interpreter automatically.
+- **[uv](https://docs.astral.sh/uv/)** (recommended). Windows: `winget install --id=astral-sh.uv -e`. macOS: `brew install uv`. Linux/macOS without Homebrew: `curl -LsSf https://astral.sh/uv/install.sh | sh`. With uv installed, a separate Python install is optional; uv downloads a suitable interpreter automatically.
 - **Python 3.13+** if you don't use uv (Python 3.13 and 3.14 are verified and supported)
-- **ffmpeg** (Used for merging video and audio streams into a single MP4)
+- **ffmpeg** (Used for merging video and audio streams into a single MP4). Windows: `winget install --id=Gyan.FFmpeg -e`. macOS: `brew install ffmpeg`. Debian/Ubuntu: `sudo apt install ffmpeg`.
 
 ---
 
 ### Step 1: Set Up & Start the Server
+
+#### Windows
 
 We provide automated 1-click Windows batch scripts:
 
@@ -96,6 +98,32 @@ $env:VIDEO_DL_DEBUG = "1"
 
 Set `$env:VIDEO_DL_DEBUG = "0"` and restart the server to return to normal output.
 
+#### macOS and Linux
+
+There are no shell wrappers; run the same steps as `setup.bat` and `run_server.bat` from the project folder:
+
+```bash
+# One-time setup: locked dependencies, then the newest yt-dlp (re-run the second line to update it)
+uv sync --locked --no-dev
+uv pip install --upgrade yt-dlp
+
+# Start the server on http://localhost:7921
+.venv/bin/python run_server.py
+```
+
+Start the server with `.venv/bin/python` rather than `uv run`: `uv run` re-syncs the environment and would downgrade yt-dlp to the version pinned in `uv.lock`. Use `uv sync --locked` (without `--no-dev`) to also install the development tools.
+
+Without uv, use the pip fallback:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m pip install --upgrade yt-dlp
+.venv/bin/python run_server.py
+```
+
+For detailed diagnostics, start it with `VIDEO_DL_DEBUG=1 .venv/bin/python run_server.py`.
+
 ---
 
 ### Step 2: Install the Browser Extension
@@ -106,14 +134,13 @@ StreamDL supports **Google Chrome, Microsoft Edge, Brave, Opera**, and **Mozilla
 1. Open your browser and go to `chrome://extensions` (or `edge://extensions`).
 2. Enable **Developer mode** using the toggle switch in the top-right corner.
 3. Click **Load unpacked** in the top-left corner.
-4. Select the `extension` folder inside this project directory:
-   `c:\Users\Pawel\Desktop\projects\video_dl\extension`
+4. Select the `extension` folder inside your StreamDL project folder (for example `C:\path\to\StreamDL\extension` or `~/StreamDL/extension`).
 5. Pin the **StreamDL** icon to your browser toolbar.
 
 #### For Mozilla Firefox:
 1. Open Firefox and navigate to `about:debugging#/runtime/this-firefox`.
 2. Click **Load Temporary Add-on...**.
-3. In the file dialog, navigate to `c:\Users\Pawel\Desktop\projects\video_dl\extension` and select `manifest.json`.
+3. In the file dialog, open the `extension` folder inside your StreamDL project folder and select `manifest.json`.
 4. Pin the **StreamDL** icon to your browser toolbar.
 
 ---
@@ -158,7 +185,7 @@ Settings are saved in `settings.json`.
 ## Project Structure
 
 ```
-video_dl/
+StreamDL/
 ├── .venv/                      # Python virtual environment
 ├── pyproject.toml              # Dependencies, dev tooling group, pytest & pyrefly config
 ├── uv.lock                     # Locked dependency versions (source of truth)
@@ -179,6 +206,7 @@ video_dl/
 │   ├── diskspace.py            # Free-space probing, size estimates & admission checks
 │   ├── resolvers.py            # Video host resolvers (e.g. Doodstream)
 │   ├── utils.py                # Pure formatting & filename sanitation utils
+│   ├── version.py              # App version, read from pyproject.toml
 │   ├── static/
 │   │   ├── css/style.css       # Modern dark glassmorphic dashboard CSS
 │   │   └── js/                 # Native ES modules (no build step)
@@ -244,7 +272,7 @@ uv run ruff check .
 uv run pyrefly check
 ```
 
-Without uv, run the same tools through the venv interpreter, e.g. `.\.venv\Scripts\python.exe -m pytest`.
+Without uv, run the same tools through the venv interpreter, e.g. `.\.venv\Scripts\python.exe -m pytest` on Windows or `.venv/bin/python -m pytest` on macOS and Linux.
 
 ### Updating dependencies
 
