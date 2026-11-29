@@ -17,6 +17,7 @@ from server.config import (
     match_provider,
     tls_fallback_provider_name,
 )
+from server.diagnostics import redact_url
 from server.utils import (
     FALLBACK_USER_AGENT,
     is_domain_or_subdomain,
@@ -75,7 +76,7 @@ def open_url_with_tls_policy(
             pname = tls_fallback_provider_name(req_url)
             if pname is not None:
                 logger.warning(
-                    f"TLS certificate verification failed for {req_url} ({e}); "
+                    f"TLS certificate verification failed for {redact_url(req_url)} ({e}); "
                     f"falling back to unverified TLS for matched provider '{pname}' rotating domain."
                 )
                 unverified_ctx = ssl._create_unverified_context()
@@ -257,7 +258,7 @@ class StreamResolver:
         try:
             return bool(self.matcher(url))
         except Exception as e:  # noqa: BLE001 - third-party resolver matcher plugins may raise arbitrary exceptions
-            logger.debug(f"Resolver matcher error for '{self.name}' on {url}: {e}")
+            logger.debug(f"Resolver matcher error for '{self.name}' on {redact_url(url)}: {e}")
             return False
 
     def resolve(
@@ -327,7 +328,7 @@ class ResolverRegistry:
                     if res is not None:
                         return res
                 except Exception as e:  # noqa: BLE001 - third-party resolver plugins may raise arbitrary exceptions during resolution
-                    logger.warning(f"Resolver '{r.name}' error resolving {url}: {e}")
+                    logger.warning(f"Resolver '{r.name}' error resolving {redact_url(url)}: {e}")
         return None
 
     def clear(self) -> None:

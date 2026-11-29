@@ -250,7 +250,7 @@ def build_ydl_options(
             if parsed_ref.scheme and parsed_ref.netloc:
                 headers["Origin"] = f"{parsed_ref.scheme}://{parsed_ref.netloc}"
         except (ValueError, AttributeError) as e:
-            logger.debug(f"Failed to derive Origin from Referer {referer_val}: {e}")
+            logger.debug(f"Failed to derive Origin from Referer {redact_url(referer_val)}: {e}")
 
     ydl_opts["http_headers"] = headers
     ydl_opts["concurrent_fragment_downloads"] = concurrent_fragments
@@ -357,7 +357,10 @@ def execute_download(
             download_url, extra_headers = resolved
             download_headers.update(extra_headers)
     except Exception as resolve_err:  # noqa: BLE001 - non-fatal resolver failure falls back to original URL
-        logger.warning(f"Stream resolution non-fatal warning for task {task.id} ({task.url}): {resolve_err}")
+        logger.warning(
+            "Stream resolution non-fatal warning for task %s (%s): %s",
+            task.id, redact_url(task.url), redact_message(str(resolve_err)),
+        )
 
     def check_interruption():
         if task.cancel_requested:
