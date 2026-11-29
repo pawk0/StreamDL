@@ -237,7 +237,7 @@ body {
 /* Stats Grid */
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 16px;
   margin-bottom: 24px;
 }
@@ -259,6 +259,9 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
+  /* Room for a two-line label, so values stay aligned when narrow cards wrap theirs. */
+  min-height: 40px;
   margin-bottom: 12px;
 }
 
@@ -283,6 +286,30 @@ body {
 .stat-icon-wrap.amber { background: rgba(245, 158, 11, 0.15); color: var(--color-amber); }
 .stat-icon-wrap.emerald { background: rgba(16, 185, 129, 0.15); color: var(--color-emerald); }
 .stat-icon-wrap.violet { background: rgba(139, 92, 246, 0.15); color: var(--color-violet); }
+.stat-icon-wrap.indigo { background: rgba(99, 102, 241, 0.15); color: var(--color-primary); }
+
+/* Free-space card: usage meter, rose when below the configured reserve */
+.disk-meter {
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+  margin: 6px 0 8px;
+}
+
+.disk-meter-fill {
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: var(--color-primary);
+  transition: width 0.4s ease, background-color 0.2s;
+}
+
+.disk-card.disk-low { border-color: rgba(244, 63, 94, 0.45); }
+.disk-card.disk-low .stat-value,
+.disk-card.disk-low .stat-footer { color: var(--color-rose); }
+.disk-card.disk-low .stat-icon-wrap { background: rgba(244, 63, 94, 0.15); color: var(--color-rose); }
+.disk-card.disk-low .disk-meter-fill { background: var(--color-rose); }
 
 .stat-value {
   font-size: 1.9rem;

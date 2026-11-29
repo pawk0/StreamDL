@@ -43,6 +43,7 @@ A modern, robust personal media archiving solution that captures video streams d
 - **Concurrent Downloads with Queuing**: Configure how many downloads run in parallel (default: 3). Additional items enter the queue and start automatically as slots free up.
 - **Pause and Resume**: Pause queued or running tasks from the dashboard. Paused downloads keep their partial files and release their slot once the worker stops. Resume starts immediately, bypassing global and provider concurrency limits; it may temporarily exceed those limits. Sources without resume support restart the download. Pausing waits for the next download/postprocessing checkpoint, and a resume requested during that wait starts as soon as the old worker exits. Paused tasks remain in the Active tab and can still be cancelled.
 - **Retry Failed Downloads**: Failed tasks show a Retry button that re-queues the same task in place. The retry waits for a free slot like any queued task, keeps the original output filename and partial files so sources with range support continue where they stopped, and is refused while an equivalent task (same title and URL) or the same filename is already active.
+- **Disk-Space Checks**: The dashboard shows free space in the download folder, turning red once it falls below the configured reserve. Before a download starts, its size is estimated from the selected formats, counting the temporary second copy that merging video and audio or remuxing HLS needs. If that, plus the reserve, does not fit in the free space not already set aside for other running downloads, the task fails with a "Not enough disk space" message and nothing is downloaded. When the size is unknown, the download only has to leave the reserve free. Running downloads re-check every 2 seconds and stop if free space drops below the reserve. Partial files are kept, so Retry resumes once space is freed.
 - **Modern Web Dashboard**: Real-time progress tracking, live download speed, ETA, progress bars, cancellation, download history, and settings at `http://localhost:7921`.
 - **Referer & Header Passing**: Automatically passes `Referer` and `User-Agent` headers from the browser to prevent HTTP 403 Forbidden errors from CDN token checkers.
 - **Quality & Format Controls**: Download in Best Available, 1080p FHD, 720p HD, 480p SD, or extract pure audio as MP3.
@@ -147,6 +148,7 @@ Click the **Settings** gear icon in the Web UI (`http://localhost:7921`) to cust
 - **Parallel Fragments per Download**: Slider from 1 to 16 for yt-dlp's `concurrent_fragment_downloads` (HLS/DASH segments fetched at once per video). Defaults to 1; raise it to speed up HLS, lower it if a CDN starts returning 403/429 errors.
 - **Streaming Providers & Domain Patterns**: Add custom providers, wildcard CDN patterns, and per-provider concurrency limits, or map unconfigured domains directly using the `+` button next to the domain. Each provider's optional **Fragments** value (`max_fragments`, 1 to 16) replaces the global *Parallel Fragments per Download* for that provider's downloads; leave it blank to use the global value.
 - **Download Destination Folder**: Custom path on your computer (defaults to `~/Downloads/VideoDL`).
+- **Minimum Free Space (MB)**: Free space every download must leave in the download folder (`min_free_space_mb`, 0 to 1048576, default 500). Set 0 to disable the reserve; downloads whose estimated size does not fit are still refused.
 - **Default Quality & Format**: Preferred preset for new downloads.
 
 Settings are saved in `settings.json`.
@@ -174,6 +176,7 @@ video_dl/
 │   ├── engine.py               # yt-dlp option configuration & execution engine
 │   ├── task.py                 # DownloadTask model & progress state
 │   ├── cleanup.py              # Windows handle release & temp file cleanup
+│   ├── diskspace.py            # Free-space probing, size estimates & admission checks
 │   ├── resolvers.py            # Video host resolvers (e.g. Doodstream)
 │   ├── utils.py                # Pure formatting & filename sanitation utils
 │   ├── static/
@@ -278,9 +281,11 @@ This project is licensed under the [MIT License](LICENSE).
 
 The local server uses FastAPI (0.135 or later), Pydantic v2, explicit Jinja2 templates, and Uvicorn. The existing `run_server.py`, `run_server.bat`, and `setup.bat` entry points remain supported. Install dependencies with `.\setup.bat` (or `uv sync --no-dev`).
 
-Open `/docs` for interactive OpenAPI documentation, `/redoc` for the reference, or `/openapi.json` for the machine-readable contract. Existing REST routes and the `/download` alias retain their success envelopes and domain-error responses. Invalid request fields now return FastAPI's standard HTTP 422 `detail` response. Settings updates are partial: omitted fields retain their saved values. Quality choices are `best`, `1080p`, `720p`, `480p`, and `audio`; formats are `mp4`, `mkv`, and `mp3`. Concurrency limits range from 1 to 10, `concurrent_fragment_downloads` and a provider's optional `max_fragments` from 1 to 16 (`null` inherits the global value), ports from 1 to 65535, and TLS modes are `auto`, `strict`, and `permissive`. Legacy `tls_verify` and `check_certificate` settings are accepted.
+Open `/docs` for interactive OpenAPI documentation, `/redoc` for the reference, or `/openapi.json` for the machine-readable contract. Existing REST routes and the `/download` alias retain their success envelopes and domain-error responses. Invalid request fields now return FastAPI's standard HTTP 422 `detail` response. Settings updates are partial: omitted fields retain their saved values. Quality choices are `best`, `1080p`, `720p`, `480p`, and `audio`; formats are `mp4`, `mkv`, and `mp3`. Concurrency limits range from 1 to 10, `concurrent_fragment_downloads` and a provider's optional `max_fragments` from 1 to 16 (`null` inherits the global value), `min_free_space_mb` from 0 to 1048576, ports from 1 to 65535, and TLS modes are `auto`, `strict`, and `permissive`. Legacy `tls_verify` and `check_certificate` settings are accepted.
 
 `GET /api/events` streams named `queue` SSE events whose JSON is identical to `GET /api/queue`. Each connection starts with a fresh snapshot, then receives changed snapshots sampled every 250 ms while clients are connected. Slow subscribers retain only the newest pending snapshot. Idle connections receive a comment heartbeat every 15 seconds, with a 3-second reconnect hint. Events have no history or replay IDs; reconnecting gets current state. Responses disable caching and proxy buffering.
+
+`GET /api/queue` (and therefore each SSE snapshot) and `GET /api/status` include a `disk` object describing the download folder's filesystem: `path`, `free_bytes`, `total_bytes`, `free_str`, `total_str`, `used_percent`, `min_free_bytes`, `min_free_str`, and `low` (free space below the reserve). Readings are reused for up to 2 seconds. `disk` is `null` when free space cannot be read.
 
 The dashboard maintains one EventSource, shows Connecting/Reconnecting/Connected, and keeps the last queue visible during disconnection. Action-triggered refreshes remain available; stale refresh responses cannot overwrite newer live events. The dashboard closes its subscription when leaving the page and restores it on return.
 

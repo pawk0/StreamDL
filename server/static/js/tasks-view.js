@@ -8,6 +8,11 @@ export function createTasksView() {
   const statQueued = document.getElementById('stat-queued');
   const statCompleted = document.getElementById('stat-completed');
   const statConcurrency = document.getElementById('stat-concurrency');
+  const diskCard = document.getElementById('stat-disk-card');
+  const diskFree = document.getElementById('stat-disk-free');
+  const diskMeter = document.getElementById('stat-disk-meter');
+  const diskFill = document.getElementById('stat-disk-fill');
+  const diskNote = document.getElementById('stat-disk-note');
 
   const countAll = document.getElementById('count-all');
   const countActive = document.getElementById('count-active');
@@ -46,6 +51,8 @@ export function createTasksView() {
     statCompleted.textContent = completedTasks;
     statConcurrency.textContent = maxConcurrent;
 
+    updateDisk(data.disk);
+
     statActiveSpeed.textContent = totalSpeedRaw > 0
       ? `${formatSpeed(totalSpeedRaw)} total speed`
       : '0 B/s total speed';
@@ -63,6 +70,29 @@ export function createTasksView() {
     });
 
     renderTasks(filteredTasks);
+  }
+
+  // Free space in the download folder; refused downloads are flagged once below the reserve.
+  function updateDisk(disk) {
+    if (!diskCard) return;
+    if (!disk || typeof disk.free_bytes !== 'number') {
+      diskCard.classList.remove('disk-low');
+      diskFree.textContent = '--';
+      diskFill.style.width = '0%';
+      diskMeter.setAttribute('aria-valuenow', '0');
+      diskNote.textContent = 'Free space unavailable';
+      diskCard.removeAttribute('title');
+      return;
+    }
+    const used = Math.min(100, Math.max(0, Number(disk.used_percent) || 0));
+    diskFree.textContent = disk.free_str;
+    diskFill.style.width = `${used}%`;
+    diskMeter.setAttribute('aria-valuenow', String(used));
+    diskCard.classList.toggle('disk-low', Boolean(disk.low));
+    diskNote.textContent = disk.low
+      ? `Below ${disk.min_free_str} reserve · new downloads refused`
+      : `of ${disk.total_str} · ${Math.round(used)}% used`;
+    diskCard.title = disk.path || '';
   }
 
   function formatSpeed(bytesPerSec) {

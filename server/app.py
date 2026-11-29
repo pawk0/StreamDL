@@ -17,8 +17,10 @@ from server.config import (
     ALLOWED_HOSTS,
     DEFAULT_ALLOWED_ORIGIN_PATTERNS,
     load_settings,
+    min_free_space_bytes,
     save_settings,
 )
+from server.diskspace import disk_summary
 from server.downloader import DownloadManager, DuplicateTaskError
 from server.events import QueuePublisher
 from server.models import (
@@ -101,6 +103,7 @@ def get_status(manager: Manager):
         "max_concurrent": settings.get("max_concurrent", 3),
         "max_concurrent_per_provider": settings.get("max_concurrent_per_provider", 1),
         "download_dir": settings.get("download_dir"),
+        "disk": download_disk_summary(settings),
     }
 
 
@@ -439,6 +442,13 @@ def create_app(manager: DownloadManager | None = None) -> FastAPI:
     return application
 
 
+def download_disk_summary(settings: dict) -> dict | None:
+    download_dir = settings.get("download_dir")
+    if not isinstance(download_dir, str) or not download_dir:
+        return None
+    return disk_summary(download_dir, min_free_space_bytes(settings))
+
+
 def get_queue_for_manager(manager: DownloadManager) -> dict:
     settings = load_settings()
     tasks = manager.get_all_tasks()
@@ -456,6 +466,7 @@ def get_queue_for_manager(manager: DownloadManager) -> dict:
             ),
             "providers": settings.get("providers", []),
             "download_dir": settings.get("download_dir"),
+            "disk": download_disk_summary(settings),
         }
     ).model_dump()
 
