@@ -47,7 +47,9 @@ def sanitize_filename(title: str, max_length: int = 150) -> str:
     if not title:
         return "video"
     # Remove Windows illegal characters: < > : " / \ | ? *
-    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '', title)
+    cleaned = re.sub(r'[<>:"/\\|?*]', '', title)
+    # Control characters (tabs, newlines, NUL) separate words, so they become spaces.
+    cleaned = re.sub(r'[\x00-\x1f]', ' ', cleaned)
     cleaned = re.sub(r'\s+', ' ', cleaned).strip('. ')
     if not cleaned:
         return "video"

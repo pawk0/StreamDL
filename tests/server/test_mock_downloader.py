@@ -131,7 +131,10 @@ def test_format_eta(seconds, expected):
     ("  my video title.  ", 150, "my video title"),
     ("???:::***", 150, "video"),
     ("x" * 200, 50, "x" * 50),
-    ("tab\tand\nnewline\x00", 150, "tabandnewline"),
+    ("tab\tand\nnewline\x00", 150, "tab and newline"),
+    ("Line one\r\nLine two", 150, "Line one Line two"),
+    ("a\x00b", 150, "a b"),
+    ("\tPadded\n", 150, "Padded"),
     ("many    spaces", 150, "many spaces"),
     ("abc. def", 5, "abc"),
 ])
