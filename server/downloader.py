@@ -240,6 +240,7 @@ class DownloadManager:
             task.eta = "--:--"
             task.started_at = None
             task.completed_at = None
+            task.file_size = None
         self._wake.set()
         logger.info("Task %s re-queued for retry", task_id)
         return True

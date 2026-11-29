@@ -62,12 +62,14 @@ def test_retry_waits_for_a_free_slot(manager):
     task.status = "failed"
     task.error_message = "boom"
     task.completed_at = time.time()
+    task.file_size = 1024
     manager.tasks[task.id] = task
     manager.task_order.append(task.id)
 
     assert manager.retry_task(task.id)
     assert task.to_dict()["status"] == "queued"
     assert task.completed_at is None
+    assert task.file_size is None
     assert manager._reserved_names[task.id] == "my clip"
     assert task.id not in manager._active_threads
 

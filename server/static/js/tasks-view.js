@@ -213,6 +213,9 @@ export function createTasksView() {
         metricsHtml = `<span>Waiting in queue for next available slot...</span>`;
       } else if (task.status === 'completed') {
         metricsHtml = `<span>✅ ${escapeHtml(task.filename || 'Downloaded successfully')}</span>`;
+        if (task.file_size_str) {
+          metricsHtml += `<span class="task-file-size" title="File size on disk">💾 ${escapeHtml(task.file_size_str)}</span>`;
+        }
       } else if (task.status === 'processing') {
         metricsHtml = `<span>⚡ Finalizing & muxing audio/video...</span>`;
       }

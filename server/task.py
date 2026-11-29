@@ -1,4 +1,5 @@
 import logging
+import os
 import time
 from typing import Any
 
@@ -47,6 +48,8 @@ class DownloadTask:
         self.error_message: str | None = None
         self.filepath: str | None = None
         self.filename: str | None = None
+        # Size of the finished file on disk; set once the download completes.
+        self.file_size: int | None = None
         self.thumbnail: str | None = None
 
         self.created_at = time.time()
@@ -85,6 +88,14 @@ class DownloadTask:
                 self.open_streams.discard(stream)
         return closed
 
+    def record_file_size(self) -> None:
+        """Store the size of the finished output file, or None when it cannot be read."""
+        try:
+            self.file_size = os.path.getsize(self.filepath) if self.filepath else None
+        except OSError as err:
+            logger.debug(f"Could not read size of {self.filepath}: {err}")
+            self.file_size = None
+
     def to_dict(self) -> dict:
         status = self.status
         if self.pause_requested and status not in {"paused", "completed", "failed", "cancelled"}:
@@ -110,6 +121,8 @@ class DownloadTask:
             "error_message": self.error_message,
             "filename": self.filename,
             "filepath": self.filepath,
+            "file_size": self.file_size,
+            "file_size_str": format_bytes(self.file_size) if self.file_size else None,
             "thumbnail": self.thumbnail,
             "created_at": self.created_at,
             "started_at": self.started_at,

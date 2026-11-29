@@ -116,6 +116,8 @@ class TaskResponse(BaseModel):
     error_message: str | None
     filename: str | None
     filepath: str | None
+    file_size: int | None
+    file_size_str: str | None
     thumbnail: str | None
     created_at: float
     started_at: float | None

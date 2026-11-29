@@ -166,6 +166,8 @@ def test_dom_reconciliation_task_lifecycle_and_delegation(browser_context):
             "format": "mp4",
             "status": "completed",
             "filename": "done.mp4",
+            "file_size": 52428800,
+            "file_size_str": "50.0 MB",
             "progress": 100.0,
             "provider": "Direct",
             "provider_id": "direct",
@@ -217,6 +219,9 @@ def test_dom_reconciliation_task_lifecycle_and_delegation(browser_context):
     page.locator('.task-item[data-id="task-running"] .btn-cancel').click()
     page.wait_for_timeout(200)
     assert any("task-running" in url for url in cancel_called)
+
+    assert page.locator('.task-item[data-id="task-done"] .task-file-size').inner_text() == "💾 50.0 MB"
+    assert page.locator('.task-item[data-id="task-running"] .task-file-size').count() == 0
 
     # Click play on task-done
     page.locator('.task-item[data-id="task-done"] .btn-open-file').click()
