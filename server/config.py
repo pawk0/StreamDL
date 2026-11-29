@@ -7,7 +7,7 @@ import threading
 import urllib.parse
 from pathlib import Path
 
-from server.utils import is_domain_or_subdomain
+from server.utils import is_domain_or_subdomain, site_label
 
 logger = logging.getLogger("video_dl.config")
 
@@ -386,10 +386,12 @@ def match_provider(url: str, referer: str | None = None, settings: dict | None =
                     limit = p.get("max_concurrent") or default_limit
                     return p.get("id", "provider"), p.get("name", "Provider"), limit
 
-                # 2. Host label matching for non-dotted wildcard patterns (e.g. "*dood*")
+                # 2. Site-name matching for non-dotted wildcard patterns (e.g. "*dood*" matches
+                # dood.to, cdn.dood.re and doodstream.com). Only the site's own label counts:
+                # labels to its left are chosen by the site owner (dood.to.attacker.net).
                 if core_domain and "." not in core_domain:
-                    host_labels = host.split(".")
-                    if any(label == core_domain or (len(core_domain) >= 3 and label.startswith(core_domain)) for label in host_labels):
+                    label = site_label(host)
+                    if label == core_domain or (len(core_domain) >= 3 and label.startswith(core_domain)):
                         limit = p.get("max_concurrent") or default_limit
                         return p.get("id", "provider"), p.get("name", "Provider"), limit
 

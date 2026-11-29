@@ -1,6 +1,7 @@
 import email.message
 import ssl
 import urllib.error
+import urllib.request
 
 import pytest
 import yt_dlp
@@ -12,9 +13,9 @@ from server.config import (
     save_settings,
 )
 from server.engine import build_ydl_options, execute_download
-from server.resolvers import resolve_doodstream
+from server.resolvers import open_url_with_tls_policy, resolve_doodstream
 from server.task import DownloadTask
-from server.utils import is_domain_or_subdomain, is_tls_cert_error
+from server.utils import is_domain_or_subdomain, is_tls_cert_error, site_label
 
 # =========================================================================
 # 1. Exact Suffix Hostname Matching Tests
@@ -41,6 +42,32 @@ from server.utils import is_domain_or_subdomain, is_tls_cert_error
 ])
 def test_is_domain_or_subdomain(hostname, domain, expected):
     assert is_domain_or_subdomain(hostname, domain) is expected
+
+
+@pytest.mark.parametrize("hostname, expected", [
+    ("dood.to", "dood"),
+    ("cdn.dood.re", "dood"),
+    ("a.b.c.doodstream.com", "doodstream"),
+    ("DOOD.Watch", "dood"),
+    ("dood.to.", "dood"),
+    ("www.example.co.uk", "example"),
+    ("example.com.au", "example"),
+    ("example.ac.jp", "example"),
+    # Labels left of the site name belong to whoever owns the site.
+    ("dood.to.attacker.net", "attacker"),
+    ("dood.example.co.uk", "example"),
+    # A two-letter TLD alone is not treated as a country second-level domain.
+    ("co.uk", "co"),
+    ("video.co", "video"),
+    ("localhost", "localhost"),
+    ("127.0.0.1", ""),
+    ("::1", ""),
+    ("", ""),
+    (".", ""),
+    (None, ""),
+])
+def test_site_label(hostname, expected):
+    assert site_label(hostname) == expected
 
 
 def test_match_provider_exact_suffix_not_substring():
@@ -298,6 +325,38 @@ def test_resolver_tls_fallback_on_matched_provider(monkeypatch, caplog):
     # Loud warning was logged
     assert any("TLS certificate verification failed" in record.message for record in caplog.records)
     assert any("falling back to unverified TLS" in record.message for record in caplog.records)
+
+
+@pytest.mark.parametrize("url, falls_back", [
+    ("https://dood.to/e/x", True),
+    ("https://cdn.doodstream.com/e/x", True),
+    ("https://www.lulustream.com/e/x", True),
+    ("https://dood.to.attacker.net/e/x", False),
+    ("https://doodstream.com.attacker.net/e/x", False),
+    ("https://lulustream.evil.example/e/x", False),
+    ("https://example.com/dood/e/x", False),
+])
+def test_auto_tls_fallback_only_for_real_provider_hosts(monkeypatch, url, falls_back):
+    """Look-alike hosts must not get the unverified-TLS retry that default provider patterns grant."""
+    contexts: list[ssl.SSLContext | None] = []
+    response = object()
+
+    def mock_urlopen(req, timeout=12, context=None):
+        contexts.append(context)
+        if context is None or context.check_hostname:
+            raise urllib.error.URLError(ssl.SSLCertVerificationError(1, "certificate verify failed"))
+        return response
+
+    monkeypatch.setattr("urllib.request.urlopen", mock_urlopen)
+    request = urllib.request.Request(url)
+    if falls_back:
+        assert open_url_with_tls_policy(request, tls_mode="auto") is response
+        assert len(contexts) == 2
+    else:
+        with pytest.raises(urllib.error.URLError):
+            open_url_with_tls_policy(request, tls_mode="auto")
+        assert len(contexts) == 1
+    assert contexts[0] is not None and contexts[0].check_hostname
 
 
 def test_resolver_no_fallback_in_strict_mode(monkeypatch, caplog):

@@ -1,6 +1,11 @@
 import pytest
 
-from server.config import load_settings, match_provider, save_settings
+from server.config import (
+    DEFAULT_PROVIDERS,
+    load_settings,
+    match_provider,
+    save_settings,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -213,3 +218,37 @@ def test_save_settings_global_invalid_values_skipped(invalid_setting):
 
 
 
+
+
+DEFAULT_PROVIDER_IDS = {p["id"] for p in DEFAULT_PROVIDERS}
+
+
+@pytest.mark.parametrize("url, referer, expected_pid", [
+    pytest.param("https://dood.to/e/x", None, "doodstream", id="dood-tld"),
+    pytest.param("https://cdn.dood.re/v.mp4", None, "doodstream", id="dood-subdomain"),
+    pytest.param("https://doodstream.com/d/x", None, "doodstream", id="dood-prefix"),
+    pytest.param("https://DOOD.WATCH/e/x", None, "doodstream", id="dood-uppercase"),
+    pytest.param("https://dood.co.uk/e/x", None, "doodstream", id="dood-country-domain"),
+    pytest.param("https://dood.to./e/x", None, "doodstream", id="dood-trailing-dot"),
+    pytest.param("https://www.lulustream.com/e/x", None, "lulustream", id="lulu-prefix"),
+    pytest.param("https://luluvdo.com/e/x", None, "lulustream", id="lulu-exact"),
+    pytest.param("https://192.168.1.100:8443/v.ts", "https://dood.video/e/x", "doodstream", id="dood-referer"),
+    pytest.param("https://dood.to.attacker.net/e/x", None, None, id="dood-label-on-foreign-site"),
+    pytest.param("https://dood.attacker.net/e/x", None, None, id="dood-subdomain-of-foreign-site"),
+    pytest.param("https://dood.example.co.uk/e/x", None, None, id="dood-under-foreign-country-domain"),
+    pytest.param("https://doodstream.com.evil.org/x", None, None, id="dood-domain-as-subdomain"),
+    pytest.param("https://lulustream.com.attacker.net/e/x", None, None, id="lulu-domain-as-subdomain"),
+    pytest.param("https://mydood.com/x", None, None, id="dood-not-at-label-start"),
+    pytest.param("https://example.com/dood/video.mp4", None, None, id="dood-in-path"),
+    pytest.param("https://example.com/v.mp4?src=dood.to", None, None, id="dood-in-query"),
+    pytest.param(
+        "https://192.168.1.100:8443/v.ts", "https://dood.to.attacker.net/e/x", None, id="dood-label-in-foreign-referer"
+    ),
+])
+def test_wildcard_patterns_match_only_the_site_name(url, referer, expected_pid):
+    """Non-dotted patterns such as *dood* match the site's own name, never labels a foreign site chose."""
+    pid, _, _ = match_provider(url, referer, settings={"providers": DEFAULT_PROVIDERS})
+    if expected_pid is None:
+        assert pid not in DEFAULT_PROVIDER_IDS
+    else:
+        assert pid == expected_pid
