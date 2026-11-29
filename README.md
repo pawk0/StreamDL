@@ -179,7 +179,7 @@ Click the **Settings** gear icon in the Web UI (`http://localhost:7921`) to cust
 - **Minimum Free Space (MB)**: Free space every download must leave in the download folder (`min_free_space_mb`, 0 to 1048576, default 500). Set 0 to disable the reserve; downloads whose estimated size does not fit are still refused.
 - **Default Quality & Format**: Preferred preset for new downloads.
 
-Settings are saved in `settings.json`.
+Settings are saved in `settings.json`. If you edit it by hand, invalid values are replaced with their defaults (or clamped to their allowed range) when the server loads it. A `VIDEO_DL_PORT` environment variable overrides the saved port without being written to the file.
 
 ---
 
@@ -310,7 +310,7 @@ This project is licensed under the [MIT License](LICENSE).
 
 The local server uses FastAPI (0.135 or later), Pydantic v2, explicit Jinja2 templates, and Uvicorn. The existing `run_server.py`, `run_server.bat`, and `setup.bat` entry points remain supported. Install dependencies with `.\setup.bat` (or `uv sync --no-dev`).
 
-Open `/docs` for interactive OpenAPI documentation, `/redoc` for the reference, or `/openapi.json` for the machine-readable contract. Existing REST routes and the `/download` alias retain their success envelopes and domain-error responses. Invalid request fields now return FastAPI's standard HTTP 422 `detail` response. Settings updates are partial: omitted fields retain their saved values. Quality choices are `best`, `1080p`, `720p`, `480p`, and `audio`; formats are `mp4`, `mkv`, and `mp3`. Concurrency limits range from 1 to 10, `concurrent_fragment_downloads` and a provider's optional `max_fragments` from 1 to 16 (`null` inherits the global value), `min_free_space_mb` from 0 to 1048576, ports from 1 to 65535, and TLS modes are `auto`, `strict`, and `permissive`. Legacy `tls_verify` and `check_certificate` settings are accepted.
+Open `/docs` for interactive OpenAPI documentation, `/redoc` for the reference, or `/openapi.json` for the machine-readable contract. Existing REST routes and the `/download` alias retain their success envelopes and domain-error responses. Invalid request fields now return FastAPI's standard HTTP 422 `detail` response. Settings updates are partial: omitted fields retain their saved values. Quality choices are `best`, `1080p`, `720p`, `480p`, and `audio`; formats are `mp4`, `mkv`, and `mp3`. A download request that omits `quality` or `format` uses the saved `default_quality` and `default_format`. Concurrency limits range from 1 to 10, `concurrent_fragment_downloads` and a provider's optional `max_fragments` from 1 to 16 (`null` inherits the global value), `min_free_space_mb` from 0 to 1048576, ports from 1 to 65535, and TLS modes are `auto`, `strict`, and `permissive`. Legacy `tls_verify` and `check_certificate` settings are accepted.
 
 `GET /api/events` streams named `queue` SSE events whose JSON is identical to `GET /api/queue`. Each connection starts with a fresh snapshot, then receives changed snapshots sampled every 250 ms while clients are connected. Slow subscribers retain only the newest pending snapshot. Idle connections receive a comment heartbeat every 15 seconds, with a 3-second reconnect hint. Events have no history or replay IDs; reconnecting gets current state. Responses disable caching and proxy buffering.
 

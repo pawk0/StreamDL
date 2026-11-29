@@ -59,6 +59,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   }
 
+  // Preselect a server default, unless the user already changed the choice.
+  function applyDefaultSelection(select, value) {
+    if (!select || typeof value !== "string" || select.dataset.userChanged) return;
+    if ([...select.options].some((opt) => opt.value === value)) select.value = value;
+  }
+  [selectQuality, selectFormat].forEach((select) => {
+    if (select) select.addEventListener("change", () => { select.dataset.userChanged = "1"; });
+  });
+
   // Check Server Health & Load Settings
   async function checkServer() {
     const serverUrl = await getServerUrl();
@@ -73,6 +82,8 @@ document.addEventListener("DOMContentLoaded", async () => {
           const sRes = await fetch(`${serverUrl}/api/settings`, { signal: AbortSignal.timeout(2000) });
           if (sRes.ok) {
             const sData = await sRes.json();
+            applyDefaultSelection(selectQuality, sData?.settings?.default_quality);
+            applyDefaultSelection(selectFormat, sData?.settings?.default_format);
             if (sData?.settings?.providers && Array.isArray(sData.settings.providers)) {
               configuredProviders = sData.settings.providers;
               if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {

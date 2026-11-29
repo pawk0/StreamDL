@@ -62,5 +62,6 @@
   "default_format": "mkv",
   "port": 7921,
   "tls_mode": "auto",
-  "concurrent_fragment_downloads": 1
+  "concurrent_fragment_downloads": 1,
+  "min_free_space_mb": 500
 }
