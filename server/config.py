@@ -43,17 +43,34 @@ def __getattr__(name: str):
 
 DEFAULT_DOWNLOAD_DIR = str(Path.home() / "Downloads" / "VideoDL")
 
+# Default patterns name exact domains (each also matches its subdomains). Wildcards without
+# a dot, such as *dood*, would also match unrelated sites whose name starts with that word,
+# and matched hosts get the auto-mode TLS fallback, so add new mirror domains explicitly.
 DEFAULT_PROVIDERS: list[dict] = [
     {
         "id": "doodstream",
         "name": "Doodstream",
-        "patterns": ["*dood*", "*cloudatacdn.com*"],
+        "patterns": [
+            "*doodstream.com*",
+            "*dood.cx*",
+            "*dood.la*",
+            "*dood.pm*",
+            "*dood.re*",
+            "*dood.sh*",
+            "*dood.so*",
+            "*dood.to*",
+            "*dood.video*",
+            "*dood.watch*",
+            "*dood.wf*",
+            "*dood.ws*",
+            "*cloudatacdn.com*",
+        ],
         "max_concurrent": 1
     },
     {
         "id": "lulustream",
         "name": "LuluStream",
-        "patterns": ["*cdn-tnmr.org*", "*lulustream*", "*luluvdo*", "*luluvid*", "*lulu.st*"],
+        "patterns": ["*cdn-tnmr.org*", "*lulustream.com*", "*luluvdo.com*", "*luluvid.com*", "*lulu.st*"],
         "max_concurrent": 1
     }
 ]

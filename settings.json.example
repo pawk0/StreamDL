@@ -7,7 +7,18 @@
       "id": "doodstream",
       "name": "Doodstream",
       "patterns": [
-        "*dood*",
+        "*doodstream.com*",
+        "*dood.cx*",
+        "*dood.la*",
+        "*dood.pm*",
+        "*dood.re*",
+        "*dood.sh*",
+        "*dood.so*",
+        "*dood.to*",
+        "*dood.video*",
+        "*dood.watch*",
+        "*dood.wf*",
+        "*dood.ws*",
         "*cloudatacdn.com*"
       ],
       "max_concurrent": 2
@@ -41,9 +52,9 @@
       "name": "LuluStream",
       "patterns": [
         "*cdn-tnmr.org*",
-        "*lulustream*",
-        "*luluvdo*",
-        "*luluvid*",
+        "*lulustream.com*",
+        "*luluvdo.com*",
+        "*luluvid.com*",
         "*lulu.st*"
       ],
       "max_concurrent": 1,

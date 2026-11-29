@@ -164,7 +164,7 @@ def is_domain_or_subdomain(hostname: str | None, domain: str) -> bool:
     """
     if not hostname or not domain:
         return False
-    h = hostname.lower().strip()
+    h = hostname.lower().strip().rstrip(".")  # "dood.to." is the same host as "dood.to"
     d = domain.lower().strip().lstrip(".").rstrip(".")
     if not h or not d:
         return False

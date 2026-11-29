@@ -37,6 +37,8 @@ from server.utils import is_domain_or_subdomain, is_tls_cert_error, site_label
     (None, "doodstream.com", False),
     ("CDN.DoodStream.COM", "doodstream.com", True),
     ("cdn.doodstream.com", ".doodstream.com", True),
+    ("doodstream.com.", "doodstream.com", True),
+    ("cdn.doodstream.com.", "doodstream.com.", True),
     ("doodstream.com", "", False),
     ("doodstream.com", ".", False),
 ])
@@ -335,6 +337,8 @@ def test_resolver_tls_fallback_on_matched_provider(monkeypatch, caplog):
     ("https://doodstream.com.attacker.net/e/x", False),
     ("https://lulustream.evil.example/e/x", False),
     ("https://example.com/dood/e/x", False),
+    ("https://doodle.com/e/x", False),
+    ("https://dood.co.uk/e/x", False),
 ])
 def test_auto_tls_fallback_only_for_real_provider_hosts(monkeypatch, url, falls_back):
     """Look-alike hosts must not get the unverified-TLS retry that default provider patterns grant."""
