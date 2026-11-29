@@ -9,13 +9,7 @@ from server.downloader import DuplicateTaskError
 from server.engine import execute_download
 from server.task import DownloadTask
 from server.utils import STAGING_DIR_NAME
-
-
-def wait_until(predicate):
-    deadline = time.monotonic() + 5
-    while not predicate():
-        assert time.monotonic() < deadline, "Worker did not reach expected state"
-        time.sleep(0.01)
+from tests.waiting import wait_until
 
 
 def test_pause_releases_slot_resume_bypasses_limits(manager, monkeypatch, client):

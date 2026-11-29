@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from server.app import create_app
 from server.config import DEFAULT_PROVIDERS, DEFAULT_SETTINGS
 from server.downloader import DownloadManager
+from tests.waiting import PassCountingEvent
 
 
 @pytest.fixture(autouse=True)
@@ -36,6 +37,8 @@ def isolated_env(tmp_path, monkeypatch, request):
     monkeypatch.setenv("VIDEO_DL_SETTINGS_FILE", str(test_settings_file))
 
     manager = DownloadManager()
+    # Lets run_dispatch_pass tell when a dispatcher pass has finished.
+    manager._wake = PassCountingEvent()
     manual_dispatch = request.node.get_closest_marker("manual_dispatch") is not None
     if not manual_dispatch and request.node.get_closest_marker("live") is None:
         def local_download(task):

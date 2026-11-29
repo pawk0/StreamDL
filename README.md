@@ -259,7 +259,7 @@ StreamDL includes a comprehensive test suite covering the local FastAPI server, 
 Install the development tooling first with `.\setup.bat --dev` (or `uv sync --locked` followed by `uv run playwright install chromium`), then run the test suite using pytest. The same `uv run` commands work on Windows, macOS and Linux:
 
 ```powershell
-# Run all fast unit and integration tests (500+ tests)
+# Run all fast unit and integration tests (900+ tests)
 uv run pytest
 
 # Run browser extension unit tests (headless Playwright)
@@ -267,6 +267,9 @@ uv run pytest tests/extension/
 
 # Run server-side unit tests
 uv run pytest tests/server/
+
+# Tests run in parallel across CPU cores (pytest-xdist); run serially for pdb or -s output
+uv run pytest -n 0 tests/server/test_concurrency.py
 
 # Lint and type-check
 uv run ruff check .

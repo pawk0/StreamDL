@@ -20,6 +20,7 @@ from server.config import save_settings
 from server.task import DownloadTask
 from server.utils import STAGING_DIR_NAME
 from tests.server.test_mock_downloader import MockYoutubeDL
+from tests.waiting import wait_until
 
 
 def test_cleanup_task_files_removes_part_ytdl_and_frag(tmp_path):
@@ -326,14 +327,17 @@ def test_real_ytdlp_hls_cancellation_cleans_up_and_unlocks(manager, tmp_path):
     with open(server_dir / "stream.m3u8", "w", encoding="utf-8") as mf:
         mf.write(m3u8)
 
+    cancel_seen = threading.Event()
+
     class QuietHandler(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=str(server_dir), **kwargs)
 
         def do_GET(self):
-            # Throttle segments so the cancel reliably lands mid-stream, even on fast loopback.
-            if self.path.endswith(".ts"):
-                time.sleep(0.5)
+            # Hold every segment after the first until the cancel is requested, so the cancel
+            # always lands mid-stream however fast the loopback is.
+            if self.path.endswith(".ts") and not self.path.endswith("/seg1.ts"):
+                cancel_seen.wait(5)
             super().do_GET()
 
         def log_message(self, format, *args):
@@ -367,7 +371,12 @@ def test_real_ytdlp_hls_cancellation_cleans_up_and_unlocks(manager, tmp_path):
                 break
             time.sleep(0.05)
 
-        # Cancel the task
+        # Cancel the task; release held segments once the request is visible so the engine's
+        # progress hook observes it and unwinds.
+        releaser = threading.Thread(
+            target=lambda: (wait_until(lambda: task.cancel_requested), cancel_seen.set()), daemon=True
+        )
+        releaser.start()
         manager.cancel_task(task.id)
 
         # Wait for thread to finish
@@ -380,6 +389,7 @@ def test_real_ytdlp_hls_cancellation_cleans_up_and_unlocks(manager, tmp_path):
         assert remaining == [], f"Expected download dir to be empty after cancellation, found: {remaining}"
 
     finally:
+        cancel_seen.set()
         httpd.shutdown()
         httpd.server_close()
 

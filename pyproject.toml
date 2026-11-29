@@ -23,6 +23,7 @@ dev = [
     "playwright>=1.40",
     "ruff>=0.8",
     "pyrefly>=0.40",
+    "pytest-xdist>=3.6",
 ]
 
 [tool.uv]
@@ -32,7 +33,9 @@ package = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = '-m "not live"'
+# Run in parallel; loadfile keeps each module (and its module-scoped browser) on one worker.
+# Pass -n 0 to run serially, e.g. for pdb or -s output.
+addopts = '-m "not live" -n auto --dist loadfile'
 markers = [
     "live: marks live network integration tests (run explicitly with '-m live')",
     "manual_dispatch: no dispatcher runs, so tasks stay queued unless the test drives them (manager._execute_download uses the real engine)",
