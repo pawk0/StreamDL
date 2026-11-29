@@ -12,7 +12,7 @@ from typing import Any, cast
 import yt_dlp
 from yt_dlp.cookies import LenientSimpleCookie
 from yt_dlp.networking.exceptions import SSLError, TransportError
-from yt_dlp.utils import ContentTooShortError, DownloadError
+from yt_dlp.utils import ContentTooShortError, DownloadError, replace_extension
 
 from server.cleanup import cleanup_task_files, release_file_handles
 from server.config import (
@@ -73,7 +73,8 @@ MAX_HEIGHT_BY_QUALITY: dict[str, int] = {"1080p": 1080, "720p": 720, "480p": 480
 DOWNLOAD_RETRIES = 10
 MAX_RETRY_SLEEP_SECONDS = 30.0
 
-# Bitrate (kbit/s) of the MP3 that audio-only downloads are converted to.
+# Codec (also the file extension) and bitrate (kbit/s) audio-only downloads are converted to.
+AUDIO_CODEC = "mp3"
 MP3_QUALITY_KBPS = 192
 
 # How often a running download re-checks that free space is still above the reserve.
@@ -200,7 +201,7 @@ def build_ydl_options(
         ydl_opts["format"] = "bestaudio/best"
         ydl_opts["postprocessors"] = [{
             "key": "FFmpegExtractAudio",
-            "preferredcodec": "mp3",
+            "preferredcodec": AUDIO_CODEC,
             "preferredquality": str(MP3_QUALITY_KBPS),
         }]
     else:
@@ -416,12 +417,18 @@ def execute_download(
                     task.filename = os.path.basename(fn)
 
     def postprocessor_hook(d):
-        fn = d.get("filepath")
-        if fn:
-            task.tracked_files.add(os.path.abspath(fn))
-            if d.get("status") == "finished":
-                task.filepath = os.path.abspath(fn)
-                task.filename = os.path.basename(fn)
+        # yt-dlp passes the file a post-processor works on in info_dict. Its "finished" call
+        # reuses the info from before the run, so the final path comes from extract_info.
+        info = d.get("info_dict") or {}
+        fn = info.get("filepath")
+        if isinstance(fn, str):
+            with progress_lock:
+                task.tracked_files.add(os.path.abspath(fn))
+                if d.get("status") == "started" and d.get("postprocessor") == "ExtractAudio":
+                    # ffmpeg writes the converted file in place and leaves it half-written if it
+                    # fails, so track it before it exists for cleanup to find.
+                    converted = replace_extension(fn, AUDIO_CODEC, info.get("ext"))
+                    task.tracked_files.add(os.path.abspath(converted))
 
         check_interruption()
 
@@ -511,15 +518,24 @@ def execute_download(
                 if isinstance(main_fn, str):
                     task.tracked_files.add(os.path.abspath(main_fn))
                 req_downloads = info.get("requested_downloads")
+                final_fn = None
                 if isinstance(req_downloads, list):
                     for req in req_downloads:
                         if isinstance(req, dict):
                             req_fn = req.get("_filename")
                             if isinstance(req_fn, str):
                                 task.tracked_files.add(os.path.abspath(req_fn))
+                            # "filepath" is the output after post-processing (e.g. the MP3).
+                            post_fn = req.get("filepath")
+                            if isinstance(post_fn, str):
+                                task.tracked_files.add(os.path.abspath(post_fn))
+                                final_fn = post_fn
 
-                # Determine final output file if not already detected
-                if not task.filepath and isinstance(main_fn, str):
+                # Prefer the post-processed output; otherwise keep the file detected while downloading
+                if final_fn:
+                    task.filepath = os.path.abspath(final_fn)
+                    task.filename = os.path.basename(final_fn)
+                elif not task.filepath and isinstance(main_fn, str):
                     task.filepath = os.path.abspath(main_fn)
                     task.filename = os.path.basename(main_fn)
                 elif not task.filepath and isinstance(req_downloads, list) and req_downloads:

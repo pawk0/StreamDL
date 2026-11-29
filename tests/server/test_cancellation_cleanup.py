@@ -1,7 +1,15 @@
+import functools
+import http.server
 import os
+import shutil
+import socketserver
+import subprocess
+import threading
 import time
 
 import pytest
+from yt_dlp.postprocessor.ffmpeg import FFmpegExtractAudioPP, FFmpegPostProcessorError
+from yt_dlp.utils import DownloadError
 
 from server.cleanup import (
     cleanup_task_files,
@@ -158,6 +166,141 @@ def test_cancel_task_method_and_clear_finished(manager, tmp_path):
     assert manager.get_task(task.id) is None
 
 
+@pytest.mark.parametrize("action", ["clear_task", "clear_finished"])
+@pytest.mark.manual_dispatch
+def test_clearing_failed_task_removes_all_its_files(manager, tmp_path, monkeypatch, action):
+    download_dir = tmp_path / "failed_downloads"
+    download_dir.mkdir()
+    save_settings({"download_dir": str(download_dir)})
+    target_base = download_dir / "Broken Stream.mp4"
+    # The finished output is there too, as when a post-processing step fails after the download.
+    leftovers = [target_base.name + suffix for suffix in ("", ".part", ".ytdl", ".part-Frag3.part")]
+    (download_dir / "Unrelated.mp4.part").write_bytes(b"other task")
+
+    class FailingMockYDL(MockYoutubeDL):
+        def extract_info(self, url, download=True):
+            if download:
+                for name in leftovers:
+                    (download_dir / name).write_bytes(b"partial")
+                for hook in self.opts.get("progress_hooks", []):
+                    hook({
+                        "status": "downloading",
+                        "filename": str(target_base),
+                        "tmpfilename": f"{target_base}.part",
+                    })
+                raise RuntimeError("ERROR: HTTP Error 404: Not Found")
+            return {}
+
+    monkeypatch.setattr("yt_dlp.YoutubeDL", FailingMockYDL)
+    task = manager.add_task(url="https://example.com/broken", title="Broken Stream")
+    manager._execute_download(task)
+
+    # While the failed task is listed, its files stay so a retry can resume.
+    assert task.status == "failed"
+    assert sorted(os.listdir(download_dir)) == sorted([*leftovers, "Unrelated.mp4.part"])
+
+    if action == "clear_task":
+        assert manager.clear_task(task.id) is True
+    else:
+        manager.clear_finished()
+
+    assert manager.get_task(task.id) is None
+    assert os.listdir(download_dir) == ["Unrelated.mp4.part"]
+
+
+@pytest.mark.parametrize("outcome", ["failed", "cancelled"])
+@pytest.mark.manual_dispatch
+def test_half_written_audio_conversion_is_cleaned_up(manager, tmp_path, monkeypatch, outcome):
+    download_dir = tmp_path / "audio_downloads"
+    download_dir.mkdir()
+    save_settings({"download_dir": str(download_dir)})
+    source = download_dir / "Tone.m4a"
+    converted = download_dir / "Tone.mp3"
+
+    class ConvertingMockYDL(MockYoutubeDL):
+        # Mirrors yt-dlp: ffmpeg writes Tone.mp3 in place and leaves it behind if it fails.
+        def extract_info(self, url, download=True):
+            if download:
+                source.write_bytes(b"complete audio")
+                for hook in self.opts["progress_hooks"]:
+                    hook({"status": "finished", "filename": str(source)})
+                pp_info = {"filepath": str(source), "ext": "m4a"}
+                for hook in self.opts["postprocessor_hooks"]:
+                    hook({"status": "started", "postprocessor": "ExtractAudio", "info_dict": pp_info})
+                converted.write_bytes(b"half-written mp3")
+                if outcome == "cancelled":
+                    task.cancel_requested = True
+                    for hook in self.opts["postprocessor_hooks"]:
+                        hook({"status": "finished", "postprocessor": "ExtractAudio", "info_dict": pp_info})
+                raise DownloadError("ERROR: Postprocessing: Conversion failed!")
+            return {}
+
+    monkeypatch.setattr("yt_dlp.YoutubeDL", ConvertingMockYDL)
+    task = manager.add_task(url="https://example.com/tone", title="Tone", quality="audio")
+    manager._execute_download(task)
+
+    assert task.status == outcome
+    assert str(converted) in task.tracked_files
+    if outcome == "failed":
+        assert sorted(os.listdir(download_dir)) == ["Tone.m4a", "Tone.mp3"]
+        assert manager.clear_task(task.id) is True
+    assert os.listdir(download_dir) == []
+
+
+@pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs ffmpeg and ffprobe")
+@pytest.mark.parametrize("conversion", ["succeeds", "fails"])
+@pytest.mark.manual_dispatch
+def test_real_ytdlp_audio_conversion_output_is_tracked(manager, tmp_path, monkeypatch, conversion):
+    server_dir = tmp_path / "audio_server"
+    server_dir.mkdir()
+    subprocess.run(
+        ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+         "-c:a", "aac", str(server_dir / "tone.m4a")],
+        check=True,
+    )
+    download_dir = tmp_path / "audio_downloads"
+    download_dir.mkdir()
+    save_settings({"download_dir": str(download_dir)})
+    converted = download_dir / "Tone.mp3"
+
+    if conversion == "fails":
+        def half_written_conversion(self, path, out_path, codec, more_opts):
+            with open(out_path, "wb") as f:
+                f.write(b"half-written mp3")
+            raise FFmpegPostProcessorError("Conversion failed!")
+
+        monkeypatch.setattr(FFmpegExtractAudioPP, "run_ffmpeg", half_written_conversion)
+
+    class QuietHandler(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, format, *args):
+            pass
+
+    handler = functools.partial(QuietHandler, directory=str(server_dir))
+    httpd = socketserver.TCPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        task = manager.add_task(
+            url=f"http://127.0.0.1:{httpd.server_address[1]}/tone.m4a", title="Tone", quality="audio",
+        )
+        manager._execute_download(task)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+    if conversion == "succeeds":
+        # The task reports the MP3 yt-dlp converted to, not the deleted source download.
+        assert task.status == "completed"
+        assert task.filepath == str(converted)
+        assert task.filename == "Tone.mp3"
+        assert task.file_size == converted.stat().st_size
+        assert os.listdir(download_dir) == ["Tone.mp3"]
+    else:
+        assert task.status == "failed"
+        assert sorted(os.listdir(download_dir)) == ["Tone.m4a", "Tone.mp3"]
+        assert manager.clear_task(task.id) is True
+        assert os.listdir(download_dir) == []
+
+
 @pytest.mark.manual_dispatch
 def test_real_ytdlp_hls_cancellation_cleans_up_and_unlocks(manager, tmp_path):
     """
@@ -165,10 +308,6 @@ def test_real_ytdlp_hls_cancellation_cleans_up_and_unlocks(manager, tmp_path):
     Tests that cancelling mid-stream cleans up *.mp4.part, *.ytdl, and *.part-Frag*.part files,
     releases all Python handles, and leaves no locked or leftover files on disk.
     """
-    import http.server
-    import socketserver
-    import threading
-
     server_dir = tmp_path / "mock_hls_server"
     server_dir.mkdir(parents=True, exist_ok=True)
 

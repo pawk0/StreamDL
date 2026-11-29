@@ -60,11 +60,14 @@ class MockYoutubeDL:
                     "filename": "mock_video.mp4",
                 })
 
-            # 3. finished postprocessor hook
+            # 3. finished postprocessor hook (yt-dlp passes the file in info_dict)
             for hook in postprocessor_hooks:
                 hook({
                     "status": "finished",
-                    "filepath": "C:\\downloads\\mock_video.mp4" if os.name == "nt" else "/downloads/mock_video.mp4",
+                    "postprocessor": "MoveFiles",
+                    "info_dict": {
+                        "filepath": "C:\\downloads\\mock_video.mp4" if os.name == "nt" else "/downloads/mock_video.mp4",
+                    },
                 })
 
             return {
@@ -245,8 +248,8 @@ def test_mock_ytdlp_completed_download_records_file_size(manager, monkeypatch, i
         def extract_info(self, url, download=True):
             info = super().extract_info(url, download)
             if download:
-                for hook in self.opts.get("postprocessor_hooks", []):
-                    hook({"status": "finished", "filepath": str(final_file)})
+                # yt-dlp reports the post-processed output as the requested download's filepath.
+                info["requested_downloads"] = [{"_filename": info["_filename"], "filepath": str(final_file)}]
             return info
 
     monkeypatch.setattr("yt_dlp.YoutubeDL", SizedYDL)
@@ -505,7 +508,7 @@ def test_mock_ytdlp_postprocessor_cancellation(manager, monkeypatch):
             if download:
                 task.cancel_requested = True
                 for hook in self.opts.get("postprocessor_hooks", []):
-                    hook({"status": "finished", "filepath": "final.mp4"})
+                    hook({"status": "finished", "postprocessor": "MoveFiles", "info_dict": {"filepath": "final.mp4"}})
             return {}
 
     monkeypatch.setattr("yt_dlp.YoutubeDL", CancelPostProcYDL)

@@ -145,7 +145,8 @@ def remove_file_with_retry(
 
 def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> list[str]:
     """
-    Identifies and removes all incomplete, temporary, and fragment files for a cancelled task.
+    Identifies and removes all incomplete, temporary, and fragment files for a cancelled task
+    or a failed task that is being cleared.
 
     Comprehensive Cleanup Matrix:
     Cancellation sweeps purge the following task-associated artifacts:

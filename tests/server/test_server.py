@@ -133,7 +133,8 @@ def test_clear_one_finished_task(client, manager, tmp_path, monkeypatch, status)
     assert manager.task_order == [other.id]
     assert manager._reserved_names == {other.id: "other"}
     assert output.read_bytes() == b"downloaded video"
-    assert cleaned == ([task.id] if status == "cancelled" else [])
+    # A cleared failed task can no longer resume, so it is cleaned up like a cancelled one.
+    assert cleaned == ([] if status == "completed" else [task.id])
 
 
 @pytest.mark.parametrize("status", ["queued", "downloading", "processing", "pausing", "paused", "resuming", None])
@@ -155,7 +156,9 @@ def test_clear_task_rejects_unfinished_or_missing(client, manager, monkeypatch, 
     ("cancel", "queued"),
     ("cancel", "paused"),
     ("clear_task", "cancelled"),
+    ("clear_task", "failed"),
     ("clear_finished", "cancelled"),
+    ("clear_finished", "failed"),
 ])
 @pytest.mark.manual_dispatch
 def test_file_cleanup_runs_outside_manager_lock(manager, monkeypatch, action, initial_status):
