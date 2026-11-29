@@ -72,6 +72,9 @@ DEFAULT_HTTP_HEADERS: dict[str, str] = {
 DOWNLOAD_RETRIES = 10
 MAX_RETRY_SLEEP_SECONDS = 30.0
 
+# Bitrate (kbit/s) of the MP3 that audio-only downloads are converted to.
+MP3_QUALITY_KBPS = 192
+
 # How often a running download re-checks that free space is still above the reserve.
 DISK_CHECK_INTERVAL_SECONDS = 2.0
 
@@ -197,7 +200,7 @@ def build_ydl_options(
         ydl_opts["postprocessors"] = [{
             "key": "FFmpegExtractAudio",
             "preferredcodec": "mp3",
-            "preferredquality": "192",
+            "preferredquality": str(MP3_QUALITY_KBPS),
         }]
     elif q == "1080p":
         ydl_opts["format"] = "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best"
@@ -455,7 +458,9 @@ def execute_download(
                     if extracted and not is_generic_title(extracted) and is_generic_title(task.title):
                         task.title = extracted
                     task.thumbnail = info.get("thumbnail") or task.thumbnail
-                    space_estimate = estimate_required_space(info) or space_estimate
+                    space_estimate = estimate_required_space(
+                        info, MP3_QUALITY_KBPS if task.quality.lower() == "audio" else None
+                    ) or space_estimate
 
                     # Check planned filename and disambiguate if colliding on disk
                     try:

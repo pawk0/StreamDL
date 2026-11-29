@@ -146,13 +146,25 @@ def _writes_copy(fmt: dict) -> bool:
     return str(fmt.get("protocol") or "").startswith("m3u8")
 
 
-def estimate_required_space(info: Any) -> SpaceEstimate | None:
+def estimate_required_space(info: Any, extract_audio_kbps: float | None = None) -> SpaceEstimate | None:
     """Estimate the disk space a download of yt-dlp's selected format(s) needs at peak.
 
     Merging separate video and audio streams, and remuxing HLS, write the output while
     the downloaded parts still exist, so those cases need the output size again.
-    Returns None when the size cannot be estimated.
+    Audio extraction (`extract_audio_kbps`, the target bitrate) likewise writes the
+    converted file next to the source: bitrate x duration, or the source size when the
+    duration is unknown. Returns None when the size cannot be estimated.
     """
+    estimate = _estimate_download(info)
+    if estimate is None or not extract_audio_kbps:
+        return estimate
+    duration = _number(info.get("duration")) if isinstance(info, dict) else None
+    extracted = int(extract_audio_kbps * 1000 / 8 * duration) if duration else estimate.download
+    return SpaceEstimate(download=estimate.download, peak_extra=estimate.peak_extra + extracted)
+
+
+def _estimate_download(info: Any) -> SpaceEstimate | None:
+    """Bytes the selected format(s) download, plus any merge or HLS remux copy."""
     if not isinstance(info, dict):
         return None
     duration = _number(info.get("duration"))

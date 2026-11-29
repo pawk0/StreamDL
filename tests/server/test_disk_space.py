@@ -80,6 +80,22 @@ def test_estimate_required_space(info, expected):
 
 
 @pytest.mark.parametrize(
+    ("info", "expected"),
+    [
+        # 192 kbit/s for 100 s is a 2.4 MB MP3 written beside the 5 MB source.
+        ({"filesize": 5_000_000, "duration": 100}, SpaceEstimate(5_000_000, 2_400_000)),
+        # Without a duration the converted file is assumed as large as the source.
+        ({"filesize": 5_000_000}, SpaceEstimate(5_000_000, 5_000_000)),
+        # HLS audio is remuxed and then converted: both copies are counted.
+        ({"filesize": 1_000_000, "duration": 10, "protocol": "m3u8"}, SpaceEstimate(1_000_000, 1_240_000)),
+        ({"title": "no size", "duration": 100}, None),
+    ],
+)
+def test_estimate_counts_audio_extraction_output(info, expected):
+    assert estimate_required_space(info, extract_audio_kbps=192) == expected
+
+
+@pytest.mark.parametrize(
     ("value", "expected"),
     [
         (0, 0),
@@ -260,6 +276,7 @@ class SizedYDL:
     """Fake YoutubeDL that reports a known size up front, then writes a partial file with progress."""
 
     filesize: ClassVar[int] = 0
+    duration: ClassVar[float | None] = None
     downloads: ClassVar[int] = 0
     on_progress: ClassVar = None
     raise_on_download: ClassVar[BaseException | None] = None
@@ -279,7 +296,7 @@ class SizedYDL:
 
     def extract_info(self, url, download=True):
         if not download:
-            return {"title": "Sized", "ext": "mp4", "filesize": SizedYDL.filesize}
+            return {"title": "Sized", "ext": "mp4", "filesize": SizedYDL.filesize, "duration": SizedYDL.duration}
         SizedYDL.downloads += 1
         if SizedYDL.raise_on_download is not None:
             raise SizedYDL.raise_on_download
@@ -301,6 +318,7 @@ class SizedYDL:
 @pytest.fixture
 def sized_ydl(monkeypatch):
     monkeypatch.setattr(SizedYDL, "filesize", 0)
+    monkeypatch.setattr(SizedYDL, "duration", None)
     monkeypatch.setattr(SizedYDL, "downloads", 0)
     monkeypatch.setattr(SizedYDL, "on_progress", None)
     monkeypatch.setattr(SizedYDL, "raise_on_download", None)
@@ -308,8 +326,8 @@ def sized_ydl(monkeypatch):
     return SizedYDL
 
 
-def run_task(tmp_path, task_id="disk-task"):
-    task = DownloadTask(task_id, "https://example.com/v.mp4", title="Disk Video")
+def run_task(tmp_path, task_id="disk-task", quality="best"):
+    task = DownloadTask(task_id, "https://example.com/v.mp4", title="Disk Video", quality=quality)
     execute_download(task, str(tmp_path), resolver=lambda url, headers: None)
     return task
 
@@ -340,6 +358,29 @@ def test_download_refused_below_reserve_when_size_unknown(sized_ydl, monkeypatch
     assert task.status == "failed"
     assert sized_ydl.downloads == 0
     assert "needs the 500.0 MB free-space reserve" in (task.error_message or "")
+
+
+@pytest.mark.parametrize(("quality", "refused"), [("audio", True), ("best", False)])
+def test_audio_extraction_output_counts_towards_space(sized_ydl, monkeypatch, tmp_path, quality, refused):
+    save_settings({"min_free_space_mb": 0})
+    # A 600 MiB source fits in 1 GiB, but an hour-long 192 kbit/s MP3 (~82 MiB) on
+    # top of it does not once 400 MiB is already held back for another download.
+    sized_ydl.filesize = 600 * MIB
+    sized_ydl.duration = 3600
+    fake_disk(monkeypatch, free=1 * GIB)
+    monkeypatch.setattr(diskspace.SPACE_LEDGER, "_claims", {
+        "other": diskspace._Claim(device=1, need=400 * MIB, baseline=0, files=set()),
+    })
+
+    task = run_task(tmp_path, quality=quality)
+
+    if refused:
+        assert task.status == "failed"
+        assert sized_ydl.downloads == 0
+        assert "about 682.4 MB" in (task.error_message or "")
+    else:
+        assert task.status == "completed", task.error_message
+        assert sized_ydl.downloads == 1
 
 
 def test_download_proceeds_when_it_fits(sized_ydl, monkeypatch, tmp_path):
