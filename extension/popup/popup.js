@@ -160,7 +160,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       streamUrlText.title = stream.url;
     }
 
-    applyStream(streams[0]);
+    // Re-renders (e.g. after providers load) must keep the user's choice.
+    const initial = streams.find((s) => s.url === currentStreamUrl) || streams[0];
+    applyStream(initial);
 
     if (streams.length > 1) {
       groupOtherStreams.style.display = "flex";
@@ -173,8 +175,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         selectStreamChoice.appendChild(opt);
       });
 
-      selectStreamChoice.value = streams[0].url;
-      selectStreamChoice.title = streams[0].url;
+      selectStreamChoice.value = initial.url;
+      selectStreamChoice.title = initial.url;
 
       selectStreamChoice.onchange = () => {
         const selected = streams.find((s) => s.url === selectStreamChoice.value);
@@ -191,6 +193,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Download Stream Action
   btnDownloadStream.addEventListener("click", async () => {
     if (!currentStreamUrl) return;
+    // Snapshot the selection before awaiting, so nothing can swap it mid-click.
+    const streamUrl = currentStreamUrl;
+    const selectedStream = detectedStreams.find((s) => s.url === streamUrl);
 
     btnDownloadStream.disabled = true;
     btnDownloadStreamLabel.textContent = "Queuing...";
@@ -205,7 +210,6 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
 
       const chosenTitle = (inputVideoTitle ? inputVideoTitle.value.trim() : "") || (activeTab ? activeTab.title : undefined);
-      const selectedStream = detectedStreams.find((s) => s.url === currentStreamUrl);
       const streamReferer = selectedStream?.referer || (activeTab ? activeTab.url : undefined);
 
       const capturedHeaders = { ...(selectedStream?.headers || {}) };
@@ -224,11 +228,11 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
 
       const payload = {
-        url: currentStreamUrl,
+        url: streamUrl,
         title: chosenTitle,
         referer: streamReferer,
         headers: capturedHeaders,
-        provider: detectProvider(currentStreamUrl, streamReferer, configuredProviders),
+        provider: detectProvider(streamUrl, streamReferer, configuredProviders),
         quality: selectQuality.value,
         format: selectFormat.value,
       };

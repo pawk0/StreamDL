@@ -1,0 +1,101 @@
+import json
+from pathlib import Path
+
+import pytest
+from playwright.sync_api import sync_playwright
+
+POPUP_HTML = Path(__file__).resolve().parent.parent.parent / "extension" / "popup" / "popup.html"
+SERVER_URL = "http://streamdl.test"
+
+STREAMS = [
+    {
+        "url": "https://gateway.example.com/remote_control.php?file=24220.mp4&token=abc",
+        "type": "Direct MP4 Stream",
+        "isMaster": True,
+        "referer": "https://player.example.com/embed",
+        "headers": {},
+        "title": "Video",
+    },
+    {
+        "url": "https://cdn.example.com/media/24220.mp4",
+        "type": "MP4 Video",
+        "isMaster": True,
+        "referer": "https://player.example.com/embed",
+        "headers": {"User-Agent": "CapturedUA"},
+        "title": "Video",
+    },
+]
+
+MOCK_CHROME_JS = """
+(() => {
+    const config = %s;
+    window.__sentDownloads = [];
+    window.chrome = {
+        runtime: {
+            lastError: null,
+            sendMessage: (message, cb) => {
+                if (message.action === "GET_TAB_STREAMS") {
+                    cb({ streams: config.streams });
+                } else if (message.action === "SEND_DOWNLOAD") {
+                    window.__sentDownloads.push(message.payload);
+                    cb({ success: true, task: { title: "Video", status: "queued" } });
+                }
+            }
+        },
+        storage: {
+            local: {
+                get: (keys, cb) => cb({ serverUrl: config.serverUrl, cachedProviders: config.providers }),
+                set: (obj, cb) => { if (cb) cb(); }
+            }
+        },
+        tabs: {
+            query: (q, cb) => cb([{ id: 1, title: "Video Page", url: "https://site.example.com/watch" }]),
+            create: () => {}
+        }
+    };
+})();
+"""
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        yield browser
+        browser.close()
+
+
+def open_popup(browser, providers):
+    page = browser.new_page()
+    config = {"streams": STREAMS, "serverUrl": SERVER_URL, "providers": providers}
+    page.add_init_script(MOCK_CHROME_JS % json.dumps(config))
+    page.route(f"{SERVER_URL}/api/status", lambda route: route.fulfill(json={"active_count": 0}))
+    page.route(
+        f"{SERVER_URL}/api/settings",
+        lambda route: route.fulfill(json={"settings": {"providers": providers}}),
+    )
+    page.goto(POPUP_HTML.as_uri())
+    page.wait_for_function("document.getElementById('select-stream-choice').options.length === 2")
+    return page
+
+
+@pytest.mark.parametrize(
+    "providers",
+    [[], [{"id": "gateway", "name": "Gateway", "patterns": ["*remote_control.php*"]}]],
+    ids=["no-providers", "with-providers"],
+)
+def test_download_keeps_selected_stream(browser, providers):
+    page = open_popup(browser, providers)
+    try:
+        chosen = STREAMS[1]["url"]
+        page.select_option("#select-stream-choice", chosen)
+        page.click("#btn-download-stream")
+        page.wait_for_function("window.__sentDownloads.length === 1")
+
+        payload = page.evaluate("window.__sentDownloads[0]")
+        assert payload["url"] == chosen
+        assert payload["headers"]["User-Agent"] == "CapturedUA"
+        assert page.input_value("#select-stream-choice") == chosen
+        assert page.text_content("#stream-url-text") == chosen
+    finally:
+        page.close()
