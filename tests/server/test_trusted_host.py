@@ -13,6 +13,7 @@ def test_loopback_host_allowed(client, host: str):
     "localhost.evil.com",
     "127.0.0.1.attacker.com",
     "0.0.0.0",
+    "[::1]:17921",
 ])
 def test_rebinding_host_rejected(client, host: str):
     res = client.get("/api/settings", headers={"Host": host})

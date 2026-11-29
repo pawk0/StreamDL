@@ -9,6 +9,7 @@ import pytest
 import uvicorn
 
 from server.app import StreamDLServer, create_app
+from server.config import MAX_FREE_SPACE_MB
 from server.downloader import DownloadManager
 from server.events import QueuePublisher
 from server.models import SettingsPatch
@@ -76,7 +77,10 @@ def test_download_accepts_http_urls(client, manager, url, stored):
     [
         ("max_concurrent", 0),
         ("max_concurrent", 11),
+        ("max_concurrent_per_provider", 0),
         ("max_concurrent_per_provider", 11),
+        ("providers", [{"name": "P", "max_concurrent": 0}]),
+        ("providers", [{"name": "P", "max_concurrent": 11}]),
         ("concurrent_fragment_downloads", 0),
         ("concurrent_fragment_downloads", 17),
         ("tls_mode", "off"),
@@ -94,11 +98,15 @@ def test_settings_validation(client, field, value):
     [
         ("max_concurrent", 1),
         ("max_concurrent", 10),
+        ("max_concurrent_per_provider", 1),
+        ("max_concurrent_per_provider", 10),
         ("concurrent_fragment_downloads", 1),
         ("concurrent_fragment_downloads", 16),
         ("tls_mode", "strict"),
         ("tls_mode", "auto"),
         ("tls_mode", "permissive"),
+        ("min_free_space_mb", 0),
+        ("min_free_space_mb", MAX_FREE_SPACE_MB),
     ],
 )
 def test_settings_boundaries(field, value):
@@ -123,11 +131,11 @@ def test_provider_patterns_and_partial_settings(client, patterns):
 
 
 @pytest.mark.parametrize("alias", ["tls_verify", "check_certificate"])
-def test_legacy_tls_alias(client, alias):
-    assert (
-        client.post("/api/settings", json={alias: False}).json()["settings"]["tls_mode"]
-        == "permissive"
-    )
+@pytest.mark.parametrize("value, mode", [(False, "permissive"), (True, "auto")])
+def test_legacy_tls_alias(client, alias, value, mode):
+    if value:
+        client.post("/api/settings", json={"tls_mode": "permissive"})
+    assert client.post("/api/settings", json={alias: value}).json()["settings"]["tls_mode"] == mode
 
 
 def test_docs_and_headers(client, manager):

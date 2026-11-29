@@ -1,6 +1,11 @@
 import pytest
 
-from server.config import load_settings, match_provider, save_settings
+from server.config import (
+    DEFAULT_PROVIDERS,
+    load_settings,
+    match_provider,
+    save_settings,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -140,6 +145,21 @@ def test_load_settings_corrupted_json(tmp_path, monkeypatch):
         ["delta.com"],
         10,
     ),
+    (
+        {"name": "TooLow", "patterns": [" delta.com ", "", "  "], "max_concurrent": 0},
+        ["delta.com"],
+        1,
+    ),
+    (
+        {"name": "TooHigh", "patterns": ["epsilon.com"], "max_concurrent": 50},
+        ["epsilon.com"],
+        10,
+    ),
+    (
+        {"name": "NumericString", "patterns": ["zeta.com"], "max_concurrent": "4"},
+        ["zeta.com"],
+        4,
+    ),
 ])
 def test_save_settings_provider_sanitization(raw_provider, expected_patterns, expected_limit):
     saved = save_settings({"providers": [raw_provider]})
@@ -184,7 +204,9 @@ def test_match_provider_domain_edge_cases(url, provider_config, expected_pid):
 
 @pytest.mark.parametrize("invalid_setting", [
     {"max_concurrent": "not_an_int"},
+    {"max_concurrent_per_provider": "not_an_int"},
     {"download_dir": "   "},
+    {"download_dir": ""},
 ])
 def test_save_settings_global_invalid_values_skipped(invalid_setting):
     original = load_settings()
@@ -194,3 +216,67 @@ def test_save_settings_global_invalid_values_skipped(invalid_setting):
 
 
 
+
+
+DEFAULT_PROVIDER_IDS = {p["id"] for p in DEFAULT_PROVIDERS}
+DEFAULT_DOMAINS = [
+    (p["id"], pattern.strip("*")) for p in DEFAULT_PROVIDERS for pattern in p["patterns"]
+]
+
+
+@pytest.mark.parametrize("provider_id, domain", DEFAULT_DOMAINS, ids=[d for _, d in DEFAULT_DOMAINS])
+def test_default_patterns_are_exact_domains(provider_id, domain):
+    """Shipped patterns name domains, so they get exact domain-or-subdomain matching."""
+    assert "." in domain and "*" not in domain
+    for url in (f"https://{domain}/e/x", f"https://cdn.{domain}/v.m3u8", f"https://{domain.upper()}./e/x"):
+        assert match_provider(url, settings={"providers": DEFAULT_PROVIDERS})[0] == provider_id
+
+
+@pytest.mark.parametrize("url, referer", [
+    pytest.param("https://doodle.com/x", None, id="name-starting-with-dood"),
+    pytest.param("https://dood.co.uk/e/x", None, id="unlisted-dood-tld"),
+    pytest.param("https://doodstream.net/e/x", None, id="listed-name-other-tld"),
+    pytest.param("https://lulustream.org/e/x", None, id="lulu-name-other-tld"),
+    pytest.param("https://mydood.to/x", None, id="listed-domain-as-suffix"),
+    pytest.param("https://dood.to.attacker.net/e/x", None, id="listed-domain-as-subdomain"),
+    pytest.param("https://lulustream.com.attacker.net/e/x", None, id="lulu-domain-as-subdomain"),
+    pytest.param("https://example.com/dood.to/video.mp4", None, id="domain-in-path"),
+    pytest.param("https://example.com/v.mp4?src=dood.to", None, id="domain-in-query"),
+    pytest.param("https://192.168.1.100:8443/v.ts", "https://dood.to.attacker.net/e/x", id="foreign-referer"),
+])
+def test_default_patterns_reject_unlisted_hosts(url, referer):
+    pid, _, _ = match_provider(url, referer, settings={"providers": DEFAULT_PROVIDERS})
+    assert pid not in DEFAULT_PROVIDER_IDS
+
+
+def test_default_patterns_match_listed_referer():
+    pid, _, _ = match_provider(
+        "https://192.168.1.100:8443/v.ts", "https://dood.video/e/x", settings={"providers": DEFAULT_PROVIDERS}
+    )
+    assert pid == "doodstream"
+
+
+WILDCARD_SETTINGS = {"providers": [{"id": "custom", "name": "Custom", "patterns": ["*dood*"]}]}
+
+
+@pytest.mark.parametrize("url, referer, matches", [
+    pytest.param("https://dood.to/e/x", None, True, id="site-name"),
+    pytest.param("https://cdn.dood.re/v.mp4", None, True, id="subdomain"),
+    pytest.param("https://doodstream.com/d/x", None, True, id="name-prefix"),
+    pytest.param("https://doodle.com/x", None, True, id="any-name-prefix"),
+    pytest.param("https://DOOD.WATCH/e/x", None, True, id="uppercase"),
+    pytest.param("https://dood.co.uk/e/x", None, True, id="country-domain"),
+    pytest.param("https://dood.to./e/x", None, True, id="trailing-dot"),
+    pytest.param("https://192.168.1.100:8443/v.ts", "https://dood.video/e/x", True, id="referer"),
+    pytest.param("https://dood.to.attacker.net/e/x", None, False, id="label-on-foreign-site"),
+    pytest.param("https://dood.attacker.net/e/x", None, False, id="subdomain-of-foreign-site"),
+    pytest.param("https://dood.example.co.uk/e/x", None, False, id="under-foreign-country-domain"),
+    pytest.param("https://mydood.com/x", None, False, id="not-at-name-start"),
+    pytest.param("https://example.com/dood/video.mp4", None, False, id="in-path"),
+    pytest.param("https://example.com/v.mp4?src=dood.to", None, False, id="in-query"),
+    pytest.param("https://192.168.1.100:8443/v.ts", "https://dood.to.attacker.net/e/x", False, id="foreign-referer"),
+])
+def test_wildcard_patterns_match_only_the_site_name(url, referer, matches):
+    """User-typed patterns without a dot, such as *dood*, match the site's own name and nothing a foreign site chose."""
+    pid, _, _ = match_provider(url, referer, settings=WILDCARD_SETTINGS)
+    assert (pid == "custom") is matches

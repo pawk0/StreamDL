@@ -1,3 +1,4 @@
+import ipaddress
 import os
 import re
 import ssl
@@ -47,7 +48,9 @@ def sanitize_filename(title: str, max_length: int = 150) -> str:
     if not title:
         return "video"
     # Remove Windows illegal characters: < > : " / \ | ? *
-    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', '', title)
+    cleaned = re.sub(r'[<>:"/\\|?*]', '', title)
+    # Control characters (tabs, newlines, NUL) separate words, so they become spaces.
+    cleaned = re.sub(r'[\x00-\x1f]', ' ', cleaned)
     cleaned = re.sub(r'\s+', ' ', cleaned).strip('. ')
     if not cleaned:
         return "video"
@@ -161,11 +164,40 @@ def is_domain_or_subdomain(hostname: str | None, domain: str) -> bool:
     """
     if not hostname or not domain:
         return False
-    h = hostname.lower().strip()
+    h = hostname.lower().strip().rstrip(".")  # "dood.to." is the same host as "dood.to"
     d = domain.lower().strip().lstrip(".").rstrip(".")
     if not h or not d:
         return False
     return h == d or h.endswith("." + d)
+
+
+# Second-level labels that commonly sit under a two-letter country TLD (example.co.uk).
+_COUNTRY_SECOND_LEVEL_LABELS = frozenset({"ac", "co", "com", "edu", "gov", "net", "or", "org"})
+
+
+def site_label(hostname: str | None) -> str:
+    """
+    Returns the label that names the site a hostname belongs to, e.g. "example" for
+    "cdn.example.com" and "www.example.co.uk". Labels further left are chosen by whoever
+    owns that site, so "example.com.attacker.net" belongs to "attacker".
+    Returns "" for IP addresses and empty input.
+    """
+    if not hostname:
+        return ""
+    host = hostname.lower().strip().rstrip(".")
+    if not host:
+        return ""
+    try:
+        ipaddress.ip_address(host)
+        return ""
+    except ValueError:
+        pass
+    labels = host.split(".")
+    if len(labels) == 1:
+        return labels[0]
+    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in _COUNTRY_SECOND_LEVEL_LABELS:
+        return labels[-3]
+    return labels[-2]
 
 
 def is_tls_cert_error(err: BaseException | None) -> bool:

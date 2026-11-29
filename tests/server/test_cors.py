@@ -4,6 +4,8 @@ import pytest
 
 
 @pytest.mark.parametrize("origin", [
+    "http://localhost",
+    "http://127.0.0.1",
     "http://localhost:7921",
     "http://localhost:3000",
     "https://localhost:8443",
@@ -26,6 +28,11 @@ def test_cors_allowed_origins(client, origin: str):
     "http://localhost.evil.com",
     "http://127.0.0.1.attacker.com",
     "https://subdomain.localhost.com",
+    "http://localhost:3000.evil.com",
+    "http://localhost@evil.com",
+    "http://0.0.0.0:7921",
+    "http://[::1]:7921",
+    "file://",
     "null",
 ])
 def test_cors_disallowed_origins(client, origin: str):

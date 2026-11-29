@@ -55,7 +55,7 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
       </div>
       <div class="provider-field full-width">
         <span class="provider-field-label">Domain Patterns (comma-separated wildcards)</span>
-        <input type="text" class="provider-patterns-input" placeholder="${p.name ? 'e.g. *dood*, *cloudatacdn.com*' : 'e.g. *domain.com*, *keyword*'}" value="${escapeHtml(patternsStr)}">
+        <input type="text" class="provider-patterns-input" placeholder="${p.name ? 'e.g. *dood.to*, *cloudatacdn.com*' : 'e.g. *domain.com*, *keyword*'}" value="${escapeHtml(patternsStr)}">
       </div>
     `;
     card.querySelector('.btn-remove-provider').onclick = () => card.remove();

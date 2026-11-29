@@ -115,6 +115,9 @@ def test_format_bytes(input_bytes, expected):
     (0, "00:00"),
     (45, "00:45"),
     (75, "01:15"),
+    (59.9, "00:59"),
+    (3599, "59:59"),
+    (3600, "01:00:00"),
     (3665, "01:01:05"),
 ])
 def test_format_eta(seconds, expected):
@@ -128,6 +131,12 @@ def test_format_eta(seconds, expected):
     ("  my video title.  ", 150, "my video title"),
     ("???:::***", 150, "video"),
     ("x" * 200, 50, "x" * 50),
+    ("tab\tand\nnewline\x00", 150, "tab and newline"),
+    ("Line one\r\nLine two", 150, "Line one Line two"),
+    ("a\x00b", 150, "a b"),
+    ("\tPadded\n", 150, "Padded"),
+    ("many    spaces", 150, "many spaces"),
+    ("abc. def", 5, "abc"),
 ])
 def test_sanitize_filename(raw_title, max_length, expected):
     assert sanitize_filename(raw_title, max_length=max_length) == expected
@@ -146,7 +155,19 @@ def test_sanitize_filename(raw_title, max_length, expected):
     ("undefined", True),
     ("master-stream-1080p", True),
     ("index-f1-v1-a1", True),
+    ("stream", True),
+    ("unknown", True),
+    ("null", True),
+    ("remote_control", True),
+    ("remote control", True),
+    ("download", True),
+    ("player", True),
+    ("MASTER", True),
+    ("master.m3u8", True),
+    ("index.mpd", True),
+    ("!!!", True),
     ("Real Video Title", False),
+    ("master plan", False),
 ])
 def test_is_generic_title(title, is_generic):
     assert is_generic_title(title) is is_generic
@@ -303,6 +324,8 @@ def test_mock_ytdlp_extract_title_override_generic(manager, monkeypatch):
     ("720p", "mkv", "bestvideo[height<=720]+bestaudio/best[height<=720]/best", "mkv", None),
     ("480p", "mp4", "bestvideo[height<=480]+bestaudio/best[height<=480]/best", "mp4", None),
     ("best", "mp4", "bestvideo*+bestaudio/best", "mp4", None),
+    ("best", "mkv", "bestvideo*+bestaudio/best", "mkv", None),
+    ("720p", "mp3", "bestvideo[height<=720]+bestaudio/best[height<=720]/best", None, None),
 ])
 @pytest.mark.manual_dispatch
 def test_mock_ytdlp_quality_options(manager, monkeypatch, quality, fmt, expected_format, expected_merge_fmt, expected_postproc):
@@ -315,8 +338,7 @@ def test_mock_ytdlp_quality_options(manager, monkeypatch, quality, fmt, expected
     instance = MockYoutubeDL.last_instance
     assert instance is not None
     assert instance.opts["format"] == expected_format
-    if expected_merge_fmt:
-        assert instance.opts.get("merge_output_format") == expected_merge_fmt
+    assert instance.opts.get("merge_output_format") == expected_merge_fmt
     if expected_postproc:
         assert instance.opts["postprocessors"][0]["key"] == expected_postproc
 

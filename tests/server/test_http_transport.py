@@ -137,6 +137,7 @@ def test_failed_download_diagnostics(media_server, tmp_path, caplog):
     [
         ("https://user:password@example.com/master.m3u8?t=secret#secret", "https://example.com/master.m3u8"),
         ("https://example.com/stream.ts", "https://example.com/stream.ts"),
+        ("http://token@127.0.0.1:8443/a.ts?sig=1", "http://127.0.0.1:8443/a.ts"),
         ("https://[invalid", "<invalid URL>"),
     ],
 )
@@ -158,6 +159,22 @@ def test_redact_message(message):
 @pytest.mark.parametrize("name", ["Cookie", "Authorization", "X-Api-Key", "X-Custom"])
 def test_unknown_header_values_are_redacted(name):
     assert summarize_headers({name: "secret"}) == {name: "<present>"}
+    assert summarize_headers({name: ""}) == {name: "<empty>"}
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "expected"),
+    [
+        ("User-Agent", "Captured/1.0", "Captured/1.0"),
+        ("accept-language", "pl-PL", "pl-PL"),
+        ("Retry-After", "30", "30"),
+        ("Referer", "https://u:p@player.example.com/e/1?t=secret", "https://player.example.com/e/1"),
+        ("Origin", "https://player.example.com", "https://player.example.com"),
+        ("Location", "https://cdn.example.com/seg.ts?sig=secret#x", "https://cdn.example.com/seg.ts"),
+    ],
+)
+def test_known_header_values_are_summarized(name, value, expected):
+    assert summarize_headers({name: value}) == {name: expected}
 
 
 @pytest.mark.parametrize("level", [logging.INFO, logging.DEBUG])

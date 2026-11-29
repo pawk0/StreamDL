@@ -48,6 +48,7 @@ def test_default_is_one_fragment_at_a_time():
         (None, DEFAULT_CONCURRENT_FRAGMENTS),
         (True, DEFAULT_CONCURRENT_FRAGMENTS),
         ([4], DEFAULT_CONCURRENT_FRAGMENTS),
+        ("6.5", DEFAULT_CONCURRENT_FRAGMENTS),
     ],
 )
 def test_save_settings_clamps_fragment_threads(value, expected):
@@ -101,6 +102,8 @@ def test_build_ydl_options_reads_saved_setting_unless_overridden():
         ("8", 8),
         (0, 1),
         (99, MAX_CONCURRENT_FRAGMENTS),
+        (6.0, 6),
+        (float("inf"), None),
     ],
 )
 def test_clamp_provider_fragments_treats_blank_as_inherit(value, expected):

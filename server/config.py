@@ -7,7 +7,7 @@ import threading
 import urllib.parse
 from pathlib import Path
 
-from server.utils import is_domain_or_subdomain
+from server.utils import is_domain_or_subdomain, site_label
 
 logger = logging.getLogger("video_dl.config")
 
@@ -41,17 +41,34 @@ def __getattr__(name: str):
 
 DEFAULT_DOWNLOAD_DIR = str(Path.home() / "Downloads" / "VideoDL")
 
+# Default patterns name exact domains (each also matches its subdomains). Wildcards without
+# a dot, such as *dood*, would also match unrelated sites whose name starts with that word,
+# and matched hosts get the auto-mode TLS fallback, so add new mirror domains explicitly.
 DEFAULT_PROVIDERS: list[dict] = [
     {
         "id": "doodstream",
         "name": "Doodstream",
-        "patterns": ["*dood*", "*cloudatacdn.com*"],
+        "patterns": [
+            "*doodstream.com*",
+            "*dood.cx*",
+            "*dood.la*",
+            "*dood.pm*",
+            "*dood.re*",
+            "*dood.sh*",
+            "*dood.so*",
+            "*dood.to*",
+            "*dood.video*",
+            "*dood.watch*",
+            "*dood.wf*",
+            "*dood.ws*",
+            "*cloudatacdn.com*",
+        ],
         "max_concurrent": 1
     },
     {
         "id": "lulustream",
         "name": "LuluStream",
-        "patterns": ["*cdn-tnmr.org*", "*lulustream*", "*luluvdo*", "*luluvid*", "*lulu.st*"],
+        "patterns": ["*cdn-tnmr.org*", "*lulustream.com*", "*luluvdo.com*", "*luluvid.com*", "*lulu.st*"],
         "max_concurrent": 1
     }
 ]
@@ -446,10 +463,12 @@ def match_provider(url: str, referer: str | None = None, settings: dict | None =
                     limit = p.get("max_concurrent") or default_limit
                     return p.get("id", "provider"), p.get("name", "Provider"), limit
 
-                # 2. Host label matching for non-dotted wildcard patterns (e.g. "*dood*")
+                # 2. Site-name matching for non-dotted wildcard patterns (e.g. "*dood*" matches
+                # dood.to, cdn.dood.re and doodstream.com). Only the site's own label counts:
+                # labels to its left are chosen by the site owner (dood.to.attacker.net).
                 if core_domain and "." not in core_domain:
-                    host_labels = host.split(".")
-                    if any(label == core_domain or (len(core_domain) >= 3 and label.startswith(core_domain)) for label in host_labels):
+                    label = site_label(host)
+                    if label == core_domain or (len(core_domain) >= 3 and label.startswith(core_domain)):
                         limit = p.get("max_concurrent") or default_limit
                         return p.get("id", "provider"), p.get("name", "Provider"), limit
 
