@@ -48,7 +48,7 @@ A modern, robust personal media archiving solution that captures video streams d
 - **Referer & Header Passing**: Automatically passes `Referer` and `User-Agent` headers from the browser to prevent HTTP 403 Forbidden errors from CDN token checkers.
 - **Quality & Format Controls**: Download in Best Available, 1080p FHD, 720p HD, 480p SD, or extract pure audio as MP3.
 - **Streaming Provider Mapping**: Map rotating CDN domains to custom provider concurrency limits directly from the dashboard via the quick `+` button next to detected domains.
-- **1-Click Folder & File Access**: Direct buttons to open the download folder in Windows File Explorer or play the completed media file.
+- **1-Click Folder & File Access**: Direct buttons to open the download folder in your file manager (Explorer, Finder, or the Linux default via `xdg-open`) or play the completed media file in its default app.
 
 ---
 

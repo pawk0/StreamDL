@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from server.app import open_with_default_app
 from server.task import DownloadTask
 
 
@@ -161,3 +162,20 @@ def test_open_folder_subfolder_success(client, isolated_env, monkeypatch):
     assert data["success"] is True
     assert len(opened) == 1
     assert Path(opened[0]).resolve() == sub.resolve()
+
+
+@pytest.mark.parametrize("os_name, platform, expected", [
+    ("nt", "win32", ("startfile", "/media/video.mp4")),
+    ("posix", "darwin", ("popen", ["open", "/media/video.mp4"])),
+    ("posix", "linux", ("popen", ["xdg-open", "/media/video.mp4"])),
+])
+def test_open_with_default_app_uses_platform_opener(monkeypatch, os_name, platform, expected):
+    calls: list[tuple] = []
+    monkeypatch.setattr("server.app.os.name", os_name)
+    monkeypatch.setattr("server.app.sys.platform", platform)
+    monkeypatch.setattr("server.app.os.startfile", lambda p: calls.append(("startfile", p)), raising=False)
+    monkeypatch.setattr("server.app.subprocess.Popen", lambda args, **kwargs: calls.append(("popen", args)))
+
+    open_with_default_app("/media/video.mp4")
+
+    assert calls == [expected]

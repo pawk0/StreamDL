@@ -1,6 +1,7 @@
 import logging
 import os
 import subprocess
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
@@ -44,6 +45,16 @@ def get_manager(request: Request) -> DownloadManager:
 
 
 Manager = Annotated[DownloadManager, Depends(get_manager)]
+
+
+def open_with_default_app(path: str) -> None:
+    """Open an absolute file or folder path in the OS's default app or file manager."""
+    if os.name == "nt":
+        os.startfile(path)
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", path])
+    else:
+        subprocess.Popen(["xdg-open", path])
 
 
 SAFE_MEDIA_EXTENSIONS = frozenset(
@@ -321,10 +332,7 @@ def open_folder(body: FolderRequest | None = None):
         )
 
     try:
-        if os.name == "nt":
-            os.startfile(target_path)
-        else:
-            subprocess.Popen(["xdg-open", target_path])
+        open_with_default_app(target_path)
         return {"success": True, "path": target_path}
     except OSError as e:
         return JSONResponse({"success": False, "error": str(e)}, status_code=500)
@@ -401,10 +409,7 @@ def open_file(task_id: str, manager: Manager):
         )
 
     try:
-        if os.name == "nt":
-            os.startfile(norm_fp)
-        else:
-            subprocess.Popen(["xdg-open", norm_fp])
+        open_with_default_app(norm_fp)
         return {"success": True, "file": norm_fp}
     except OSError as e:
         return JSONResponse({"success": False, "error": str(e)}, status_code=500)
