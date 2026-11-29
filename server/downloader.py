@@ -5,7 +5,7 @@ import time
 import uuid
 
 from server.cleanup import cleanup_task_files
-from server.config import load_settings, match_provider
+from server.config import load_settings, match_provider, resolve_provider_limit
 from server.diagnostics import redact_url
 from server.engine import execute_download
 from server.task import FINAL_STATUSES, DownloadTask, apply_worker_status
@@ -416,11 +416,7 @@ class DownloadManager:
                         if task and task.status == "queued" and not task.cancel_requested:
                             p_active = provider_counts.get(task.provider_id, 0)
                             # Dynamically resolve latest limit for this provider from settings
-                            provider_entry = next((p for p in (settings.get("providers") or []) if p.get("id") == task.provider_id), None)
-                            if provider_entry:
-                                p_limit = provider_entry.get("max_concurrent") or settings.get("max_concurrent_per_provider", 1)
-                            else:
-                                p_limit = settings.get("max_concurrent_per_provider", 1)
+                            p_limit = resolve_provider_limit(task.provider_id, settings)
                             task.provider_limit = p_limit
 
                             # If this provider has hit its concurrency limit, skip this task for now
@@ -433,6 +429,17 @@ class DownloadManager:
                             slots_available -= 1
                             if slots_available <= 0:
                                 break
+
+    def _claim_name(self, task: DownloadTask, download_dir: str, stem: str) -> str:
+        """Pick the worker's output stem against other tasks' reservations and the disk, and reserve it.
+
+        Runs under the lock, so two workers that resolve the same title cannot both claim it.
+        """
+        with self._lock:
+            reserved = {name for tid, name in self._reserved_names.items() if tid != task.id}
+            unique = get_unique_base(download_dir, stem, reserved_names=reserved)
+            self._reserved_names[task.id] = sanitize_filename(unique).lower()
+            return unique
 
     def _report_status(self, task: DownloadTask, status: str, error_message: str | None = None) -> bool:
         """Apply a status reported by a worker; False tells it the task was cancelled."""
@@ -471,7 +478,7 @@ class DownloadManager:
     def _run_worker(self, task: DownloadTask):
         """Worker thread body; _start_task_locked registered the thread before starting it."""
         try:
-            execute_download(task, report_status=self._report_status)
+            execute_download(task, report_status=self._report_status, claim_name=self._claim_name)
         finally:
             with self._lock:
                 needs_cleanup = self._finish_worker_locked(task)

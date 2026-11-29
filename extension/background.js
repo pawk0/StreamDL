@@ -334,7 +334,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 });
 
-// Send download command to local Flask server
+// Send download command to the local StreamDL server
 // quality/format left undefined are dropped by JSON.stringify, so the server applies its defaults.
 async function sendDownloadRequest({ url, title, referer, headers: customHeaders, provider, quality, format }) {
   const serverUrl = await getServerUrl();
@@ -367,7 +367,7 @@ async function sendDownloadRequest({ url, title, referer, headers: customHeaders
   } catch (netErr) {
     console.error("Failed to connect to local server:", netErr);
     throw new Error(
-      `Local server is offline or unreachable at ${serverUrl}. Make sure run_server.bat is running.`
+      `Local server is offline or unreachable at ${serverUrl}. Make sure the StreamDL server is running (run_server.bat on Windows, run_server.py elsewhere).`
     );
   }
 

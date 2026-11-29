@@ -250,7 +250,7 @@ def build_ydl_options(
             if parsed_ref.scheme and parsed_ref.netloc:
                 headers["Origin"] = f"{parsed_ref.scheme}://{parsed_ref.netloc}"
         except (ValueError, AttributeError) as e:
-            logger.debug(f"Failed to derive Origin from Referer {referer_val}: {e}")
+            logger.debug(f"Failed to derive Origin from Referer {redact_url(referer_val)}: {e}")
 
     ydl_opts["http_headers"] = headers
     ydl_opts["concurrent_fragment_downloads"] = concurrent_fragments
@@ -269,12 +269,21 @@ class DownloadCancelledError(Exception):
 # Applies a status the worker reports (see apply_worker_status); False means it was cancelled.
 StatusReporter = Callable[[DownloadTask, str, str | None], bool]
 
+# Returns a collision-free stem for the task's output in download_dir and claims it for that task.
+NameClaimer = Callable[[DownloadTask, str, str], str]
+
+
+def claim_unreserved_name(task: DownloadTask, download_dir: str, stem: str) -> str:
+    """Default NameClaimer for a task run outside a manager: only files on disk are checked."""
+    return get_unique_base(download_dir, stem)
+
 
 def execute_download(
     task: DownloadTask,
     download_dir: str | None = None,
     resolver: Callable[[str, dict[str, str] | None], tuple[str, dict[str, str]] | None] | None = None,
     report_status: StatusReporter = apply_worker_status,
+    claim_name: NameClaimer = claim_unreserved_name,
 ) -> None:
     """
     Executes a single DownloadTask using yt-dlp, handling progress tracking,
@@ -287,6 +296,11 @@ def execute_download(
     cancellation, the engine stops and reports "cancelled".
     Deleting a cancelled task's files is left to the caller, which does it once this
     function has returned, so cleanup never runs while the worker still writes.
+
+    Name Ownership:
+    The output name is picked through claim_name, which the manager answers under its lock
+    against the names other tasks have reserved as well as files on disk. Two workers that
+    resolve the same title therefore never write to the same file.
 
     Cancellation & Exception Unwinding Rationale:
     When aborting downloads via exceptions in callbacks/hooks (e.g. yt-dlp progress hooks),
@@ -343,7 +357,10 @@ def execute_download(
             download_url, extra_headers = resolved
             download_headers.update(extra_headers)
     except Exception as resolve_err:  # noqa: BLE001 - non-fatal resolver failure falls back to original URL
-        logger.warning(f"Stream resolution non-fatal warning for task {task.id} ({task.url}): {resolve_err}")
+        logger.warning(
+            "Stream resolution non-fatal warning for task %s (%s): %s",
+            task.id, redact_url(task.url), redact_message(str(resolve_err)),
+        )
 
     def check_interruption():
         if task.cancel_requested:
@@ -496,7 +513,7 @@ def execute_download(
                             planned_stem = os.path.splitext(os.path.basename(planned_fn))[0]
                             unique_stem = (
                                 planned_stem if task.output_template
-                                else get_unique_base(download_dir, planned_stem)
+                                else claim_name(task, download_dir, planned_stem)
                             )
                             if unique_stem != planned_stem:
                                 task.title = unique_stem

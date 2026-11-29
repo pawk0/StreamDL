@@ -16,7 +16,7 @@ def test_pause_releases_slot_resume_bypasses_limits(manager, monkeypatch, client
     save_settings({"max_concurrent": 1, "max_concurrent_per_provider": 1})
     runs = []
 
-    def execute(task, report_status):
+    def execute(task, report_status, claim_name=None):
         runs.append(task.id)
         while not task.pause_requested and not task.cancel_requested:
             time.sleep(0.01)
@@ -55,7 +55,7 @@ def test_resume_during_pause_never_overlaps_workers(manager, monkeypatch, cancel
     release = threading.Event()
     runs = []
 
-    def execute(task, report_status):
+    def execute(task, report_status, claim_name=None):
         runs.append(task.id)
         entered.set()
         assert release.wait(5)

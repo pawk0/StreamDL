@@ -15,6 +15,7 @@ from server.config import (
     clear_settings_cache,
     load_settings,
     match_provider,
+    resolve_provider_limit,
     save_settings,
 )
 from server.models import MediaFormat, Quality
@@ -124,6 +125,27 @@ def test_provider_with_explicit_limit_keeps_it(isolated_env):
     save_settings({"max_concurrent_per_provider": 2, "providers": [{"name": "Example", "patterns": ["*example.com*"], "max_concurrent": 1}]})
     save_settings({"max_concurrent_per_provider": 4})
     assert match_provider("https://cdn.example.com/a.m3u8")[2] == 1
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://cdn.example.com/a.m3u8", 2),  # no own limit: inherits the global default
+        ("https://media.other.org/b.mp4", 1),  # own limit wins
+        ("https://unlisted.net/c.mp4", 2),  # unconfigured host: global default
+    ],
+)
+def test_dispatcher_limit_matches_enqueue_limit(isolated_env, url, expected):
+    settings = save_settings({
+        "max_concurrent_per_provider": 2,
+        "providers": [
+            {"name": "Example", "patterns": ["*example.com*"]},
+            {"name": "Other", "patterns": ["*other.org*"], "max_concurrent": 1},
+        ],
+    })
+    provider_id, _, enqueue_limit = match_provider(url, settings=settings)
+    assert enqueue_limit == expected
+    assert resolve_provider_limit(provider_id, settings) == expected
 
 
 def test_dispatcher_applies_global_default_to_provider_without_limit(manager):

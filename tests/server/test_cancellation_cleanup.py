@@ -571,7 +571,7 @@ class BlockingEngine:
         self.reports: list[bool] = []
         self.write_error: Exception | None = None
 
-    def __call__(self, task, report_status):
+    def __call__(self, task, report_status, claim_name=None):
         report_status(task, "downloading", None)
         partial = os.path.join(self.download_dir, f"{task.title}.mp4.part")
         task.tracked_files.add(partial)
@@ -631,7 +631,7 @@ def test_clear_during_worker_unwind_defers_cleanup_to_worker(manager, monkeypatc
     reported = threading.Event()
     release = threading.Event()
 
-    def engine(task, report_status):
+    def engine(task, report_status, claim_name=None):
         report_status(task, "failed", "boom")
         reported.set()
         assert release.wait(5)

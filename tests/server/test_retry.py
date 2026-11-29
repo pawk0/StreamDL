@@ -11,7 +11,7 @@ def test_retry_requeues_failed_task_in_place(client, manager, monkeypatch, isola
     partial = isolated_env["download_dir"] / "Retry Me.mp4.part"
     runs = []
 
-    def execute(task, report_status):
+    def execute(task, report_status, claim_name=None):
         runs.append((task.output_template, task.error_message, task.started_at))
         task.started_at = time.time()
         if len(runs) == 1:
@@ -110,7 +110,7 @@ def test_retry_waits_for_failed_worker_to_unwind(manager, monkeypatch):
     release = threading.Event()
     runs = []
 
-    def execute(task, report_status):
+    def execute(task, report_status, claim_name=None):
         runs.append(task.id)
         if len(runs) == 1:
             report_status(task, "failed", "boom")

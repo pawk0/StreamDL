@@ -14,7 +14,7 @@ class FakeEngine:
         self.started: list[str] = []
         self.finish: set[str] = set()
 
-    def __call__(self, task: DownloadTask, report_status):
+    def __call__(self, task: DownloadTask, report_status, claim_name=None):
         self.started.append(task.id)
         report_status(task, "downloading", None)
         while not task.cancel_requested and not task.pause_requested and task.id not in self.finish:
