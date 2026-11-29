@@ -41,11 +41,16 @@ def apply_ytdlp_patches() -> None:
         orig_determine_ext = yt_dlp.utils.determine_ext
         yt_dlp.utils._orig_determine_ext = orig_determine_ext  # pyrefly: ignore [missing-attribute] - stashing backup of original function on module
 
-    allowed_exts = getattr(
-        yt_dlp.utils._utils._UnsafeExtensionError,
-        "ALLOWED_EXTENSIONS",
-        frozenset()
-    )
+    allowed_exts = getattr(yt_dlp.utils._utils._UnsafeExtensionError, "ALLOWED_EXTENSIONS", None)
+    if not allowed_exts:
+        # Without the allowlist every extension would look unsafe and plain .mp4/.m3u8
+        # URLs would lose their extension. Stock determine_ext is the safer fallback.
+        logger.error(
+            "yt-dlp no longer exposes _UnsafeExtensionError.ALLOWED_EXTENSIONS; "
+            "smart extension detection is disabled and script-gateway URLs "
+            "(e.g. remote_control.php?file=x.mp4) may fail with unsafe-extension errors."
+        )
+        return
 
     def smart_determine_ext(url: str | None, default_ext: str | None = "unknown_video") -> str | None:
         if not url:
@@ -82,12 +87,15 @@ def apply_ytdlp_patches() -> None:
         # Return default_ext (e.g. None so GenericIE falls back to urlhandle_detect_ext / Content-Type)
         return default_ext
 
+    cast(Any, smart_determine_ext)._video_dl_patched = True
     yt_dlp.utils.determine_ext = smart_determine_ext  # pyrefly: ignore [bad-assignment] - patched function returns str | None
     yt_dlp.utils._utils.determine_ext = smart_determine_ext  # pyrefly: ignore [bad-argument-type, bad-assignment] - dynamic patch
 
-    # Update any already-loaded modules that imported determine_ext
+    # Rebind modules that imported yt-dlp's determine_ext (or an earlier patched copy);
+    # unrelated functions that merely share the name are left alone.
     for mod in list(sys.modules.values()):
-        if mod and hasattr(mod, "determine_ext"):
+        current = getattr(mod, "determine_ext", None) if mod else None
+        if current is orig_determine_ext or getattr(current, "_video_dl_patched", False):
             try:
                 mod.determine_ext = smart_determine_ext  # pyrefly: ignore [missing-attribute] - dynamically patching already-loaded modules
             except (AttributeError, TypeError) as mod_err:

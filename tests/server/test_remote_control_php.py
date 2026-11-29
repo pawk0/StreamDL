@@ -1,6 +1,9 @@
 import http.server
+import logging
 import os
+import sys
 import threading
+import types
 
 import yt_dlp
 import yt_dlp.utils
@@ -204,3 +207,36 @@ def test_html_page_fails_gracefully(tmp_path):
         assert "unusual and will be skipped for safety reasons" not in (task.error_message or "")
     finally:
         server.stop()
+
+
+def test_missing_allowlist_leaves_determine_ext_unpatched(monkeypatch, caplog):
+    """A yt-dlp rename of ALLOWED_EXTENSIONS must be reported, not silently break detection."""
+    stock = yt_dlp.utils._orig_determine_ext  # pyrefly: ignore [missing-attribute] - backup stashed by apply_ytdlp_patches
+    monkeypatch.delattr(yt_dlp.utils._utils._UnsafeExtensionError, "ALLOWED_EXTENSIONS")
+    monkeypatch.setattr(yt_dlp.utils, "determine_ext", stock)
+
+    with caplog.at_level(logging.ERROR, logger="video_dl.patches"):
+        apply_ytdlp_patches()
+
+    assert yt_dlp.utils.determine_ext is stock
+    assert yt_dlp.utils.determine_ext("https://example.com/video.mp4") == "mp4"
+    assert "ALLOWED_EXTENSIONS" in caplog.text
+
+
+def test_patch_rebinds_only_yt_dlp_determine_ext(monkeypatch):
+    """Modules holding yt-dlp's function are rebound; same-named unrelated functions are not."""
+    def unrelated(url):
+        return "own"
+
+    stock = yt_dlp.utils._orig_determine_ext  # pyrefly: ignore [missing-attribute] - backup stashed by apply_ytdlp_patches
+    importer = types.ModuleType("fake_extractor")
+    importer.determine_ext = stock  # pyrefly: ignore [missing-attribute] - synthetic module attribute
+    bystander = types.ModuleType("fake_bystander")
+    bystander.determine_ext = unrelated  # pyrefly: ignore [missing-attribute] - synthetic module attribute
+    monkeypatch.setitem(sys.modules, "fake_extractor", importer)
+    monkeypatch.setitem(sys.modules, "fake_bystander", bystander)
+
+    apply_ytdlp_patches()
+
+    assert importer.determine_ext is yt_dlp.utils.determine_ext  # pyrefly: ignore [missing-attribute] - synthetic module attribute
+    assert bystander.determine_ext is unrelated  # pyrefly: ignore [missing-attribute] - synthetic module attribute
