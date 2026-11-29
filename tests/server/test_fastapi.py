@@ -287,8 +287,8 @@ def test_shutdown_during_subscription_snapshot():
 
 @pytest.fixture
 def streaming_server(isolated_env, monkeypatch):
-    def local_download(task):
-        task.status = "downloading"
+    def local_download(task, report_status):
+        report_status(task, "downloading", None)
         while not task.pause_requested and not task.cancel_requested:
             time.sleep(0.01)
 

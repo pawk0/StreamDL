@@ -1,12 +1,55 @@
 import logging
 import os
 import time
-from typing import Any
 
 from server.config import match_provider
 from server.utils import format_bytes
 
 logger = logging.getLogger("video_dl.task")
+
+FINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
+# Statuses a download worker may report; everything else is set by the manager.
+WORKER_STATUSES = frozenset({"downloading", "processing", "pausing", *FINAL_STATUSES})
+
+
+def apply_worker_status(task: "DownloadTask", status: str, error_message: str | None = None) -> bool:
+    """Apply a status reported by the task's download worker, unless user requests outrank it.
+
+    The manager owns task status and calls this under its lock; a worker never writes
+    ``task.status`` itself. The rules:
+      - a final status (completed, failed, cancelled) is never replaced;
+      - once cancellation is requested, only "cancelled" is accepted;
+      - while a pause is requested, progress reports keep "pausing" or "resuming".
+
+    Returns False when cancellation or a final status overruled the report, so the worker
+    must stop and report "cancelled" instead; True otherwise.
+    """
+    if status not in WORKER_STATUSES:
+        raise ValueError(f"Workers cannot report status {status!r}")
+    if status == "cancelled":
+        if task.status in {"completed", "failed"}:
+            return False
+        task.status = "cancelled"
+        task.completed_at = task.completed_at or time.time()
+        return True
+    if task.status in FINAL_STATUSES or task.cancel_requested:
+        return False
+
+    if status in {"downloading", "processing"}:
+        if not task.pause_requested:
+            task.status = status
+    elif status == "pausing":
+        # A resume requested while the worker unwinds keeps "resuming"; the manager restarts it.
+        if task.status != "resuming":
+            task.status = "pausing"
+    else:
+        task.status = status
+        task.completed_at = time.time()
+        task.pause_requested = False
+        task.resume_requested = False
+        if status == "failed":
+            task.error_message = error_message
+    return True
 
 
 class DownloadTask:
@@ -60,33 +103,6 @@ class DownloadTask:
         self.resume_requested = False
         self.output_template: str | None = None
         self.tracked_files: set[str] = set()
-        self.open_streams: set[Any] = set()
-
-    def register_stream(self, stream: Any) -> None:
-        """Register an open file stream or descriptor associated with this download task."""
-        self.open_streams.add(stream)
-
-    def unregister_stream(self, stream: Any) -> None:
-        """Unregister a closed file stream or descriptor."""
-        self.open_streams.discard(stream)
-
-    def close_streams(self) -> int:
-        """Explicitly close all open file streams tracked directly on this task."""
-        closed = 0
-        for stream in list(self.open_streams):
-            try:
-                if hasattr(stream, "closed"):
-                    if not stream.closed:
-                        stream.close()
-                        closed += 1
-                elif hasattr(stream, "close"):
-                    stream.close()
-                    closed += 1
-            except (OSError, ValueError) as err:
-                logger.debug(f"Failed to close tracked stream: {err}")
-            finally:
-                self.open_streams.discard(stream)
-        return closed
 
     def record_file_size(self) -> None:
         """Store the size of the finished output file, or None when it cannot be read."""
@@ -97,9 +113,6 @@ class DownloadTask:
             self.file_size = None
 
     def to_dict(self) -> dict:
-        status = self.status
-        if self.pause_requested and status not in {"paused", "completed", "failed", "cancelled"}:
-            status = "resuming" if self.resume_requested else "pausing"
         return {
             "id": self.id,
             "url": self.url,
@@ -109,7 +122,7 @@ class DownloadTask:
             "provider": self.provider_name,
             "provider_id": self.provider_id,
             "provider_limit": self.provider_limit,
-            "status": status,
+            "status": self.status,
             "progress": self.progress,
             "speed": self.speed,
             "speed_raw": self.speed_raw,

@@ -11,7 +11,7 @@ def test_retry_requeues_failed_task_in_place(client, manager, monkeypatch, isola
     partial = isolated_env["download_dir"] / "Retry Me.mp4.part"
     runs = []
 
-    def execute(task):
+    def execute(task, report_status):
         runs.append((task.output_template, task.error_message, task.started_at))
         task.started_at = time.time()
         if len(runs) == 1:
@@ -19,12 +19,10 @@ def test_retry_requeues_failed_task_in_place(client, manager, monkeypatch, isola
             partial.write_bytes(b"partial")
             task.tracked_files.add(str(partial))
             task.progress = 42.0
-            task.status = "failed"
-            task.error_message = "connection reset"
+            report_status(task, "failed", "connection reset")
         else:
-            task.status = "completed"
             task.progress = 100.0
-        task.completed_at = time.time()
+            report_status(task, "completed", None)
 
     monkeypatch.setattr("server.downloader.execute_download", execute)
     task = manager.add_task("https://example.com/retry.mp4", title="Retry Me")
@@ -112,14 +110,14 @@ def test_retry_waits_for_failed_worker_to_unwind(manager, monkeypatch):
     release = threading.Event()
     runs = []
 
-    def execute(task):
+    def execute(task, report_status):
         runs.append(task.id)
         if len(runs) == 1:
-            task.status = "failed"
+            report_status(task, "failed", "boom")
             failed.set()
             assert release.wait(5)
         else:
-            task.status = "completed"
+            report_status(task, "completed", None)
 
     monkeypatch.setattr("server.downloader.execute_download", execute)
     task = manager.add_task("https://example.com/a.mp4")

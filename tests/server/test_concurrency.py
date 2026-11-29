@@ -14,13 +14,13 @@ class FakeEngine:
         self.started: list[str] = []
         self.finish: set[str] = set()
 
-    def __call__(self, task: DownloadTask):
+    def __call__(self, task: DownloadTask, report_status):
         self.started.append(task.id)
-        task.status = "downloading"
+        report_status(task, "downloading", None)
         while not task.cancel_requested and not task.pause_requested and task.id not in self.finish:
             time.sleep(0.01)
         if task.id in self.finish:
-            task.status = "completed"
+            report_status(task, "completed", None)
 
     def complete(self, manager, task: DownloadTask):
         """Finish ``task`` and wait until its worker has released the slot."""

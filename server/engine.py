@@ -14,7 +14,7 @@ from yt_dlp.cookies import LenientSimpleCookie
 from yt_dlp.networking.exceptions import SSLError, TransportError
 from yt_dlp.utils import ContentTooShortError, DownloadError, replace_extension
 
-from server.cleanup import cleanup_task_files, release_file_handles
+from server.cleanup import release_file_handles
 from server.config import (
     clamp_concurrent_fragments,
     load_settings,
@@ -39,7 +39,7 @@ from server.diskspace import (
 )
 from server.patches import apply_ytdlp_patches
 from server.resolvers import resolve_url
-from server.task import DownloadTask
+from server.task import DownloadTask, apply_worker_status
 from server.utils import (
     FALLBACK_USER_AGENT,
     STAGING_DIR_NAME,
@@ -266,14 +266,27 @@ class DownloadCancelledError(Exception):
     """Raised when a download task is cancelled by user."""
 
 
+# Applies a status the worker reports (see apply_worker_status); False means it was cancelled.
+StatusReporter = Callable[[DownloadTask, str, str | None], bool]
+
+
 def execute_download(
     task: DownloadTask,
     download_dir: str | None = None,
     resolver: Callable[[str, dict[str, str] | None], tuple[str, dict[str, str]] | None] | None = None,
+    report_status: StatusReporter = apply_worker_status,
 ) -> None:
     """
     Executes a single DownloadTask using yt-dlp, handling progress tracking,
-    embed resolution, pre-extraction, and cleanup on failure or cancellation.
+    embed resolution, pre-extraction, and handle release on failure or cancellation.
+
+    Status Ownership:
+    The engine never writes task.status. It reports every change through report_status,
+    which the manager applies under its lock, so a cancellation or pause requested by the
+    user outranks what the worker reports. When a report comes back overruled by a
+    cancellation, the engine stops and reports "cancelled".
+    Deleting a cancelled task's files is left to the caller, which does it once this
+    function has returned, so cleanup never runs while the worker still writes.
 
     Cancellation & Exception Unwinding Rationale:
     When aborting downloads via exceptions in callbacks/hooks (e.g. yt-dlp progress hooks),
@@ -282,9 +295,10 @@ def execute_download(
     keeping underlying file handles (io.BufferedWriter / _io.FileIO) open and locking files
     on Windows ([WinError 32]).
     To release handles safely on cancellation/failure, execution engines must:
-      1. Identify and call .close() on task-scoped open stream objects (via cleanup_task_files / release_file_handles).
-      2. Break exception references explicitly (`del e`).
-      3. Invoke `gc.collect()` to finalize underlying OS file descriptors before attempting file deletion or returning.
+      1. Break exception references explicitly (`del e`).
+      2. Invoke `gc.collect()` to finalize underlying OS file descriptors before returning.
+      3. Close task-scoped streams that are still open (release_file_handles on pause; the
+         caller's cleanup_task_files on cancellation) before any file is deleted or reused.
     """
     if not download_dir:
         settings = load_settings()
@@ -303,16 +317,17 @@ def execute_download(
     # thread startup race conditions from overwriting user cancellation.
     if task.cancel_requested or task.status == "cancelled":
         logger.info(f"Task {task.id} was cancelled before download began.")
-        task.status = "cancelled"
-        task.completed_at = time.time()
-        cleanup_task_files(task, download_dir)
+        report_status(task, "cancelled", None)
         return
 
     if task.pause_requested:
-        task.status = "pausing"
+        report_status(task, "pausing", None)
         return
 
-    task.status = "downloading"
+    if not report_status(task, "downloading", None):
+        logger.info(f"Task {task.id} was cancelled before download began.")
+        report_status(task, "cancelled", None)
+        return
     task.started_at = task.started_at or time.time()
     logger.info("Starting download for task %s: %s", task.id, redact_url(task.url))
     logger.debug("Task %s captured headers: %s", task.id, summarize_headers(task.headers))
@@ -358,7 +373,7 @@ def execute_download(
 
     def report_progress(d: dict[str, Any], stream_key: str | None) -> None:
         nonlocal progress_events
-        task.status = "downloading"
+        report_status(task, "downloading", None)
         downloaded = d.get("downloaded_bytes") or 0
         total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
         speed = d.get("speed") or 0
@@ -418,7 +433,7 @@ def execute_download(
                 check_disk_reserve()
                 report_progress(d, tmpfn or fn)
             elif status == "finished":
-                task.status = "processing"
+                report_status(task, "processing", None)
                 task.progress = 100.0
                 task.speed = "Finalizing..."
                 task.eta = "00:00"
@@ -628,39 +643,37 @@ def execute_download(
             task.title = task.filename or f"Video {time.strftime('%Y-%m-%d %H:%M')}"
 
         task.record_file_size()
-        task.status = "completed"
         task.progress = 100.0
-        task.completed_at = time.time()
         task.speed = "0 B/s"
         task.eta = "00:00"
+        if not report_status(task, "completed", None):
+            raise DownloadCancelledError("Download cancelled by user.")
         logger.info(f"Task {task.id} completed successfully: {task.filename}")
 
     except Exception as e:  # noqa: BLE001 - top-level thread boundary catches all errors to prevent hung tasks
         is_cancelled = task.cancel_requested or isinstance(e, DownloadCancelledError) or "cancelled by user" in str(e).lower()
-        if is_cancelled:
-            task.status = "cancelled"
-            logger.info(f"Task {task.id} was cancelled. Cleaning up temporary files...")
-            cleanup_task_files(task, download_dir)
-        elif task.pause_requested or isinstance(e, DownloadPausedError):
-            release_file_handles(download_dir, task.tracked_files, task=task)
-            task.status = "pausing"
+        if not is_cancelled and (task.pause_requested or isinstance(e, DownloadPausedError)):
+            release_file_handles(download_dir, task.tracked_files)
             task.speed = "0 B/s"
             task.speed_raw = 0
             task.eta = "--:--"
-        else:
-            task.status = "failed"
+            is_cancelled = not report_status(task, "pausing", None)
+        elif not is_cancelled:
             space_err = find_space_error(e)
             if space_err is not None:
-                task.error_message = str(space_err)
+                error_message = str(space_err)
             elif is_disk_full_error(e):
-                task.error_message = (
+                error_message = (
                     f"Disk full: no space left in {download_dir}. Free up space, then retry to resume. ({e})"
                 )
             else:
-                task.error_message = str(e)
-            logger.error("Task %s failed: %s", task.id, console_safe(task.error_message))
-        if task.status != "pausing":
-            task.completed_at = time.time()
+                error_message = str(e)
+            is_cancelled = not report_status(task, "failed", error_message)
+            if not is_cancelled:
+                logger.error("Task %s failed: %s", task.id, console_safe(error_message))
+        if is_cancelled:
+            report_status(task, "cancelled", None)
+            logger.info(f"Task {task.id} was cancelled; its temporary files are removed once the worker exits.")
         del e
         gc.collect()
     finally:

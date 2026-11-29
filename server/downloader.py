@@ -8,7 +8,7 @@ from server.cleanup import cleanup_task_files
 from server.config import load_settings, match_provider
 from server.diagnostics import redact_url
 from server.engine import execute_download
-from server.task import DownloadTask
+from server.task import FINAL_STATUSES, DownloadTask, apply_worker_status
 from server.utils import (
     get_unique_base,
     is_generic_title,
@@ -28,11 +28,22 @@ class DuplicateTaskError(ValueError):
 # Tasks that still own (or will own) a worker, a queue slot or a reserved filename.
 LIVE_STATUSES = frozenset({"queued", "downloading", "processing", "pausing", "paused", "resuming"})
 
+# How long cancel_task waits for an active worker to unwind and clean up before returning.
+CANCEL_WAIT_SECONDS = 1.5
+
 
 class DownloadManager:
     """
     Manages the queue, concurrency limits, and thread dispatching for downloads.
     Thread-safe; create_app() builds one instance per application.
+
+    Ownership rules:
+      - Task status changes only under self._lock. User actions set it in the methods
+        below; workers report through _report_status (see apply_worker_status), and
+        _finish_worker_locked settles the state once a worker has exited.
+      - A task has a running worker exactly while it is in self._active_threads.
+      - A task's files are deleted only while no worker runs it. A task cancelled or
+        cleared mid-run is cleaned up by its own worker thread once the engine returns.
     """
 
     def __init__(self):
@@ -41,6 +52,8 @@ class DownloadManager:
         self.task_order: list[str] = []
         self._active_threads: dict[str, threading.Thread] = {}
         self._reserved_names: dict[str, str] = {}
+        # Finished tasks cleared while their worker was still unwinding; it cleans them up on exit.
+        self._cleanup_on_exit: set[str] = set()
         self._stop_dispatcher = False
         # Set to make the dispatcher re-scan immediately instead of finishing its poll interval.
         self._wake = threading.Event()
@@ -242,37 +255,34 @@ class DownloadManager:
         task.status = "downloading"
         task.completed_at = None
         task.error_message = None
-        th = threading.Thread(target=self._execute_download, args=(task,), daemon=True)
+        th = threading.Thread(target=self._run_worker, args=(task,), daemon=True)
         self._active_threads[task.id] = th
         th.start()
 
     def cancel_task(self, task_id: str) -> bool:
-        th = None
         with self._lock:
             task = self.tasks.get(task_id)
-            if not task:
-                return False
-            if task.status in ["completed", "failed", "cancelled"]:
+            if not task or task.status in FINAL_STATUSES:
                 return False
 
             task.cancel_requested = True
-            idle = task.status in ["queued", "paused"]
             task.status = "cancelled"
             self._reserved_names.pop(task_id, None)
-            if idle:
+            worker = self._active_threads.get(task_id)
+            if worker is None:
                 task.completed_at = time.time()
                 logger.info(f"Queued task {task_id} cancelled.")
             else:
-                # If currently downloading, the hook will raise exception and terminate
+                # The progress hook raises on its next call; the worker then cleans up on exit.
                 logger.info(f"Cancellation requested for active task {task_id}.")
-                th = self._active_threads.get(task_id)
 
-        # Wait briefly outside the lock for an active worker to exit and execute cleanup
-        if th and th.is_alive():
-            th.join(timeout=1.5)
+        if worker is not None:
+            # Wait briefly so callers usually see the files gone, but never clean up under a
+            # running worker: it would close and delete the files it is still writing.
+            worker.join(timeout=CANCEL_WAIT_SECONDS)
+            return True
 
-        # Ensure cleanup runs even if the worker had not started or took longer. File deletion
-        # retries on locked files (Windows), so it never runs under the manager lock.
+        # File deletion retries on locked files (Windows), so it never runs under the manager lock.
         cleanup_task_files(task)
         self._prune_staging()
         return True
@@ -302,12 +312,18 @@ class DownloadManager:
 
         Failed tasks keep their files while listed so a retry can resume. Once cleared
         nothing can resume them, so they are cleaned up exactly like cancelled tasks.
+        A task whose worker is still unwinding is left for that worker to clean up.
         """
         task = self.tasks.pop(task_id)
         self._reserved_names.pop(task_id, None)
         if task_id in self.task_order:
             self.task_order.remove(task_id)
-        return task if task.status in {"cancelled", "failed"} else None
+        if task.status not in {"cancelled", "failed"}:
+            return None
+        if task_id in self._active_threads:
+            self._cleanup_on_exit.add(task_id)
+            return None
+        return task
 
     def clear_task(self, task_id: str) -> bool:
         """Remove one finished task using the same cleanup rules as bulk clearing."""
@@ -418,22 +434,52 @@ class DownloadManager:
                             if slots_available <= 0:
                                 break
 
+    def _report_status(self, task: DownloadTask, status: str, error_message: str | None = None) -> bool:
+        """Apply a status reported by a worker; False tells it the task was cancelled."""
+        with self._lock:
+            return apply_worker_status(task, status, error_message)
+
+    def _finish_worker_locked(self, task: DownloadTask) -> bool:
+        """Settle a task's state once its worker has exited; True if its files need cleanup."""
+        self._active_threads.pop(task.id, None)
+        needs_cleanup = task.id in self._cleanup_on_exit
+        self._cleanup_on_exit.discard(task.id)
+        if task.cancel_requested:
+            task.status = "cancelled"
+            task.completed_at = task.completed_at or time.time()
+            needs_cleanup = True
+        elif task.pause_requested and task.status not in FINAL_STATUSES:
+            task.status = "paused"
+            if task.resume_requested and not self._stop_dispatcher:
+                self._start_task_locked(task)
+        elif task.status not in FINAL_STATUSES:
+            # Only an engine bug gets here; never leave a task "downloading" with no worker.
+            task.status = "failed"
+            task.error_message = task.error_message or "Download worker exited unexpectedly."
+            task.completed_at = time.time()
+        if task.status in {"failed", "cancelled"}:
+            self._reserved_names.pop(task.id, None)
+        return needs_cleanup
+
     def _execute_download(self, task: DownloadTask):
-        """Executes download delegating directly to the engine."""
+        """Run one task's worker inline on the current thread (tests, tools)."""
+        with self._lock:
+            # Register it like a dispatched worker so cancel and clear see it running.
+            self._active_threads.setdefault(task.id, threading.current_thread())
+        self._run_worker(task)
+
+    def _run_worker(self, task: DownloadTask):
+        """Worker thread body; _start_task_locked registered the thread before starting it."""
         try:
-            execute_download(task)
+            execute_download(task, report_status=self._report_status)
         finally:
             with self._lock:
-                self._active_threads.pop(task.id, None)
-                if task.cancel_requested:
-                    task.status = "cancelled"
-                    task.completed_at = time.time()
-                if task.status in ["failed", "cancelled"]:
-                    self._reserved_names.pop(task.id, None)
-                elif task.pause_requested and task.status != "completed":
-                    task.status = "paused"
-                    if task.resume_requested and not self._stop_dispatcher:
-                        self._start_task_locked(task)
-                self._prune_staging_locked()
+                needs_cleanup = self._finish_worker_locked(task)
+                if not needs_cleanup:
+                    self._prune_staging_locked()
+            if needs_cleanup:
+                # The engine has returned, so no file of this task is being written any more.
+                cleanup_task_files(task)
+                self._prune_staging()
             # A worker slot was freed; let the dispatcher start the next queued task now.
             self._wake.set()
