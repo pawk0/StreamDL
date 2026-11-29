@@ -294,15 +294,15 @@ def test_mock_ytdlp_extract_title_override_generic(manager, monkeypatch):
     assert task.thumbnail == "https://example.com/thumb.jpg"
 
 
-@pytest.mark.parametrize("quality, fmt, expected_format_substr, expected_merge_fmt, expected_postproc", [
+@pytest.mark.parametrize("quality, fmt, expected_format, expected_merge_fmt, expected_postproc", [
     ("audio", "mp3", "bestaudio/best", None, "FFmpegExtractAudio"),
-    ("1080p", "mp4", "height<=1080", "mp4", None),
-    ("720p", "mkv", "height<=720", "mkv", None),
-    ("480p", "mp4", "height<=480", "mp4", None),
+    ("1080p", "mp4", "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best", "mp4", None),
+    ("720p", "mkv", "bestvideo[height<=720]+bestaudio/best[height<=720]/best", "mkv", None),
+    ("480p", "mp4", "bestvideo[height<=480]+bestaudio/best[height<=480]/best", "mp4", None),
     ("best", "mp4", "bestvideo*+bestaudio/best", "mp4", None),
 ])
 @pytest.mark.manual_dispatch
-def test_mock_ytdlp_quality_options(manager, monkeypatch, quality, fmt, expected_format_substr, expected_merge_fmt, expected_postproc):
+def test_mock_ytdlp_quality_options(manager, monkeypatch, quality, fmt, expected_format, expected_merge_fmt, expected_postproc):
     monkeypatch.setattr("yt_dlp.YoutubeDL", MockYoutubeDL)
 
     task = DownloadTask(task_id=f"q_{quality}", url="https://example.com/video", quality=quality, fmt=fmt)
@@ -311,7 +311,7 @@ def test_mock_ytdlp_quality_options(manager, monkeypatch, quality, fmt, expected
     assert task.status == "completed"
     instance = MockYoutubeDL.last_instance
     assert instance is not None
-    assert expected_format_substr in instance.opts["format"]
+    assert instance.opts["format"] == expected_format
     if expected_merge_fmt:
         assert instance.opts.get("merge_output_format") == expected_merge_fmt
     if expected_postproc:

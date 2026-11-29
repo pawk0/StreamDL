@@ -4,6 +4,12 @@ import ssl
 import urllib.error
 import urllib.parse
 
+from yt_dlp.utils.networking import std_headers
+
+# Fallback User-Agent for requests that arrive without a captured one. yt-dlp keeps this
+# on a recent Chrome release and setup.bat upgrades yt-dlp often, so it does not go stale.
+FALLBACK_USER_AGENT: str = std_headers["User-Agent"]
+
 
 def format_bytes(b: float | None) -> str:
     """Formats a byte value into human-readable representation (B, KB, MB, GB, TB, PB)."""

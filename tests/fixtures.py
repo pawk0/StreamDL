@@ -38,7 +38,6 @@ def isolated_env(tmp_path, monkeypatch, request):
     monkeypatch.setenv("VIDEO_DL_PORT", "17921")
 
     manager = DownloadManager()
-    monkeypatch.setattr(DownloadManager, "_instance", manager)
     manual_dispatch = request.node.get_closest_marker("manual_dispatch") is not None
     if not manual_dispatch and request.node.get_closest_marker("live") is None:
         def local_download(task):
@@ -71,5 +70,5 @@ def client(isolated_env):
 
 @pytest.fixture
 def manager(isolated_env):
-    """Provides the DownloadManager singleton."""
-    return DownloadManager.get_instance()
+    """Provides the test's isolated DownloadManager."""
+    return isolated_env["manager"]

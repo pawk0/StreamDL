@@ -1,5 +1,4 @@
 import logging
-import os
 import threading
 import time
 import uuid
@@ -17,10 +16,6 @@ from server.utils import (
 )
 
 logger = logging.getLogger("video_dl.downloader")
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-logging.getLogger("video_dl").setLevel(
-    logging.DEBUG if os.environ.get("VIDEO_DL_DEBUG", "").lower() in {"1", "true", "yes"} else logging.INFO
-)
 
 
 class DuplicateTaskError(ValueError):
@@ -35,9 +30,8 @@ LIVE_STATUSES = frozenset({"queued", "downloading", "processing", "pausing", "pa
 class DownloadManager:
     """
     Manages the queue, concurrency limits, and thread dispatching for downloads.
-    Operates as a thread-safe singleton.
+    Thread-safe; create_app() builds one instance per application.
     """
-    _instance = None
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -79,12 +73,6 @@ class DownloadManager:
             thread.join(max(0.0, deadline - time.monotonic()))
         if any(thread.is_alive() for thread in threads):
             logger.warning("Download shutdown timed out; partial files retained")
-
-    @classmethod
-    def get_instance(cls):
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
 
     def _raise_if_duplicate_locked(self, url: str, title: str | None, exclude_id: str | None = None) -> None:
         """Reject a task whose sanitized title and URL match a live task (call under the lock)."""
@@ -266,36 +254,33 @@ class DownloadManager:
                 return False
 
             task.cancel_requested = True
-            if task.status in ["queued", "paused"]:
-                task.status = "cancelled"
-                task.completed_at = time.time()
-                self._reserved_names.pop(task_id, None)
-                logger.info(f"Queued task {task_id} cancelled.")
-                cleanup_task_files(task)
-                return True
-
-            # If currently downloading, the hook will raise exception and terminate
+            idle = task.status in ["queued", "paused"]
             task.status = "cancelled"
             self._reserved_names.pop(task_id, None)
-            logger.info(f"Cancellation requested for active task {task_id}.")
-            th = self._active_threads.get(task_id)
+            if idle:
+                task.completed_at = time.time()
+                logger.info(f"Queued task {task_id} cancelled.")
+            else:
+                # If currently downloading, the hook will raise exception and terminate
+                logger.info(f"Cancellation requested for active task {task_id}.")
+                th = self._active_threads.get(task_id)
 
-        # Wait briefly outside the lock for the thread to exit and execute cleanup
+        # Wait briefly outside the lock for an active worker to exit and execute cleanup
         if th and th.is_alive():
             th.join(timeout=1.5)
 
-        # Ensure cleanup runs even if thread had not started downloading yet or took longer
+        # Ensure cleanup runs even if the worker had not started or took longer. File deletion
+        # retries on locked files (Windows), so it never runs under the manager lock.
         cleanup_task_files(task)
         return True
 
-    def _remove_finished_task_locked(self, task_id: str) -> None:
-        task = self.tasks[task_id]
-        if task.status == "cancelled":
-            cleanup_task_files(task)
-        del self.tasks[task_id]
+    def _remove_finished_task_locked(self, task_id: str) -> DownloadTask | None:
+        """Drop a finished task; return it if its files still need cleanup outside the lock."""
+        task = self.tasks.pop(task_id)
         self._reserved_names.pop(task_id, None)
         if task_id in self.task_order:
             self.task_order.remove(task_id)
+        return task if task.status == "cancelled" else None
 
     def clear_task(self, task_id: str) -> bool:
         """Remove one finished task using the same cleanup rules as bulk clearing."""
@@ -303,7 +288,9 @@ class DownloadManager:
             task = self.tasks.get(task_id)
             if not task or task.status not in {"completed", "failed", "cancelled"}:
                 return False
-            self._remove_finished_task_locked(task_id)
+            to_clean = self._remove_finished_task_locked(task_id)
+        if to_clean:
+            cleanup_task_files(to_clean)
         return True
 
     def clear_finished(self):
@@ -312,8 +299,10 @@ class DownloadManager:
                 tid for tid, t in self.tasks.items()
                 if t.status in ["completed", "failed", "cancelled"]
             ]
-            for tid in to_remove:
-                self._remove_finished_task_locked(tid)
+            removed = [self._remove_finished_task_locked(tid) for tid in to_remove]
+        for task in removed:
+            if task:
+                cleanup_task_files(task)
         logger.info(f"Cleared {len(to_remove)} finished tasks.")
 
     def get_all_tasks(self) -> list[dict]:

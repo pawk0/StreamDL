@@ -1,3 +1,4 @@
+import logging
 import os
 import subprocess
 from contextlib import asynccontextmanager
@@ -32,6 +33,7 @@ from server.models import (
     SettingsPatch,
     StatusResponse,
 )
+from server.version import APP_VERSION
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -95,7 +97,7 @@ def get_status(manager: Manager):
 
     return {
         "status": "online",
-        "version": "1.0.0",
+        "version": APP_VERSION,
         "active_count": active,
         "queued_count": queued,
         "completed_count": completed,
@@ -424,7 +426,7 @@ def create_app(manager: DownloadManager | None = None) -> FastAPI:
             await publisher.stop()
             await asyncio.to_thread(active_manager.stop)
 
-    application = FastAPI(title="StreamDL", version="1.0.0", lifespan=lifespan)
+    application = FastAPI(title="StreamDL", version=APP_VERSION, lifespan=lifespan)
     application.add_middleware(
         CORSMiddleware,
         allow_origin_regex="(?:" + "|".join(DEFAULT_ALLOWED_ORIGIN_PATTERNS) + ")",
@@ -490,7 +492,15 @@ class StreamDLServer(uvicorn.Server):
         await super().shutdown(sockets=sockets)
 
 
+def configure_logging() -> None:
+    """Set up console logging for the server process; importing modules leaves logging untouched."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+    debug = os.environ.get("VIDEO_DL_DEBUG", "").lower() in {"1", "true", "yes"}
+    logging.getLogger("video_dl").setLevel(logging.DEBUG if debug else logging.INFO)
+
+
 def run_server(port: int | None = None):
+    configure_logging()
     settings = load_settings()
     if port is None:
         port = settings.get("port", 7921)

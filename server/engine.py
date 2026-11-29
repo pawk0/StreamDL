@@ -41,6 +41,7 @@ from server.patches import apply_ytdlp_patches
 from server.resolvers import resolve_url
 from server.task import DownloadTask
 from server.utils import (
+    FALLBACK_USER_AGENT,
     format_bytes,
     format_eta,
     get_unique_base,
@@ -55,10 +56,7 @@ logger = logging.getLogger("video_dl.engine")
 apply_ytdlp_patches()
 
 DEFAULT_HTTP_HEADERS: dict[str, str] = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-    ),
+    "User-Agent": FALLBACK_USER_AGENT,
     "Accept": "*/*",
     # Override yt-dlp's language default for media requests without a captured value.
     "Accept-Language": "",
@@ -66,6 +64,9 @@ DEFAULT_HTTP_HEADERS: dict[str, str] = {
     "Sec-Fetch-Dest": "empty",
     "Sec-Fetch-Site": "cross-site",
 }
+
+# Height caps for the capped video quality presets; any other video quality means "best".
+MAX_HEIGHT_BY_QUALITY: dict[str, int] = {"1080p": 1080, "720p": 720, "480p": 480}
 
 # yt-dlp's CLI defaults to 10 retries, but the embedded API defaults to 0, so a
 # single dropped connection would abort a large download instead of resuming it.
@@ -202,20 +203,14 @@ def build_ydl_options(
             "preferredcodec": "mp3",
             "preferredquality": str(MP3_QUALITY_KBPS),
         }]
-    elif q == "1080p":
-        ydl_opts["format"] = "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best"
-        if target_fmt in ["mp4", "mkv"]:
-            ydl_opts["merge_output_format"] = target_fmt
-    elif q == "720p":
-        ydl_opts["format"] = "bestvideo[height<=720]+bestaudio/best[height<=720]/best"
-        if target_fmt in ["mp4", "mkv"]:
-            ydl_opts["merge_output_format"] = target_fmt
-    elif q == "480p":
-        ydl_opts["format"] = "bestvideo[height<=480]+bestaudio/best[height<=480]/best"
-        if target_fmt in ["mp4", "mkv"]:
-            ydl_opts["merge_output_format"] = target_fmt
-    else:  # "best"
-        ydl_opts["format"] = "bestvideo*+bestaudio/best"
+    else:
+        max_height = MAX_HEIGHT_BY_QUALITY.get(q)
+        if max_height is None:  # "best"
+            ydl_opts["format"] = "bestvideo*+bestaudio/best"
+        else:
+            ydl_opts["format"] = (
+                f"bestvideo[height<={max_height}]+bestaudio/best[height<={max_height}]/best"
+            )
         if target_fmt in ["mp4", "mkv"]:
             ydl_opts["merge_output_format"] = target_fmt
 

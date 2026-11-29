@@ -12,14 +12,11 @@ from collections.abc import Callable
 from typing import Any
 
 from server.config import load_settings, match_provider
-from server.utils import is_tls_cert_error, is_valid_http_url
+from server.utils import FALLBACK_USER_AGENT, is_tls_cert_error, is_valid_http_url
 
 logger = logging.getLogger("video_dl.resolvers")
 
-DEFAULT_RESOLVER_USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-)
+DEFAULT_RESOLVER_USER_AGENT = FALLBACK_USER_AGENT
 
 UrlResolver = Callable[[str, dict[str, str] | None], tuple[str, dict[str, str]] | None]
 UrlMatcher = Callable[[str], bool]
