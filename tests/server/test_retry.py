@@ -4,13 +4,7 @@ import time
 import pytest
 
 from server.task import DownloadTask
-
-
-def wait_until(predicate):
-    deadline = time.monotonic() + 5
-    while not predicate():
-        assert time.monotonic() < deadline, "Worker did not reach expected state"
-        time.sleep(0.01)
+from tests.waiting import wait_until
 
 
 def test_retry_requeues_failed_task_in_place(client, manager, monkeypatch, isolated_env):

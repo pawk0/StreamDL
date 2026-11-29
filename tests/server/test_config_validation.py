@@ -2,7 +2,6 @@
 
 import json
 import re
-import time
 import typing
 from pathlib import Path
 
@@ -19,6 +18,7 @@ from server.config import (
     save_settings,
 )
 from server.models import MediaFormat, Quality
+from tests.waiting import run_dispatch_pass, wait_until
 
 TEMPLATE = Path(__file__).resolve().parents[2] / "server" / "templates" / "index.html"
 
@@ -137,17 +137,13 @@ def test_dispatcher_applies_global_default_to_provider_without_limit(manager):
     def statuses():
         return [manager.get_task(t.id)["status"] for t in tasks]
 
-    deadline = time.monotonic() + 3
-    while statuses().count("downloading") < 2 and time.monotonic() < deadline:
-        time.sleep(0.05)
-    time.sleep(0.6)  # one more dispatcher pass must not start a third task
+    wait_until(lambda: statuses().count("downloading") == 2)
+    run_dispatch_pass(manager)  # one more dispatcher pass must not start a third task
     assert statuses().count("downloading") == 2
     assert statuses().count("queued") == 2
 
     save_settings({"max_concurrent_per_provider": 3})
-    deadline = time.monotonic() + 3
-    while statuses().count("downloading") < 3 and time.monotonic() < deadline:
-        time.sleep(0.05)
+    run_dispatch_pass(manager)
     assert statuses().count("downloading") == 3
 
     for t in tasks:

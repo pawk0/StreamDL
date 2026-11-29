@@ -101,9 +101,13 @@ def test_dom_reconciliation_preserves_card_elements(browser_context):
     current_tasks[1]["status"] = "downloading"
     current_tasks[1]["progress"] = 15.0
 
-    # Wait for the next poll cycle (or trigger fetchQueue directly)
-    page.evaluate("window.__testFetchQueue ? window.__testFetchQueue() : null")
-    page.wait_for_timeout(1200)
+    # Refresh directly; evaluate awaits the returned promise, then wait for the render.
+    page.evaluate("window.__testFetchQueue()")
+    page.wait_for_function(
+        """document.querySelector('.task-item[data-id="task-alpha"] .progress-bar-fill')"""
+        """?.getAttribute('style')?.includes('85%')""",
+        timeout=5000,
+    )
 
     # Assert that the EXACT same DOM nodes are preserved in memory
     is_alpha_preserved = page.evaluate("""
@@ -214,19 +218,20 @@ def test_dom_reconciliation_task_lifecycle_and_delegation(browser_context):
     page.wait_for_selector('.task-item[data-id="task-running"]', timeout=5000)
 
     # Reconcile multiple times
-    page.wait_for_timeout(1500)
+    for _ in range(3):
+        page.evaluate("window.__testFetchQueue()")
 
     # Click cancel on task-running
-    page.locator('.task-item[data-id="task-running"] .btn-cancel').click()
-    page.wait_for_timeout(200)
+    with page.expect_response(f"{BASE_TEST_URL}/api/cancel/*"):
+        page.locator('.task-item[data-id="task-running"] .btn-cancel').click()
     assert any("task-running" in url for url in cancel_called)
 
     assert page.locator('.task-item[data-id="task-done"] .task-file-size').inner_text() == "💾 50.0 MB"
     assert page.locator('.task-item[data-id="task-running"] .task-file-size').count() == 0
 
     # Click play on task-done
-    page.locator('.task-item[data-id="task-done"] .btn-open-file').click()
-    page.wait_for_timeout(200)
+    with page.expect_response(f"{BASE_TEST_URL}/api/open-file/*"):
+        page.locator('.task-item[data-id="task-done"] .btn-open-file').click()
     assert any("task-done" in url for url in open_called)
 
     page.close()
