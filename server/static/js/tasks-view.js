@@ -17,6 +17,7 @@ export function createTasksView() {
   const countAll = document.getElementById('count-all');
   const countActive = document.getElementById('count-active');
   const countCompleted = document.getElementById('count-completed');
+  const countFailed = document.getElementById('count-failed');
 
   const tasksContainer = document.getElementById('tasks-container');
   const emptyState = document.getElementById('empty-state');
@@ -33,6 +34,7 @@ export function createTasksView() {
     let activeTasks = 0;
     let queuedTasks = 0;
     let completedTasks = 0;
+    let failedTasks = 0;
 
     tasks.forEach(t => {
       if (['downloading', 'processing', 'pausing', 'resuming'].includes(t.status)) {
@@ -42,6 +44,8 @@ export function createTasksView() {
         queuedTasks++;
       } else if (t.status === 'completed') {
         completedTasks++;
+      } else if (t.status === 'failed') {
+        failedTasks++;
       }
     });
 
@@ -61,11 +65,13 @@ export function createTasksView() {
     countAll.textContent = tasks.length;
     countActive.textContent = activeTasks + queuedTasks + tasks.filter(t => t.status === 'paused').length;
     countCompleted.textContent = completedTasks;
+    countFailed.textContent = failedTasks;
 
     // Filter tasks
     const filteredTasks = tasks.filter(t => {
       if (currentFilter === 'active') return ['downloading', 'processing', 'pausing', 'resuming'].includes(t.status) || t.status === 'queued' || t.status === 'paused';
       if (currentFilter === 'completed') return t.status === 'completed';
+      if (currentFilter === 'failed') return t.status === 'failed';
       return true;
     });
 

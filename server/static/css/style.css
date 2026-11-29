@@ -397,8 +397,10 @@ select option {
 /* Queue Section */
 .queue-header {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
+  gap: 10px;
   margin-bottom: 20px;
   border-bottom: 1px solid var(--border-subtle);
   padding-bottom: 14px;
@@ -406,6 +408,7 @@ select option {
 
 .queue-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 

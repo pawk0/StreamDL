@@ -726,3 +726,48 @@ def test_retry_failed_task_dashboard_control(browser_context):
         assert requests == [(f"{BASE_TEST_URL}/api/retry/broken", "POST")]
     finally:
         page.close()
+
+
+def test_failed_tab_shows_only_failed_tasks(browser_context):
+    from playwright.sync_api import expect
+
+    page = browser_context.new_page()
+    page.add_init_script("""
+        window.EventSource = class {
+            constructor(url) { this.url = url; }
+            addEventListener(name, callback) {
+                if (name === 'queue') fetch('/api/queue').then(r => r.json()).then(data => callback({ data: JSON.stringify({ providers: [], ...data }) }));
+            }
+            close() {}
+        };
+    """)
+    base = {"url": "https://example.com/v.mp4", "quality": "best", "format": "mp4", "progress": 0}
+    tasks = [
+        {**base, "id": "done", "title": "Done", "status": "completed", "progress": 100},
+        {**base, "id": "broken", "title": "Broken", "status": "failed", "error_message": "HTTP 404"},
+        {**base, "id": "stopped", "title": "Stopped", "status": "cancelled"},
+        {**base, "id": "busy", "title": "Busy", "status": "downloading"},
+    ]
+    page.route("**/*", lambda route: route.abort())
+    page.route(f"{BASE_TEST_URL}/", lambda route: route.fulfill(
+        content_type="text/html", body=INDEX_HTML_PATH.read_text(encoding="utf-8")))
+    page.route(f"{BASE_TEST_URL}/static/js/*.js", lambda route: route.fulfill(
+        content_type="application/javascript", body=(APP_JS_PATH.parent / route.request.url.rsplit("/", 1)[-1]).read_text(encoding="utf-8")))
+    page.route(f"{BASE_TEST_URL}/api/queue", lambda route: route.fulfill(
+        content_type="application/json", body=json.dumps({"tasks": tasks, "providers": [], "max_concurrent": 1})))
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        expect(page.locator(".task-item")).to_have_count(4)
+        expect(page.locator("#count-failed")).to_have_text("1")
+
+        page.locator('.tab-btn[data-filter="failed"]').click()
+        expect(page.locator('.tab-btn[data-filter="failed"]')).to_have_class("tab-btn active")
+        expect(page.locator(".task-item")).to_have_count(1)
+        expect(page.locator('.task-item[data-id="broken"] .task-error-text')).to_contain_text("HTTP 404")
+        expect(page.get_by_role("button", name="Retry download", exact=True)).to_be_visible()
+
+        page.locator('.tab-btn[data-filter="completed"]').click()
+        expect(page.locator(".task-item")).to_have_count(1)
+        expect(page.locator('.task-item[data-id="done"]')).to_be_visible()
+    finally:
+        page.close()
