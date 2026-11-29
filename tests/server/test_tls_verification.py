@@ -333,10 +333,8 @@ def test_resolver_tls_fallback_on_matched_provider(monkeypatch, caplog):
 @pytest.mark.parametrize("url, falls_back", [
     ("https://dood.to/e/x", True),
     ("https://cdn.doodstream.com/e/x", True),
-    ("https://www.lulustream.com/e/x", True),
     ("https://dood.to.attacker.net/e/x", False),
     ("https://doodstream.com.attacker.net/e/x", False),
-    ("https://lulustream.evil.example/e/x", False),
     ("https://example.com/dood/e/x", False),
     ("https://doodle.com/e/x", False),
     ("https://dood.co.uk/e/x", False),
@@ -491,7 +489,6 @@ def test_execute_download_strict_mode_fails_on_ssl(monkeypatch):
 @pytest.mark.parametrize("url, expected", [
     ("https://dood.to/e/x", "Doodstream"),
     ("https://node1.cloudatacdn.com/v.mp4", "Doodstream"),
-    ("https://www.lulustream.com/e/x", "LuluStream"),
     ("https://media.example.net/v.mp4", None),
     ("https://dood.to.attacker.net/e/x", None),
     ("", None),

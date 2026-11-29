@@ -207,6 +207,9 @@ def test_derive_origin_from_referer(browser_page, referer: str | None, expected_
     assert res == expected_origin
 
 
+LULUSTREAM_PROVIDER = {"id": "lulustream", "name": "LuluStream", "patterns": ["*cdn-tnmr.org*", "*lulustream.com*"]}
+
+
 def test_provider_matching_parity(browser_page):
     providers_list = [dict(p) for p in DEFAULT_PROVIDERS]
 
@@ -218,7 +221,7 @@ def test_provider_matching_parity(browser_page):
 
     lulu_provider = browser_page.evaluate(
         """([url, providers]) => StreamDLUtils.detectProvider(url, '', providers)""",
-        ["https://cdn-tnmr.org/video/index.m3u8", providers_list],
+        ["https://cdn-tnmr.org/video/index.m3u8", [*providers_list, LULUSTREAM_PROVIDER]],
     )
     assert lulu_provider == "LuluStream"
 
@@ -364,7 +367,7 @@ def test_server_url_storage_configuration(browser_page):
 
 
 def test_format_stream_label(browser_page):
-    providers_list = [dict(p) for p in DEFAULT_PROVIDERS]
+    providers_list = [*[dict(p) for p in DEFAULT_PROVIDERS], LULUSTREAM_PROVIDER]
 
     master_stream = {
         "url": "https://cdn-tnmr.org/video/master.m3u8",

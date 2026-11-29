@@ -3,15 +3,29 @@ from typing import Any, cast
 import pytest
 from yt_dlp import YoutubeDL
 
-from server.config import match_provider
+from server.config import match_provider, save_settings
 from server.engine import build_ydl_options
 from server.task import DownloadTask
+
+# A provider the user adds in Settings; only providers with their own code ship as defaults.
+LULUSTREAM_PROVIDER = {
+    "id": "lulustream",
+    "name": "LuluStream",
+    "patterns": ["*cdn-tnmr.org*", "*lulustream.com*", "*luluvdo.com*", "*luluvid.com*", "*lulu.st*"],
+    "max_concurrent": 1,
+}
+LULUSTREAM_SETTINGS = {"providers": [LULUSTREAM_PROVIDER]}
+
+
+def test_lulustream_is_not_a_default_provider():
+    pid, _, _ = match_provider("https://lulustream.com/d/xyz", settings={})
+    assert pid == "lulustream.com"
 
 
 def test_lulustream_provider_matching():
     # URL matching
     url = "https://cdn1018.cdn-tnmr.org/hls2/04/02464/aaa_h/master.m3u8?t=token&s=123"
-    pid, pname, limit = match_provider(url)
+    pid, pname, limit = match_provider(url, settings=LULUSTREAM_SETTINGS)
     assert pid == "lulustream"
     assert pname == "LuluStream"
     assert limit == 1
@@ -23,13 +37,14 @@ def test_lulustream_provider_matching():
         "https://lulu.st/v/444",
         "https://luluvid.com/file",
     ]:
-        pid, pname, _ = match_provider(alt_url)
+        pid, pname, _ = match_provider(alt_url, settings=LULUSTREAM_SETTINGS)
         assert pid == "lulustream"
 
     # Referer matching
     pid, pname, _ = match_provider(
         url="https://direct-storage-99.net/hls/master.m3u8",
-        referer="https://luluvdo.com/e/123"
+        referer="https://luluvdo.com/e/123",
+        settings=LULUSTREAM_SETTINGS,
     )
     assert pid == "lulustream"
 
@@ -141,6 +156,7 @@ def test_build_ydl_options_case_insensitive_and_custom_origin():
 
 
 def test_api_download_headers_propagation(client, manager):
+    save_settings(LULUSTREAM_SETTINGS)
     payload = {
         "url": "https://cdn1018.cdn-tnmr.org/hls2/test/master.m3u8",
         "title": "Lulu Video",
@@ -165,6 +181,7 @@ def test_api_download_headers_propagation(client, manager):
 
 
 def test_api_download_referer_fallback(client, manager):
+    save_settings(LULUSTREAM_SETTINGS)
     payload = {
         "url": "https://cdn1018.cdn-tnmr.org/hls2/test/master.m3u8",
         "title": "Fallback Video",
