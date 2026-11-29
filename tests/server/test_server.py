@@ -119,7 +119,10 @@ def test_clear_one_finished_task(client, manager, tmp_path, monkeypatch, status)
     output.write_bytes(b"downloaded video")
     task.filepath = str(output)
     cleaned = []
-    monkeypatch.setattr("server.downloader.cleanup_task_files", lambda task: cleaned.append(task.id))
+    monkeypatch.setattr(
+        "server.downloader.cleanup_task_files",
+        lambda task, keep_output=False: cleaned.append((task.id, keep_output)),
+    )
     with manager._lock:
         manager.tasks.update({task.id: task, other.id: other})
         manager.task_order.extend([task.id, other.id])
@@ -133,7 +136,8 @@ def test_clear_one_finished_task(client, manager, tmp_path, monkeypatch, status)
     assert manager.task_order == [other.id]
     assert manager._reserved_names == {other.id: "other"}
     assert output.read_bytes() == b"downloaded video"
-    assert cleaned == ([task.id] if status == "cancelled" else [])
+    # Cleared failed tasks can no longer resume, so their leftovers go too; finished output stays.
+    assert cleaned == {"completed": [], "failed": [(task.id, True)], "cancelled": [(task.id, False)]}[status]
 
 
 @pytest.mark.parametrize("status", ["queued", "downloading", "processing", "pausing", "paused", "resuming", None])
@@ -155,7 +159,9 @@ def test_clear_task_rejects_unfinished_or_missing(client, manager, monkeypatch, 
     ("cancel", "queued"),
     ("cancel", "paused"),
     ("clear_task", "cancelled"),
+    ("clear_task", "failed"),
     ("clear_finished", "cancelled"),
+    ("clear_finished", "failed"),
 ])
 @pytest.mark.manual_dispatch
 def test_file_cleanup_runs_outside_manager_lock(manager, monkeypatch, action, initial_status):
@@ -163,7 +169,7 @@ def test_file_cleanup_runs_outside_manager_lock(manager, monkeypatch, action, in
     lock_held = []
     monkeypatch.setattr(
         "server.downloader.cleanup_task_files",
-        lambda task: lock_held.append(manager._lock.locked()),
+        lambda task, keep_output=False: lock_held.append(manager._lock.locked()),
     )
     task = DownloadTask("target", "https://example.com/target.mp4")
     task.status = initial_status

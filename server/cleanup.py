@@ -12,6 +12,21 @@ from server.utils import is_generic_title, sanitize_filename
 
 logger = logging.getLogger("video_dl.cleanup")
 
+# Intermediate yt-dlp format streams, e.g. "name.f137.mp4" or "name.f140.m4a.part".
+_FORMAT_STREAM_RE = re.compile(
+    r"\.f(\d+|ba|bv|hls|dash|audio|video|[0-9]+p)[a-zA-Z0-9_-]*\.(mp4|m4a|webm|mkv|mp3|ogg|wav|aac|flv|ts)(\.|$)"
+)
+
+
+def _is_intermediate_file(filename: str) -> bool:
+    """True for partial, resume-state, temp or per-format stream files that no finished download keeps."""
+    fn = filename.lower()
+    return (
+        fn.endswith((".part", ".ytdl", ".temp"))
+        or ".temp." in fn
+        or bool(_FORMAT_STREAM_RE.search(fn))
+    )
+
 
 def _is_task_file(candidate_abs: str, targets: set) -> bool:
     """Checks whether candidate_abs strictly matches any tracked target path or its partial/format variants."""
@@ -143,9 +158,14 @@ def remove_file_with_retry(
     return True
 
 
-def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> list[str]:
+def cleanup_task_files(
+    task: DownloadTask,
+    download_dir: str | None = None,
+    keep_output: bool = False,
+) -> list[str]:
     """
-    Identifies and removes all incomplete, temporary, and fragment files for a cancelled task.
+    Identifies and removes all incomplete, temporary, and fragment files for a cancelled
+    or cleared failed task.
 
     Comprehensive Cleanup Matrix:
     Cancellation sweeps purge the following task-associated artifacts:
@@ -158,6 +178,10 @@ def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> l
       - Temporary outputs modified during the task's lifetime.
     All sweeps are strictly scoped to the task's stems or tracked paths to prevent
     colliding with legitimate user files or concurrent tasks.
+
+    keep_output=True keeps tracked files that are not intermediate artifacts. A failed
+    download may have written its final file before a later step failed (e.g. a
+    post-processor), so clearing a failed task removes only its leftovers.
     """
     if not download_dir:
         settings = load_settings()
@@ -221,7 +245,8 @@ def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> l
                     break
 
             if is_exact_output:
-                if mtime >= (task_started_at - 2):
+                kept_output = keep_output and not _is_intermediate_file(fn)
+                if not kept_output and mtime >= (task_started_at - 2):
                     should_remove = True
             else:
                 # Suffixes (.part, .ytdl, -Frag*.part, .temp, .f<fmt>.) belonging to this task

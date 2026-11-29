@@ -158,6 +158,74 @@ def test_cancel_task_method_and_clear_finished(manager, tmp_path):
     assert manager.get_task(task.id) is None
 
 
+@pytest.mark.parametrize("action", ["clear_task", "clear_finished"])
+@pytest.mark.manual_dispatch
+def test_clearing_failed_task_removes_its_leftover_files(manager, tmp_path, monkeypatch, action):
+    download_dir = tmp_path / "failed_downloads"
+    download_dir.mkdir()
+    save_settings({"download_dir": str(download_dir)})
+    target_base = download_dir / "Broken Stream.mp4"
+    leftovers = [target_base.name + suffix for suffix in (".part", ".ytdl", ".part-Frag3.part")]
+    (download_dir / "Unrelated.mp4.part").write_bytes(b"other task")
+
+    class FailingMockYDL(MockYoutubeDL):
+        def extract_info(self, url, download=True):
+            if download:
+                for name in leftovers:
+                    (download_dir / name).write_bytes(b"partial")
+                for hook in self.opts.get("progress_hooks", []):
+                    hook({
+                        "status": "downloading",
+                        "filename": str(target_base),
+                        "tmpfilename": f"{target_base}.part",
+                    })
+                raise RuntimeError("ERROR: HTTP Error 404: Not Found")
+            return {}
+
+    monkeypatch.setattr("yt_dlp.YoutubeDL", FailingMockYDL)
+    task = manager.add_task(url="https://example.com/broken", title="Broken Stream")
+    manager._execute_download(task)
+
+    # While the failed task is listed, its partial files stay so a retry can resume.
+    assert task.status == "failed"
+    assert sorted(os.listdir(download_dir)) == sorted([*leftovers, "Unrelated.mp4.part"])
+
+    if action == "clear_task":
+        assert manager.clear_task(task.id) is True
+    else:
+        manager.clear_finished()
+
+    assert manager.get_task(task.id) is None
+    assert os.listdir(download_dir) == ["Unrelated.mp4.part"]
+
+
+@pytest.mark.parametrize("output_name, keep_output, output_survives", [
+    ("My Video.mp4", True, True),
+    ("My Video.mp4", False, False),
+    # A failed merge can leave filepath on a per-format stream; that is a leftover too.
+    ("My Video.f137.mp4", True, False),
+    ("My Video.mp4.part", True, False),
+])
+def test_cleanup_keep_output_spares_only_finished_output(tmp_path, output_name, keep_output, output_survives):
+    download_dir = tmp_path / "keep_output"
+    download_dir.mkdir()
+    leftovers = ["My Video.mp4.part", "My Video.mp4.ytdl", "My Video.f140.m4a.part", "My Video.temp.mp4"]
+    unrelated = ["Other Video.mp4", "Other Video.mp4.part"]
+    for name in {output_name, *leftovers, *unrelated}:
+        (download_dir / name).write_bytes(b"data")
+    task = DownloadTask("keep1234", "https://example.com/video", title="My Video")
+    task.status = "failed"
+    task.started_at = time.time()
+    task.filepath = str(download_dir / output_name)
+    task.filename = output_name
+    task.tracked_files.update(str(download_dir / name) for name in leftovers)
+
+    cleanup_task_files(task, str(download_dir), keep_output=keep_output)
+
+    expected = set(unrelated) | ({output_name} if output_survives else set())
+    assert set(os.listdir(download_dir)) == expected
+
+
 @pytest.mark.manual_dispatch
 def test_real_ytdlp_hls_cancellation_cleans_up_and_unlocks(manager, tmp_path):
     """
