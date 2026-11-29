@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from server.app import open_with_default_app
+from server.app import SAFE_MEDIA_EXTENSIONS, open_with_default_app
 from server.task import DownloadTask
 
 
@@ -47,6 +47,14 @@ def test_open_file_path_traversal_blocked(client, manager, isolated_env, monkeyp
     "reverse_shell.sh",
     "danger.js",
     "danger.py",
+    "shortcut.lnk",
+    "link.url",
+    "launcher.desktop",
+    "screensaver.scr",
+    "app.hta",
+    "MALWARE.EXE",
+    "video.mp4.exe",
+    "no_extension",
 ])
 def test_open_file_unsafe_extension_blocked(client, manager, isolated_env, monkeypatch, unsafe_name: str):
     opened: list[str] = []
@@ -84,13 +92,9 @@ def test_open_file_directory_target_rejected(client, manager, isolated_env, monk
 
 
 @pytest.mark.parametrize("media_name", [
-    "video.mp4",
-    "movie.mkv",
-    "stream.webm",
-    "audio.mp3",
-    "track.m4a",
-    "subtitles.srt",
-    "subtitles.vtt",
+    *(f"media.{ext}" for ext in sorted(SAFE_MEDIA_EXTENSIONS)),
+    "VIDEO.MP4",
+    "archive.exe.mp4",
 ])
 def test_open_file_safe_media_allowed(client, manager, isolated_env, monkeypatch, media_name: str):
     opened: list[str] = []

@@ -75,7 +75,8 @@ def test_retry_waits_for_a_free_slot(manager):
 
 
 @pytest.mark.parametrize(
-    "status", ["queued", "downloading", "processing", "paused", "completed", "cancelled"]
+    "status",
+    ["queued", "downloading", "processing", "pausing", "paused", "resuming", "completed", "cancelled"],
 )
 @pytest.mark.manual_dispatch
 def test_retry_rejects_tasks_that_have_not_failed(client, manager, status):

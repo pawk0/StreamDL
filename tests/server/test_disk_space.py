@@ -109,6 +109,8 @@ def test_estimate_counts_audio_extraction_output(info, expected):
         ("lots", DEFAULT_MIN_FREE_SPACE_MB),
         (None, DEFAULT_MIN_FREE_SPACE_MB),
         (True, DEFAULT_MIN_FREE_SPACE_MB),
+        ([1024], DEFAULT_MIN_FREE_SPACE_MB),
+        (float("inf"), DEFAULT_MIN_FREE_SPACE_MB),
     ],
 )
 def test_clamp_min_free_space_mb(value, expected):
@@ -127,7 +129,10 @@ def test_min_free_space_setting_round_trips(isolated_env):
     assert load_settings(force_reload=True)["min_free_space_mb"] == DEFAULT_MIN_FREE_SPACE_MB
 
 
-@pytest.mark.parametrize(("value", "status"), [(0, 200), (1024, 200), (-1, 422), (MAX_FREE_SPACE_MB + 1, 422)])
+@pytest.mark.parametrize(
+    ("value", "status"),
+    [(0, 200), (1024, 200), (MAX_FREE_SPACE_MB, 200), (-1, 422), (MAX_FREE_SPACE_MB + 1, 422)],
+)
 def test_settings_api_validates_min_free_space(client, value, status):
     response = client.post("/api/settings", json={"min_free_space_mb": value})
     assert response.status_code == status

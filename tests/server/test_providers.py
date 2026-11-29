@@ -142,6 +142,21 @@ def test_invalid_port_env_variable(monkeypatch):
         [],
         1,
     ),
+    (
+        {"name": "TooLow", "patterns": [" delta.com ", "", "  "], "max_concurrent": 0},
+        ["delta.com"],
+        1,
+    ),
+    (
+        {"name": "TooHigh", "patterns": ["epsilon.com"], "max_concurrent": 50},
+        ["epsilon.com"],
+        10,
+    ),
+    (
+        {"name": "NumericString", "patterns": ["zeta.com"], "max_concurrent": "4"},
+        ["zeta.com"],
+        4,
+    ),
 ])
 def test_save_settings_provider_sanitization(raw_provider, expected_patterns, expected_limit):
     saved = save_settings({"providers": [raw_provider]})
@@ -186,7 +201,9 @@ def test_match_provider_domain_edge_cases(url, provider_config, expected_pid):
 
 @pytest.mark.parametrize("invalid_setting", [
     {"max_concurrent": "not_an_int"},
+    {"max_concurrent_per_provider": "not_an_int"},
     {"download_dir": "   "},
+    {"download_dir": ""},
 ])
 def test_save_settings_global_invalid_values_skipped(invalid_setting):
     original = load_settings()

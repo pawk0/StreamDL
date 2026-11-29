@@ -34,6 +34,10 @@ from server.utils import is_domain_or_subdomain, is_tls_cert_error
     ("evilcloudatacdn.com", "cloudatacdn.com", False),
     ("", "doodstream.com", False),
     (None, "doodstream.com", False),
+    ("CDN.DoodStream.COM", "doodstream.com", True),
+    ("cdn.doodstream.com", ".doodstream.com", True),
+    ("doodstream.com", "", False),
+    ("doodstream.com", ".", False),
 ])
 def test_is_domain_or_subdomain(hostname, domain, expected):
     assert is_domain_or_subdomain(hostname, domain) is expected
@@ -84,9 +88,15 @@ def test_default_settings_tls_mode():
     assert settings.get("tls_mode") == "auto"
 
 
-@pytest.mark.parametrize("mode", ["auto", "strict", "permissive"])
-def test_save_settings_tls_mode_valid(mode):
-    updated = save_settings({"tls_mode": mode})
+@pytest.mark.parametrize("raw, mode", [
+    ("auto", "auto"),
+    ("strict", "strict"),
+    ("permissive", "permissive"),
+    (" STRICT ", "strict"),
+    ("Permissive", "permissive"),
+])
+def test_save_settings_tls_mode_valid(raw, mode):
+    updated = save_settings({"tls_mode": raw})
     assert updated.get("tls_mode") == mode
     reloaded = load_settings()
     assert reloaded.get("tls_mode") == mode

@@ -173,6 +173,9 @@ def test_cleanup_removes_staged_files_and_keeps_others(tmp_path):
         ("Clip.f137.mp4", "Clip (1)"),
         ("Clip.temp.mp4", "Clip (1)"),
         ("Clip.mp4.part-Frag2.part", "Clip (1)"),
+        ("Clip.mp4.ytdl", "Clip (1)"),
+        ("CLIP.MP4.PART", "Clip (1)"),
+        ("Clip.fhls-1080.mp4.part", "Clip (1)"),
         ("Clip Two.mp4.part", "Clip"),
     ],
 )
