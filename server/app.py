@@ -21,6 +21,7 @@ from server.config import (
     ALLOWED_HOSTS,
     DEFAULT_ALLOWED_ORIGIN_PATTERNS,
     SERVER_PORT,
+    SettingsSaveError,
     load_settings,
     min_free_space_bytes,
     save_settings,
@@ -284,10 +285,20 @@ def manage_settings():
 
 
 @router.post(
-    "/api/settings", response_model=ActionResponse, response_model_exclude_unset=True
+    "/api/settings",
+    response_model=ActionResponse,
+    response_model_exclude_unset=True,
+    responses={500: {"model": DomainError}},
 )
 def update_settings(body: SettingsPatch, manager: Manager):
-    updated = save_settings(body.model_dump(exclude_unset=True))
+    try:
+        updated = save_settings(body.model_dump(exclude_unset=True))
+    except SettingsSaveError:
+        # save_settings already logged the OS error; keep file paths out of the response.
+        return JSONResponse(
+            {"success": False, "error": "Could not save settings; see the server log for details"},
+            status_code=500,
+        )
     manager.rematch_providers(updated)
     return {"success": True, "settings": updated}
 

@@ -4,7 +4,10 @@ import logging
 import os
 import time
 
+import pytest
+
 from server.config import (
+    SettingsSaveError,
     clear_settings_cache,
     load_settings,
     match_provider,
@@ -168,3 +171,43 @@ def test_logging_used_instead_of_print(tmp_path, monkeypatch, caplog):
         assert settings["max_concurrent"] == 3
 
     assert any("Error loading settings" in record.message for record in caplog.records)
+
+
+def _fail_settings_replace(monkeypatch, settings_file):
+    """Make the atomic rename onto settings.json fail, as on a read-only or locked file."""
+    real_replace = os.replace
+
+    def failing_replace(src, dst):
+        if os.fspath(dst) == os.fspath(settings_file):
+            raise PermissionError(13, "Permission denied", os.fspath(dst))
+        return real_replace(src, dst)
+
+    monkeypatch.setattr("server.config.os.replace", failing_replace)
+
+
+def test_failed_save_raises_and_keeps_previous_settings(isolated_env, monkeypatch):
+    settings_file = isolated_env["settings_file"]
+    before = load_settings()
+    on_disk_before = settings_file.read_text(encoding="utf-8")
+    _fail_settings_replace(monkeypatch, settings_file)
+
+    with pytest.raises(SettingsSaveError, match="Permission denied"):
+        save_settings({"max_concurrent": before["max_concurrent"] + 1, "default_quality": "720p"})
+
+    assert settings_file.read_text(encoding="utf-8") == on_disk_before
+    assert load_settings() == before
+    assert list(settings_file.parent.glob("*.tmp")) == []
+
+
+def test_failed_save_is_reported_by_api(client, isolated_env, monkeypatch):
+    before = load_settings()
+    rematched = []
+    monkeypatch.setattr(isolated_env["manager"], "rematch_providers", rematched.append)
+    _fail_settings_replace(monkeypatch, isolated_env["settings_file"])
+
+    res = client.post("/api/settings", json={"max_concurrent": before["max_concurrent"] + 1})
+
+    assert res.status_code == 500
+    assert res.json() == {"success": False, "error": "Could not save settings; see the server log for details"}
+    assert rematched == []
+    assert client.get("/api/settings").json()["settings"] == before
