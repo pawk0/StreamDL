@@ -17,6 +17,10 @@ _cached_path: Path | None = None
 _cached_mtime: float | None = None
 
 
+class SettingsSaveError(OSError):
+    """settings.json could not be written; the previous settings stay in effect."""
+
+
 def clear_settings_cache() -> None:
     """Clears in-memory settings cache, forcing the next load_settings() to read from disk."""
     global _cached_settings, _cached_path, _cached_mtime
@@ -402,15 +406,20 @@ def save_settings(new_settings: dict) -> dict:
             with open(temp_file, "w", encoding="utf-8") as f:
                 json.dump(settings, f, indent=2)
             os.replace(temp_file, settings_file)
-            new_mtime = settings_file.stat().st_mtime
         except OSError as e:
             logger.error(f"Error saving settings: {e}")
+            try:
+                temp_file.unlink(missing_ok=True)
+            except OSError:
+                pass
+            # Leave the cache alone: callers must not see values that never reached disk.
+            raise SettingsSaveError(f"Could not save settings: {e}") from e
+
+        try:
+            new_mtime: float | None = settings_file.stat().st_mtime
+        except OSError:
+            # The file was written; a None mtime only forces the next load to re-read it.
             new_mtime = None
-            if temp_file.exists():
-                try:
-                    temp_file.unlink()
-                except OSError:
-                    pass
 
         _cached_settings = copy.deepcopy(settings)
         _cached_path = settings_file
