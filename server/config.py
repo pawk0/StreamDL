@@ -146,7 +146,6 @@ DEFAULT_SETTINGS = {
     "default_quality": "best",
     "default_format": "mp4",
     "port": 7921,
-    "allowed_origins": list(DEFAULT_ALLOWED_ORIGIN_PATTERNS),
     "tls_mode": "auto",
     "concurrent_fragment_downloads": DEFAULT_CONCURRENT_FRAGMENTS,
     "min_free_space_mb": DEFAULT_MIN_FREE_SPACE_MB,
@@ -179,7 +178,6 @@ def load_settings(force_reload: bool = False) -> dict:
         settings = dict(DEFAULT_SETTINGS)
         # Deep copy default providers
         settings["providers"] = [dict(p) for p in DEFAULT_PROVIDERS]
-        settings["allowed_origins"] = list(DEFAULT_ALLOWED_ORIGIN_PATTERNS)
 
         if file_exists:
             try:
@@ -201,8 +199,9 @@ def load_settings(force_reload: bool = False) -> dict:
             settings["providers"] = [dict(p) for p in DEFAULT_PROVIDERS]
         if "max_concurrent_per_provider" not in settings:
             settings["max_concurrent_per_provider"] = 1
-        if not settings.get("allowed_origins") or not isinstance(settings.get("allowed_origins"), list):
-            settings["allowed_origins"] = list(DEFAULT_ALLOWED_ORIGIN_PATTERNS)
+        # Legacy key: CORS origins are fixed (DEFAULT_ALLOWED_ORIGIN_PATTERNS), so drop any
+        # saved value instead of keeping a setting that has no effect.
+        settings.pop("allowed_origins", None)
 
         # Ensure download directory exists
         download_dir = settings.get("download_dir")
@@ -258,11 +257,6 @@ def save_settings(new_settings: dict) -> dict:
                     except OSError as e:
                         logger.warning(f"Could not create download directory {val}: {e}")
                 settings[k] = val
-
-        if "allowed_origins" in new_settings and isinstance(new_settings["allowed_origins"], list):
-            cleaned_origins = [str(o).strip() for o in new_settings["allowed_origins"] if str(o).strip()]
-            if cleaned_origins:
-                settings["allowed_origins"] = cleaned_origins
 
         if "tls_mode" in new_settings:
             mode_val = str(new_settings["tls_mode"]).strip().lower()

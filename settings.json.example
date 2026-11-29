@@ -61,12 +61,6 @@
   "default_quality": "best",
   "default_format": "mkv",
   "port": 7921,
-  "allowed_origins": [
-    "^https?://(localhost|127\\.0\\.0\\.1)(:\\d+)?$",
-    "^chrome-extension://.*",
-    "^moz-extension://.*",
-    "^extension://.*"
-  ],
   "tls_mode": "auto",
   "concurrent_fragment_downloads": 1
 }
