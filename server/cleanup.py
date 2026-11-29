@@ -51,7 +51,6 @@ def _is_task_file(candidate_abs: str, targets: set) -> bool:
 def release_file_handles(
     download_dir: str,
     task_filepaths: Iterable[str] | None = None,
-    task: DownloadTask | None = None,
     scan_heap: bool = True,
 ) -> int:
     """
@@ -64,15 +63,13 @@ def release_file_handles(
     Unhandled exception tracebacks retain frame locals and closures in cyclic memory,
     keeping underlying file handles (io.BufferedWriter / _io.FileIO) open and locking files
     on Windows ([WinError 32]).
-    Direct Stream Tracking Optimization:
-    If task is provided with directly tracked streams (task.open_streams), they are closed
-    directly. Heap traversal (gc.get_objects()) is only performed if requested/as a fallback,
-    preventing runtime overhead during cancellation retries.
+
+    yt-dlp opens these files itself, so they can only be found by scanning the heap
+    (gc.get_objects()). Only call this once the task's worker has stopped: closing a
+    running worker's files under it breaks its writes. With scan_heap=False only the
+    garbage collection runs.
     """
     closed_count = 0
-    if task is not None:
-        closed_count += task.close_streams()
-
     if not scan_heap:
         gc.collect()
         return closed_count
@@ -110,7 +107,7 @@ def remove_file_with_retry(
     filepath: str,
     max_retries: int = 5,
     delay: float = 0.1,
-    task: DownloadTask | None = None,
+    scan_heap: bool = True,
 ) -> bool:
     """
     Attempts to remove a file, retrying with bounded backoff if temporarily locked
@@ -120,8 +117,8 @@ def remove_file_with_retry(
     On Windows NTFS, file handle release by the OS can experience brief latency after
     Python stream close and garbage collection. Bounded retries (default 5 attempts with
     100ms backoff) tolerate this delay before logging warnings or failing.
-    If task is provided, direct handle release is performed without gc.get_objects()
-    heap traversal overhead during retries.
+    Callers that already released the file's handles pass scan_heap=False, so retries
+    only collect garbage instead of scanning the heap again.
     """
     for attempt in range(max_retries):
         try:
@@ -132,11 +129,7 @@ def remove_file_with_retry(
         except (OSError, PermissionError) as e:
             if attempt < max_retries - 1:
                 time.sleep(delay)
-                if task is not None:
-                    task.close_streams()
-                    gc.collect()
-                else:
-                    release_file_handles(os.path.dirname(filepath), [filepath])
+                release_file_handles(os.path.dirname(filepath), [filepath], scan_heap=scan_heap)
             else:
                 logger.warning(f"Could not remove file {filepath}: {e}")
                 return False
@@ -159,6 +152,9 @@ def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> l
       - Temporary outputs modified during the task's lifetime.
     All sweeps are strictly scoped to the task's stems or tracked paths to prevent
     colliding with legitimate user files or concurrent tasks.
+
+    Never call this while a worker is running the task: it closes the task's open files
+    and deletes the files the worker is writing.
     """
     if not download_dir:
         settings = load_settings()
@@ -193,12 +189,8 @@ def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> l
             all_tracked.add(os.path.abspath(os.path.join(download_dir, name)))
             all_tracked.add(os.path.abspath(os.path.join(staging, name)))
 
-    # Ensure open Python file streams belonging to THIS task are closed first
-    if task.open_streams:
-        task.close_streams()
-        gc.collect()
-    else:
-        release_file_handles(download_dir, all_tracked, task=task)
+    # Close Python file streams belonging to THIS task that its finished worker leaked.
+    release_file_handles(download_dir, all_tracked)
 
     deleted = []
     try:
@@ -272,7 +264,7 @@ def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> l
                 ):
                     should_remove = True
 
-        if should_remove and remove_file_with_retry(fp, task=task):
+        if should_remove and remove_file_with_retry(fp, scan_heap=False):
             deleted.append(fp)
 
     gc.collect()

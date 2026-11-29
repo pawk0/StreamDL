@@ -1,0 +1,70 @@
+import pytest
+
+from server.task import DownloadTask, apply_worker_status
+
+
+def make_task(status: str, *, cancel=False, pause=False, resume=False) -> DownloadTask:
+    task = DownloadTask("t", "https://example.com/a.mp4")
+    task.status = status
+    task.cancel_requested = cancel
+    task.pause_requested = pause
+    task.resume_requested = resume
+    return task
+
+
+@pytest.mark.parametrize("current, flags, reported, expected_status, accepted", [
+    # Normal progress through a download.
+    ("queued", {}, "downloading", "downloading", True),
+    ("downloading", {}, "processing", "processing", True),
+    ("processing", {}, "downloading", "downloading", True),
+    ("processing", {}, "completed", "completed", True),
+    ("downloading", {}, "failed", "failed", True),
+    # A requested pause outranks progress reports; the worker's own stop keeps "resuming".
+    ("pausing", {"pause": True}, "downloading", "pausing", True),
+    ("resuming", {"pause": True, "resume": True}, "processing", "resuming", True),
+    ("downloading", {"pause": True}, "pausing", "pausing", True),
+    ("resuming", {"pause": True, "resume": True}, "pausing", "resuming", True),
+    # A download that finished as the pause arrived is complete, not paused.
+    ("pausing", {"pause": True}, "completed", "completed", True),
+    # A requested cancellation overrules everything but "cancelled".
+    ("cancelled", {"cancel": True}, "downloading", "cancelled", False),
+    ("cancelled", {"cancel": True}, "completed", "cancelled", False),
+    ("cancelled", {"cancel": True}, "failed", "cancelled", False),
+    ("cancelled", {"cancel": True}, "pausing", "cancelled", False),
+    ("downloading", {"cancel": True}, "completed", "downloading", False),
+    ("cancelled", {"cancel": True}, "cancelled", "cancelled", True),
+    ("downloading", {"cancel": True}, "cancelled", "cancelled", True),
+    # Final statuses are never replaced.
+    ("completed", {}, "downloading", "completed", False),
+    ("failed", {}, "completed", "failed", False),
+    ("completed", {}, "cancelled", "completed", False),
+    ("failed", {}, "cancelled", "failed", False),
+])
+def test_worker_status_transitions(current, flags, reported, expected_status, accepted):
+    task = make_task(current, **flags)
+    assert apply_worker_status(task, reported, "boom" if reported == "failed" else None) is accepted
+    assert task.status == expected_status
+    # to_dict reports the stored status as is; no request flag rewrites it.
+    assert task.to_dict()["status"] == expected_status
+
+
+def test_final_report_records_outcome_and_clears_requests():
+    task = make_task("pausing", pause=True, resume=True)
+    assert apply_worker_status(task, "completed") is True
+    assert task.completed_at is not None
+    assert (task.pause_requested, task.resume_requested) == (False, False)
+
+    failed = make_task("downloading")
+    assert apply_worker_status(failed, "failed", "HTTP 404") is True
+    assert failed.error_message == "HTTP 404"
+    assert failed.completed_at is not None
+
+    pausing = make_task("downloading", pause=True)
+    assert apply_worker_status(pausing, "pausing") is True
+    assert pausing.completed_at is None
+
+
+@pytest.mark.parametrize("status", ["queued", "paused", "resuming", "bogus"])
+def test_workers_cannot_report_manager_statuses(status):
+    with pytest.raises(ValueError, match="cannot report"):
+        apply_worker_status(make_task("downloading"), status)

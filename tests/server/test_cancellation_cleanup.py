@@ -533,103 +533,121 @@ def test_cleanup_with_tracked_files(tmp_path):
     assert p1 in deleted
     assert not os.path.exists(p1)
 
-def test_task_direct_track_and_close_streams(tmp_path):
-    """Verify DownloadTask directly tracks open stream descriptors and closes them."""
-    test_file = str(tmp_path / "stream.part")
-    f = open(test_file, "wb")  # noqa: SIM115 - handle must outlive the block so the task can track and close it
-    f.write(b"test data")
-    f.flush()
 
-    task = DownloadTask("task_stream", "https://example.com/stream")
-    task.register_stream(f)
-    assert f in task.open_streams
-
-    # Closing streams should close the file and empty open_streams
-    closed_count = task.close_streams()
-    assert closed_count == 1
-    assert f.closed
-    assert len(task.open_streams) == 0
-
-    # Calling again on empty set returns 0 safely
-    assert task.close_streams() == 0
-
-
-def test_cleanup_task_files_with_tracked_stream_bypasses_gc_get_objects(tmp_path, monkeypatch):
-    """
-    Verify cleanup_task_files closes task-tracked streams directly without scanning gc.get_objects.
-    """
+def test_remove_file_with_retry_without_heap_scan(tmp_path, monkeypatch):
+    """Cleanup releases handles once up front, so its deletion retries only collect garbage."""
     import gc
 
-    download_dir = str(tmp_path)
-    save_settings({"download_dir": download_dir})
+    test_file = tmp_path / "locked_retry.part"
+    test_file.write_bytes(b"data")
+    monkeypatch.setattr(gc, "get_objects", lambda: pytest.fail("retries must not scan the heap"))
 
-    frag_file = os.path.join(download_dir, "Video.mp4.part")
-    f = open(frag_file, "wb")  # noqa: SIM115 - handle must stay open until cleanup releases it
-    f.write(b"in-flight data")
-    f.flush()
-
-    task = DownloadTask("t_gc_opt", "https://example.com/gc_opt", title="Video")
-    task.filename = "Video.mp4"
-    task.filepath = os.path.join(download_dir, "Video.mp4")
-    task.status = "cancelled"
-    task.tracked_files.add(frag_file)
-    task.register_stream(f)
-
-    # Monkeypatch gc.get_objects to fail if called
-    def fail_on_gc_get_objects():
-        pytest.fail("gc.get_objects() should NOT be called when task tracks open streams directly!")
-
-    monkeypatch.setattr(gc, "get_objects", fail_on_gc_get_objects)
-
-    deleted = cleanup_task_files(task, download_dir)
-    assert frag_file in deleted
-    assert not os.path.exists(frag_file)
-    assert f.closed
-
-
-def test_remove_file_with_retry_with_task_bypasses_gc_get_objects(tmp_path, monkeypatch):
-    """
-    Verify remove_file_with_retry with task avoids gc.get_objects() during retries.
-    """
-    import gc
-
-    download_dir = str(tmp_path)
-    test_file = os.path.join(download_dir, "locked_retry.part")
-
-    f = open(test_file, "wb")  # noqa: SIM115 - handle stays open to simulate a locked file during retry
-    f.write(b"data")
-    f.flush()
-
-    task = DownloadTask("t_retry", "https://example.com/retry")
-    task.register_stream(f)
-
-    gc_calls = []
-    original_get_objects = gc.get_objects
-
-    def tracked_get_objects():
-        gc_calls.append(1)
-        return original_get_objects()
-
-    monkeypatch.setattr(gc, "get_objects", tracked_get_objects)
-
-    # Emulate Windows sharing semantics on every platform: removal fails while the handle is open,
-    # so the retry path must release the task's streams before the file can be deleted.
+    # Emulate Windows sharing semantics: the first two removals fail as if the file were locked.
     real_remove = os.remove
+    attempts = []
 
     def locked_remove(path, *args, **kwargs):
-        if os.path.abspath(path) == os.path.abspath(test_file) and not f.closed:
+        attempts.append(path)
+        if len(attempts) <= 2:
             raise PermissionError(32, "The process cannot access the file because it is being used", path)
         return real_remove(path, *args, **kwargs)
 
     monkeypatch.setattr(os, "remove", locked_remove)
 
-    success = remove_file_with_retry(test_file, max_retries=3, delay=0.01, task=task)
-    assert success is True
-    assert not os.path.exists(test_file)
-    assert f.closed
-    assert len(gc_calls) == 0, f"gc.get_objects was called {len(gc_calls)} time(s) during retries!"
+    assert remove_file_with_retry(str(test_file), max_retries=3, delay=0.01, scan_heap=False) is True
+    assert not test_file.exists()
+    assert len(attempts) == 3
 
 
+class BlockingEngine:
+    """Stands in for the engine: holds a partial file open until released, then finishes."""
+
+    def __init__(self, download_dir, outcome="completed"):
+        self.download_dir = download_dir
+        self.outcome = outcome
+        self.started = threading.Event()
+        self.release = threading.Event()
+        self.handle = None
+        self.reports: list[bool] = []
+        self.write_error: Exception | None = None
+
+    def __call__(self, task, report_status):
+        report_status(task, "downloading", None)
+        partial = os.path.join(self.download_dir, f"{task.title}.mp4.part")
+        task.tracked_files.add(partial)
+        self.handle = open(partial, "wb")  # noqa: SIM115 - stays open across calls, like yt-dlp's writer
+        self.handle.write(b"first chunk")
+        self.started.set()
+        assert self.release.wait(5)
+        try:
+            # Still writing after the user cancelled, as a worker blocked on the network does.
+            self.handle.write(b"second chunk")
+            self.handle.flush()
+        except ValueError as err:
+            self.write_error = err
+        self.handle.close()
+        self.reports.append(report_status(task, self.outcome, "boom" if self.outcome == "failed" else None))
 
 
+@pytest.mark.parametrize("outcome", ["completed", "failed"])
+@pytest.mark.manual_dispatch
+def test_cancel_leaves_running_worker_files_until_it_exits(manager, isolated_env, monkeypatch, outcome):
+    download_dir = isolated_env["download_dir"]
+    engine = BlockingEngine(str(download_dir), outcome)
+    monkeypatch.setattr("server.downloader.execute_download", engine)
+    monkeypatch.setattr("server.downloader.CANCEL_WAIT_SECONDS", 0.05)
 
+    task = manager.add_task("https://example.com/slow.mp4", title="Slow")
+    with manager._lock:
+        manager._start_task_locked(task)
+        worker = manager._active_threads[task.id]
+    try:
+        assert engine.started.wait(5)
+        assert manager.cancel_task(task.id) is True
+
+        # The worker outlived the wait: its file stays open and on disk while it runs.
+        assert task.status == "cancelled"
+        assert task.id in manager._active_threads
+        assert engine.handle is not None and not engine.handle.closed
+        assert (download_dir / "Slow.mp4.part").exists()
+    finally:
+        engine.release.set()
+
+    worker.join(5)
+    assert not worker.is_alive()
+    # Its late report is overruled, and it cleans up once it has stopped writing.
+    assert engine.write_error is None
+    assert engine.reports == [False]
+    assert task.status == "cancelled"
+    assert task.completed_at is not None
+    assert task.error_message is None
+    assert os.listdir(download_dir) == []
+
+
+@pytest.mark.manual_dispatch
+def test_clear_during_worker_unwind_defers_cleanup_to_worker(manager, monkeypatch):
+    cleaned = []
+    monkeypatch.setattr("server.downloader.cleanup_task_files", lambda task: cleaned.append(task.id))
+    reported = threading.Event()
+    release = threading.Event()
+
+    def engine(task, report_status):
+        report_status(task, "failed", "boom")
+        reported.set()
+        assert release.wait(5)
+
+    monkeypatch.setattr("server.downloader.execute_download", engine)
+    task = manager.add_task("https://example.com/broken.mp4", title="Broken")
+    with manager._lock:
+        manager._start_task_locked(task)
+        worker = manager._active_threads[task.id]
+    try:
+        assert reported.wait(5)
+        assert manager.clear_task(task.id) is True
+        assert manager.get_task(task.id) is None
+        assert cleaned == []
+    finally:
+        release.set()
+    worker.join(5)
+    assert not worker.is_alive()
+    assert cleaned == [task.id]
