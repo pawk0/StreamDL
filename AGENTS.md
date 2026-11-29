@@ -27,7 +27,6 @@
 ## Architecture
 
 - Core engines (e.g. `server/engine.py`) are provider-agnostic: no provider domains, URL patterns, or provider-specific headers.
-- Capture and download must never drop or overwrite caller-supplied `Referer`, `Origin`, `User-Agent` or cookies. Defaults may only fill gaps (e.g. deriving a missing `Origin` from `Referer`).
 - Put third-party monkey-patches in compatibility modules (e.g. `server/patches.py`), not in core engines.
 - Never weaken yt-dlp's unsafe-extension allowlist. Output files must be validated media types, never executable or shortcut extensions.
 
