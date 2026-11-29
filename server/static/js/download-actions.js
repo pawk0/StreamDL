@@ -12,6 +12,25 @@ export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilt
   const btnClearCompleted = document.getElementById('btn-clear-completed');
   const btnOpenFolder = document.getElementById('btn-open-folder');
 
+  // Preselect the saved default quality/format. On load a choice the user already
+  // changed wins; after a settings save (force) the new defaults always apply.
+  function applyDefaults(settings, { force = false } = {}) {
+    [[selectQuality, settings?.default_quality], [selectFormat, settings?.default_format]].forEach(([select, value]) => {
+      if (!select || typeof value !== 'string') return;
+      if (!force && select.dataset.userChanged) return;
+      if ([...select.options].some(opt => opt.value === value)) select.value = value;
+      if (force) delete select.dataset.userChanged;
+    });
+  }
+  [selectQuality, selectFormat].forEach(select => {
+    if (select) select.addEventListener('change', () => { select.dataset.userChanged = '1'; });
+  });
+  // The server renders the saved defaults into the form, so no extra request is needed.
+  applyDefaults({
+    default_quality: formDownload.dataset.defaultQuality,
+    default_format: formDownload.dataset.defaultFormat,
+  });
+
   // Delegated event listener for task cards (clear, pause/resume, retry, cancel, open file, map provider)
   tasksContainer.addEventListener('click', async (e) => {
     const clearBtn = e.target.closest('.btn-clear-task');
@@ -172,4 +191,5 @@ export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilt
     });
   });
 
+  return { applyDefaults };
 }

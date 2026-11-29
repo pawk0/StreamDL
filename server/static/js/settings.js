@@ -1,7 +1,7 @@
 import { apiError } from './ui.js';
 import { escapeHtml, showToast } from './ui.js';
 
-export function initSettings({ refresh: fetchQueue }) {
+export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
   // Settings Modal Elements
   const modalSettings = document.getElementById('modal-settings');
   const btnOpenSettings = document.getElementById('btn-open-settings');
@@ -190,6 +190,7 @@ export function initSettings({ refresh: fetchQueue }) {
       const data = await res.json();
       if (data.success) {
         showToast('Settings saved successfully!', 'success');
+        if (onSaved) onSaved(data.settings);
         closeModal();
         fetchQueue();
       } else {
