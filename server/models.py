@@ -11,6 +11,7 @@ from server.config import (
     MIN_CONCURRENT_FRAGMENTS,
     MIN_FREE_SPACE_MB,
 )
+from server.utils import is_valid_http_url
 
 Quality = Literal["best", "1080p", "720p", "480p", "audio"]
 MediaFormat = Literal["mp4", "mkv", "mp3"]
@@ -40,10 +41,13 @@ class DownloadRequest(BaseModel):
 
     @field_validator("url")
     @classmethod
-    def nonblank_url(cls, value: str) -> str:
-        if not value.strip():
+    def http_url(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
             raise ValueError("URL must not be blank")
-        return value.strip()
+        if not is_valid_http_url(value):
+            raise ValueError("URL must be an http:// or https:// address with a host")
+        return value
 
 
 class Provider(BaseModel):
@@ -81,7 +85,6 @@ class SettingsPatch(BaseModel):
     default_format: MediaFormat = "mp4"
     port: int = Field(default=7921, ge=1, le=65535)
     providers: list[Provider] = Field(default_factory=list)
-    allowed_origins: list[str] = Field(default_factory=list)
     tls_mode: Literal["auto", "strict", "permissive"] = "auto"
     concurrent_fragment_downloads: int = Field(
         default=DEFAULT_CONCURRENT_FRAGMENTS,
@@ -144,7 +147,6 @@ class SettingsResponse(BaseModel):
     default_format: str
     port: int
     providers: list[ProviderResponse]
-    allowed_origins: list[str]
     tls_mode: str
     concurrent_fragment_downloads: int
     min_free_space_mb: int

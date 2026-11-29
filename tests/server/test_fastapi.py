@@ -21,9 +21,9 @@ from server.task import DownloadTask
         {},
         {"url": " "},
         {"url": 123},
-        {"url": "x", "quality": "4k"},
-        {"url": "x", "format": "exe"},
-        {"url": "x", "headers": {"Cookie": 123}},
+        {"url": "https://example.com/v.m3u8", "quality": "4k"},
+        {"url": "https://example.com/v.m3u8", "format": "exe"},
+        {"url": "https://example.com/v.m3u8", "headers": {"Cookie": 123}},
     ],
 )
 @pytest.mark.parametrize("path", ["/api/download", "/download"])
@@ -31,6 +31,44 @@ def test_download_validation(client, body, path):
     response = client.post(path, json=body)
     assert response.status_code == 422
     assert isinstance(response.json()["detail"], list)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "file:///etc/passwd",
+        "ftp://example.com/video.mp4",
+        "javascript:alert(1)",
+        "data:video/mp4;base64,AAAA",
+        "blob:https://example.com/0f8e7d6c",
+        "chrome-extension://abcdef/video.mp4",
+        "example.com/video.m3u8",
+        "https://",
+        "http:///video.mp4",
+    ],
+)
+@pytest.mark.parametrize("path", ["/api/download", "/download"])
+def test_download_rejects_non_http_urls(client, manager, url, path):
+    response = client.post(path, json={"url": url})
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "url"]
+    assert "http:// or https://" in response.json()["detail"][0]["msg"]
+    assert manager.tasks == {}
+
+
+@pytest.mark.parametrize(
+    "url,stored",
+    [
+        ("https://example.com/master.m3u8", "https://example.com/master.m3u8"),
+        ("http://127.0.0.1:8080/video.mp4", "http://127.0.0.1:8080/video.mp4"),
+        ("HTTPS://Example.com/Video.mp4", "HTTPS://Example.com/Video.mp4"),
+        ("  https://example.com/padded.mp4\n", "https://example.com/padded.mp4"),
+    ],
+)
+def test_download_accepts_http_urls(client, manager, url, stored):
+    response = client.post("/api/download", json={"url": url})
+    assert response.status_code == 200
+    assert manager.tasks[response.json()["task"]["id"]].url == stored
 
 
 @pytest.mark.parametrize(

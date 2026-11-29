@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 
@@ -62,3 +64,20 @@ def test_cors_preflight_options_disallowed(client):
     allow_origin = res.headers.get("Access-Control-Allow-Origin")
     assert allow_origin is None or allow_origin != origin
     assert allow_origin != "*"
+
+
+def test_legacy_allowed_origins_setting_is_ignored_and_dropped(client, isolated_env):
+    """A saved allowed_origins entry must never widen CORS, and is removed on the next save."""
+    settings_file = isolated_env["settings_file"]
+    data = json.loads(settings_file.read_text(encoding="utf-8"))
+    data["allowed_origins"] = [".*"]
+    settings_file.write_text(json.dumps(data), encoding="utf-8")
+
+    res = client.get("/api/status", headers={"Origin": "https://evil.com"})
+    assert res.headers.get("Access-Control-Allow-Origin") is None
+    assert "allowed_origins" not in client.get("/api/settings").json()["settings"]
+
+    saved = client.post("/api/settings", json={"max_concurrent": 2, "allowed_origins": [".*"]})
+    assert saved.status_code == 200
+    assert "allowed_origins" not in saved.json()["settings"]
+    assert "allowed_origins" not in json.loads(settings_file.read_text(encoding="utf-8"))
