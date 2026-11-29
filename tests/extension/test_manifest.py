@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+from server.version import APP_VERSION
+
 EXTENSION_DIR = Path(__file__).resolve().parent.parent.parent / "extension"
 MANIFEST_PATH = EXTENSION_DIR / "manifest.json"
 
@@ -15,7 +17,8 @@ def test_manifest_v3_structure():
     data = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     assert data.get("manifest_version") == 3
     assert data.get("name") == "StreamDL - Video Downloader Companion"
-    assert data.get("version") is not None
+    # pyproject.toml is the single version source; the extension cannot read it at runtime.
+    assert data.get("version") == APP_VERSION
 
 
 def test_manifest_permissions():

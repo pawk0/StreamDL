@@ -1,11 +1,17 @@
 import json
+import logging
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
+from server.app import configure_logging
 from server.config import load_settings, save_settings
 from server.resolvers import is_doodstream_url
 from server.task import DownloadTask
 from server.utils import is_generic_title, sanitize_filename
+from server.version import APP_VERSION, read_version
 
 
 def test_status_endpoint(client):
@@ -13,6 +19,8 @@ def test_status_endpoint(client):
     assert res.status_code == 200
     data = res.json()
     assert data["status"] == "online"
+    assert data["version"] == APP_VERSION
+    assert client.get("/openapi.json").json()["info"]["version"] == APP_VERSION
     assert "max_concurrent" in data
     assert "download_dir" in data
     assert data["active_count"] == 0
@@ -141,6 +149,42 @@ def test_clear_task_rejects_unfinished_or_missing(client, manager, monkeypatch, 
     assert response.status_code == 409
     assert response.json()["success"] is False
     assert (task.id in manager.tasks) == (status is not None)
+
+
+@pytest.mark.parametrize("action, initial_status", [
+    ("cancel", "queued"),
+    ("cancel", "paused"),
+    ("clear_task", "cancelled"),
+    ("clear_finished", "cancelled"),
+])
+@pytest.mark.manual_dispatch
+def test_file_cleanup_runs_outside_manager_lock(manager, monkeypatch, action, initial_status):
+    # Deleting files can retry on locked files, so it must not stall every other manager call.
+    lock_held = []
+    monkeypatch.setattr(
+        "server.downloader.cleanup_task_files",
+        lambda task: lock_held.append(manager._lock.locked()),
+    )
+    task = DownloadTask("target", "https://example.com/target.mp4")
+    task.status = initial_status
+    with manager._lock:
+        manager.tasks[task.id] = task
+        manager.task_order.append(task.id)
+        manager._reserved_names[task.id] = "target"
+
+    if action == "cancel":
+        assert manager.cancel_task(task.id) is True
+        assert task.status == "cancelled"
+        assert task.completed_at is not None
+    elif action == "clear_task":
+        assert manager.clear_task(task.id) is True
+        assert task.id not in manager.tasks
+    else:
+        manager.clear_finished()
+        assert task.id not in manager.tasks
+
+    assert lock_held == [False]
+    assert task.id not in manager._reserved_names
 
 
 def test_title_sanitization_and_generic_check():
@@ -294,3 +338,40 @@ def test_open_file_endpoints(client, manager, monkeypatch, tmp_path, isolated_en
     assert res_err.status_code == 500
     assert res_err.json()["success"] is False
 
+
+
+def test_read_version_uses_pyproject_project_version(tmp_path):
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text('[project]\nname = "streamdl"\nversion = "9.8.7"\n', encoding="utf-8")
+    assert read_version(pyproject) == "9.8.7"
+
+
+def test_importing_server_modules_leaves_logging_unconfigured():
+    # A fresh interpreter, because pytest installs its own root handlers.
+    code = (
+        "import logging, server.app, server.downloader, server.engine;"
+        "print(len(logging.getLogger().handlers), logging.getLogger('video_dl').level)"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True, text=True, check=True, cwd=Path(__file__).resolve().parents[2],
+    )
+    assert result.stdout.split() == ["0", str(logging.NOTSET)]
+
+
+@pytest.mark.parametrize("debug_env, expected_level", [
+    ("", logging.INFO),
+    ("0", logging.INFO),
+    ("1", logging.DEBUG),
+    ("true", logging.DEBUG),
+    ("YES", logging.DEBUG),
+])
+def test_configure_logging_sets_video_dl_level(monkeypatch, debug_env, expected_level):
+    monkeypatch.setenv("VIDEO_DL_DEBUG", debug_env)
+    video_dl_logger = logging.getLogger("video_dl")
+    monkeypatch.setattr(video_dl_logger, "level", video_dl_logger.level)
+    basic_config_calls = []
+    monkeypatch.setattr(logging, "basicConfig", lambda **kwargs: basic_config_calls.append(kwargs))
+    configure_logging()
+    assert video_dl_logger.level == expected_level
+    assert [call["level"] for call in basic_config_calls] == [logging.INFO]

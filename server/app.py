@@ -1,5 +1,7 @@
+import logging
 import os
 import subprocess
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
@@ -32,6 +34,7 @@ from server.models import (
     SettingsPatch,
     StatusResponse,
 )
+from server.version import APP_VERSION
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -42,6 +45,16 @@ def get_manager(request: Request) -> DownloadManager:
 
 
 Manager = Annotated[DownloadManager, Depends(get_manager)]
+
+
+def open_with_default_app(path: str) -> None:
+    """Open an absolute file or folder path in the OS's default app or file manager."""
+    if os.name == "nt":
+        os.startfile(path)
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", path])
+    else:
+        subprocess.Popen(["xdg-open", path])
 
 
 SAFE_MEDIA_EXTENSIONS = frozenset(
@@ -95,7 +108,7 @@ def get_status(manager: Manager):
 
     return {
         "status": "online",
-        "version": "1.0.0",
+        "version": APP_VERSION,
         "active_count": active,
         "queued_count": queued,
         "completed_count": completed,
@@ -319,10 +332,7 @@ def open_folder(body: FolderRequest | None = None):
         )
 
     try:
-        if os.name == "nt":
-            os.startfile(target_path)
-        else:
-            subprocess.Popen(["xdg-open", target_path])
+        open_with_default_app(target_path)
         return {"success": True, "path": target_path}
     except OSError as e:
         return JSONResponse({"success": False, "error": str(e)}, status_code=500)
@@ -399,10 +409,7 @@ def open_file(task_id: str, manager: Manager):
         )
 
     try:
-        if os.name == "nt":
-            os.startfile(norm_fp)
-        else:
-            subprocess.Popen(["xdg-open", norm_fp])
+        open_with_default_app(norm_fp)
         return {"success": True, "file": norm_fp}
     except OSError as e:
         return JSONResponse({"success": False, "error": str(e)}, status_code=500)
@@ -424,7 +431,7 @@ def create_app(manager: DownloadManager | None = None) -> FastAPI:
             await publisher.stop()
             await asyncio.to_thread(active_manager.stop)
 
-    application = FastAPI(title="StreamDL", version="1.0.0", lifespan=lifespan)
+    application = FastAPI(title="StreamDL", version=APP_VERSION, lifespan=lifespan)
     application.add_middleware(
         CORSMiddleware,
         allow_origin_regex="(?:" + "|".join(DEFAULT_ALLOWED_ORIGIN_PATTERNS) + ")",
@@ -490,7 +497,15 @@ class StreamDLServer(uvicorn.Server):
         await super().shutdown(sockets=sockets)
 
 
+def configure_logging() -> None:
+    """Set up console logging for the server process; importing modules leaves logging untouched."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+    debug = os.environ.get("VIDEO_DL_DEBUG", "").lower() in {"1", "true", "yes"}
+    logging.getLogger("video_dl").setLevel(logging.DEBUG if debug else logging.INFO)
+
+
 def run_server(port: int | None = None):
+    configure_logging()
     settings = load_settings()
     if port is None:
         port = settings.get("port", 7921)
