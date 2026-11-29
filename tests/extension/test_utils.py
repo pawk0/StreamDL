@@ -100,6 +100,17 @@ def browser_page():
         ("https://cdn.example.com/dash/stream.mpd", "DASH (.mpd)", True, False),
         ("https://cdn.example.com/files/movie.mp4", "MP4 Video", True, False),
         ("https://cdn.example.com/files/clip.webm", "WebM Video", True, False),
+        # Exclusion markers outside the file name must not drop a stream
+        ("https://cdn.tsunami.example/hls/master.m3u8", "HLS (.m3u8)", True, False),
+        ("https://cdn.example.com/segment-reel/master.m3u8", "HLS (.m3u8)", True, False),
+        ("https://cdn.example.com/seg-archive/master.m3u8", "HLS (.m3u8)", True, False),
+        ("https://cdn.example.com/fragments/movie.mp4", "MP4 Video", True, False),
+        ("https://cdn.example.com/v.ts/master.m3u8", "HLS (.m3u8)", True, False),
+        ("https://cdn.example.com/hls/master.m3u8?token=abc.ts9", "HLS (.m3u8)", True, False),
+        ("https://cdn.example.com/hls/master.m3u8?src=foo.aac", "HLS (.m3u8)", True, False),
+        ("https://cdn.example.com/hls/master.m3u8?poster=a.jpg", "HLS (.m3u8)", True, False),
+        ("https://cdn.example.com/hls/master.m3u8#t=segment-2", "HLS (.m3u8)", True, False),
+        ("https://food.example/clip.mp4?ref=goodood.net", "MP4 Video", True, False),
     ],
 )
 def test_analyze_stream_url_valid_streams(
@@ -131,6 +142,12 @@ def test_analyze_stream_url_valid_streams(
         "https://cdn.example.com/images/logo.svg",
         "https://cdn.example.com/subtitles/en.srt",
         "https://example.com/watch/page.html",
+        # Exclusions still apply with a query string or fragment after the file name
+        "https://cdn.example.com/hls/segment-1.ts?token=abc",
+        "https://cdn.example.com/hls/chunk_0.m4s#t=1",
+        "https://cdn.example.com/thumbnails/preview.jpg?w=320",
+        "https://cdn.example.com/hls/SEGMENT-7.mp4",
+        "https://cdn.example.com/hls/video_segment-3.mp4",
         "",
         None,
     ],
@@ -138,6 +155,25 @@ def test_analyze_stream_url_valid_streams(
 def test_analyze_stream_url_excluded_segments_and_assets(browser_page, url: str | None):
     res = browser_page.evaluate("(url) => StreamDLUtils.analyzeStreamUrl(url)", url)
     assert res is None
+
+
+@pytest.mark.parametrize(
+    ("url", "content_type", "expected_type"),
+    [
+        ("https://cdn.example.com/stream/abc", "video/MP2T", None),
+        ("https://cdn.example.com/stream/abc", "video/mp4", "MP4 Video"),
+        ("https://cdn.example.com/stream/abc", "application/vnd.apple.mpegurl", "HLS (.m3u8)"),
+        ("https://cdn.example.com/stream/abc", "application/dash+xml", "DASH (.mpd)"),
+        ("https://cdn.tsunami.example/stream/abc", "video/x-matroska", "Direct Media Stream"),
+    ],
+)
+def test_analyze_stream_url_content_type(
+    browser_page, url: str, content_type: str, expected_type: str | None
+):
+    res = browser_page.evaluate(
+        "([url, ct]) => StreamDLUtils.analyzeStreamUrl(url, '', ct)", [url, content_type]
+    )
+    assert (res and res["type"]) == expected_type
 
 
 def test_get_stream_key_groups_variants(browser_page):

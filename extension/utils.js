@@ -148,6 +148,22 @@ function getStreamKey(url) {
   }
 }
 
+// File extensions of segments, subtitles and page assets that are never a stream to offer.
+const EXCLUDED_EXTENSIONS = [
+  ".ts", ".m4s", ".aac", ".jpg", ".png", ".gif", ".svg", ".vtt", ".srt", ".css", ".js",
+];
+
+/**
+ * Lower-cased URL path without query string or fragment.
+ */
+function urlPathname(url) {
+  try {
+    return new URL(url).pathname.toLowerCase();
+  } catch (e) {
+    return url.split(/[?#]/)[0].toLowerCase();
+  }
+}
+
 /**
  * Determines stream type, master vs variant status, and exclusions.
  */
@@ -156,24 +172,16 @@ function analyzeStreamUrl(url, typeHint = "", contentType = "") {
 
   const lower = url.toLowerCase();
   const lowerCt = (contentType || "").toLowerCase();
+  const filename = urlPathname(url).split("/").pop() || "";
 
-  // Exclude segment chunks, transport streams, subtitles, images, styles
+  // Exclude segment chunks, transport streams, subtitles, images, styles. Judged by the
+  // file name alone, so "cdn.tsunami.example" or "/segment-reel/master.m3u8" still count.
   if (
     lowerCt.includes("mp2t") ||
-    lower.includes(".ts") ||
-    lower.includes(".m4s") ||
-    lower.includes(".aac") ||
-    lower.includes("segment-") ||
-    lower.includes("/seg-") ||
-    lower.includes("/fragment") ||
-    lower.endsWith(".jpg") ||
-    lower.endsWith(".png") ||
-    lower.endsWith(".gif") ||
-    lower.endsWith(".svg") ||
-    lower.endsWith(".vtt") ||
-    lower.endsWith(".srt") ||
-    lower.endsWith(".css") ||
-    lower.endsWith(".js")
+    EXCLUDED_EXTENSIONS.some((ext) => filename.endsWith(ext)) ||
+    filename.includes("segment-") ||
+    filename.startsWith("seg-") ||
+    filename.startsWith("fragment")
   ) {
     return null;
   }
@@ -181,9 +189,6 @@ function analyzeStreamUrl(url, typeHint = "", contentType = "") {
   let type = "other";
   let isMaster = false;
   let isVariant = false;
-
-  const pathname = url.split("?")[0].toLowerCase();
-  const filename = pathname.split("/").pop() || "";
 
   // Doodstream detection by host, so "dood." elsewhere in a URL does not count
   if (isDoodstreamUrl(url)) {
