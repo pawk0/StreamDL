@@ -293,8 +293,12 @@ def manage_settings():
 def update_settings(body: SettingsPatch, manager: Manager):
     try:
         updated = save_settings(body.model_dump(exclude_unset=True))
-    except SettingsSaveError as e:
-        return JSONResponse({"success": False, "error": str(e)}, status_code=500)
+    except SettingsSaveError:
+        # save_settings already logged the OS error; keep file paths out of the response.
+        return JSONResponse(
+            {"success": False, "error": "Could not save settings; see the server log for details"},
+            status_code=500,
+        )
     manager.rematch_providers(updated)
     return {"success": True, "settings": updated}
 

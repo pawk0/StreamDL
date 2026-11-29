@@ -208,7 +208,6 @@ def test_failed_save_is_reported_by_api(client, isolated_env, monkeypatch):
     res = client.post("/api/settings", json={"max_concurrent": before["max_concurrent"] + 1})
 
     assert res.status_code == 500
-    assert res.json()["success"] is False
-    assert "Could not save settings" in res.json()["error"]
+    assert res.json() == {"success": False, "error": "Could not save settings; see the server log for details"}
     assert rematched == []
     assert client.get("/api/settings").json()["settings"] == before
