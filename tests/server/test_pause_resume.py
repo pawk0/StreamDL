@@ -8,6 +8,7 @@ from server.config import save_settings
 from server.downloader import DuplicateTaskError
 from server.engine import execute_download
 from server.task import DownloadTask
+from server.utils import STAGING_DIR_NAME
 
 
 def wait_until(predicate):
@@ -188,8 +189,9 @@ def test_http_partial_download_resumes_or_restarts(monkeypatch, isolated_env, su
     try:
         execute_download(task, str(directory), resolver=lambda *_: None)
         assert task.status == "pausing"
-        partial = directory / "Range Clip.mp4.part"
+        partial = directory / STAGING_DIR_NAME / "Range Clip.mp4.part"
         assert 0 < partial.stat().st_size < len(payload)
+        assert not (directory / "Range Clip.mp4.part").exists()
         started_at = task.started_at
         task.pause_requested = False
         execute_download(task, str(directory), resolver=lambda *_: None)

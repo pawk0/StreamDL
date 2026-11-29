@@ -19,6 +19,7 @@ from server.config import (
 from server.engine import build_ydl_options, execute_download
 from server.models import SettingsPatch
 from server.task import DownloadTask
+from server.utils import STAGING_DIR_NAME
 
 
 def _options(**kwargs):
@@ -307,7 +308,9 @@ def test_native_hls_fetches_fragments_in_parallel(isolated_env, threads):
     assert task.status == "completed", task.error_message
     assert task.progress == 100
     assert (directory / "Parallel HLS.mp4").read_bytes() == b"".join(segments)
-    assert sorted(p.name for p in directory.iterdir()) == ["Parallel HLS.mp4"]
+    # Fragments and the .part file lived in the staging folder, which is now empty.
+    assert sorted(p.name for p in directory.iterdir()) == [STAGING_DIR_NAME, "Parallel HLS.mp4"]
+    assert not any((directory / STAGING_DIR_NAME).iterdir())
     assert (peak() == 1) if threads == 1 else (1 < peak() <= threads)
 
 

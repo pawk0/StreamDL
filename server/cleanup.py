@@ -8,7 +8,7 @@ from collections.abc import Iterable
 
 from server.config import load_settings
 from server.task import DownloadTask
-from server.utils import is_generic_title, sanitize_filename
+from server.utils import is_generic_title, sanitize_filename, staging_dir
 
 logger = logging.getLogger("video_dl.cleanup")
 
@@ -146,7 +146,7 @@ def remove_file_with_retry(
 def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> list[str]:
     """
     Identifies and removes all incomplete, temporary, and fragment files for a cancelled task
-    or a failed task that is being cleared.
+    or a failed task that is being cleared, in the download folder and its staging folder.
 
     Comprehensive Cleanup Matrix:
     Cancellation sweeps purge the following task-associated artifacts:
@@ -183,6 +183,16 @@ def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> l
     elif clean_title:
         all_tracked.add(os.path.abspath(os.path.join(download_dir, clean_title)))
 
+    # The same names may sit in the staging folder (unfinished) or the download folder
+    # (finished, or left there by versions without a staging folder).
+    staging = staging_dir(download_dir)
+    task_dirs = {os.path.normcase(os.path.abspath(d)) for d in (download_dir, staging)}
+    for f in list(all_tracked):
+        if os.path.normcase(os.path.dirname(f)) in task_dirs:
+            name = os.path.basename(f)
+            all_tracked.add(os.path.abspath(os.path.join(download_dir, name)))
+            all_tracked.add(os.path.abspath(os.path.join(staging, name)))
+
     # Ensure open Python file streams belonging to THIS task are closed first
     if task.open_streams:
         task.close_streams()
@@ -192,13 +202,19 @@ def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> l
 
     deleted = []
     try:
-        entries = os.listdir(download_dir)
+        entries = [(download_dir, fn, False) for fn in os.listdir(download_dir)]
     except OSError as e:
         logger.error(f"Failed to list download directory {download_dir}: {e}")
         return []
+    try:
+        entries += [(staging, fn, True) for fn in os.listdir(staging)]
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        logger.error(f"Failed to list staging directory {staging}: {e}")
 
-    for fn in entries:
-        fp = os.path.join(download_dir, fn)
+    for directory, fn, staged in entries:
+        fp = os.path.join(directory, fn)
         if not os.path.isfile(fp):
             continue
 
@@ -221,7 +237,9 @@ def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> l
                     is_exact_output = True
                     break
 
-            if is_exact_output:
+            # Anything in the staging folder is unfinished, so only the download folder
+            # can hold a completed file that predates this task.
+            if is_exact_output and not staged:
                 if mtime >= (task_started_at - 2):
                     should_remove = True
             else:

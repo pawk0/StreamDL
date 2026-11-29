@@ -1,5 +1,6 @@
 import errno
 import json
+import os
 from pathlib import Path
 from typing import ClassVar
 
@@ -28,6 +29,7 @@ from server.diskspace import (
 )
 from server.engine import execute_download
 from server.task import DownloadTask
+from server.utils import staging_dir
 
 MIB = 1024 * 1024
 GIB = 1024 * MIB
@@ -283,7 +285,7 @@ class SizedYDL:
 
     def __init__(self, opts):
         self.opts = opts
-        self.params = {"outtmpl": {"default": opts["outtmpl"]}}
+        self.params = {"outtmpl": {"default": opts["outtmpl"]}, "paths": opts["paths"]}
 
     def __enter__(self):
         return self
@@ -291,8 +293,12 @@ class SizedYDL:
     def __exit__(self, *exc):
         return False
 
-    def prepare_filename(self, info):
-        return self.params["outtmpl"]["default"].replace("%(ext)s", "mp4")
+    def prepare_filename(self, info, dir_type=""):
+        # Mirrors yt-dlp: the template is relative to paths["home"], and dir_type="temp"
+        # places it in the staging folder below it.
+        paths = self.params["paths"]
+        name = self.params["outtmpl"]["default"].replace("%(ext)s", "mp4")
+        return os.path.join(paths["home"], paths.get(dir_type, ""), name)
 
     def extract_info(self, url, download=True):
         if not download:
@@ -301,17 +307,20 @@ class SizedYDL:
         if SizedYDL.raise_on_download is not None:
             raise SizedYDL.raise_on_download
         target = self.prepare_filename({})
-        part = target + ".part"
+        staged = self.prepare_filename({}, "temp")
+        os.makedirs(os.path.dirname(staged), exist_ok=True)
+        part = staged + ".part"
         for step in range(1, 4):
             Path(part).write_bytes(b"\0" * step * 1024)
             if SizedYDL.on_progress:
                 SizedYDL.on_progress(step)
             for hook in self.opts["progress_hooks"]:
-                hook({"status": "downloading", "filename": target, "tmpfilename": part,
+                hook({"status": "downloading", "filename": staged, "tmpfilename": part,
                       "downloaded_bytes": step * 1024, "total_bytes": 3 * 1024})
-        Path(part).replace(target)
+        Path(part).replace(staged)
         for hook in self.opts["progress_hooks"]:
-            hook({"status": "finished", "filename": target})
+            hook({"status": "finished", "filename": staged})
+        Path(staged).replace(target)
         return {"title": "Sized", "_filename": target}
 
 
@@ -408,8 +417,9 @@ def test_running_download_stops_when_space_drops_below_reserve(sized_ydl, monkey
     assert task.status == "failed"
     assert (task.error_message or "").startswith("Download stopped: free space")
     assert "below the 100.0 MB reserve" in (task.error_message or "")
-    # The partial file stays so Retry can resume once space is freed.
-    assert (tmp_path / "Disk Video.mp4.part").exists()
+    # The partial file stays in the staging folder so Retry can resume once space is freed.
+    assert (Path(staging_dir(str(tmp_path))) / "Disk Video.mp4.part").exists()
+    assert not (tmp_path / "Disk Video.mp4").exists()
 
 
 def test_disk_full_os_error_gets_readable_message(sized_ydl, monkeypatch, tmp_path):

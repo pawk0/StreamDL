@@ -10,6 +10,15 @@ from yt_dlp.utils.networking import std_headers
 # on a recent Chrome release and setup.bat upgrades yt-dlp often, so it does not go stale.
 FALLBACK_USER_AGENT: str = std_headers["User-Agent"]
 
+# Subfolder of the download folder that holds unfinished files (.part, .ytdl, fragments,
+# .f<format> streams and .temp merge outputs), so the download folder only shows finished files.
+STAGING_DIR_NAME = ".streamdl-incomplete"
+
+
+def staging_dir(download_dir: str) -> str:
+    """Return the folder that holds a download folder's unfinished files."""
+    return os.path.join(download_dir, STAGING_DIR_NAME)
+
 
 def format_bytes(b: float | None) -> str:
     """Formats a byte value into human-readable representation (B, KB, MB, GB, TB, PB)."""
@@ -84,7 +93,8 @@ def get_unique_base(
     Computes a collision-free base name using sanitize_filename.
     Checks against:
       1. Case-insensitive in-memory reserved names (from other active/queued tasks).
-      2. Files and intermediate format streams in download_dir (case-insensitively).
+      2. Files and intermediate format streams in download_dir and its staging folder
+         (case-insensitively).
     Guarantees the output length does not exceed max_length (preserving the counter suffix).
     Treats base_name as immutable, appending ' (1)', ' (2)', etc. upon collision without mutating title numbers.
     """
@@ -92,11 +102,12 @@ def get_unique_base(
     reserved_set = {r.lower() for r in reserved_names} if reserved_names else set()
 
     disk_entries: set[str] = set()
-    if download_dir and os.path.exists(download_dir):
-        try:
-            disk_entries = {f.lower() for f in os.listdir(download_dir)}
-        except OSError:
-            disk_entries = set()
+    if download_dir:
+        for directory in (download_dir, staging_dir(download_dir)):
+            try:
+                disk_entries.update(f.lower() for f in os.listdir(directory))
+            except OSError:
+                continue
 
     def conflicts(candidate: str) -> bool:
         c_lower = candidate.lower()
@@ -110,6 +121,8 @@ def get_unique_base(
             while base_f.endswith((".part", ".ytdl", ".temp")):
                 base_f = os.path.splitext(base_f)[0]
             stem, _ = os.path.splitext(base_f)
+            # Merge and fixup outputs: name.temp.mp4
+            stem = stem.removesuffix(".temp")
             if stem == c_lower:
                 return True
             if bool(re.search(r"^" + re.escape(c_lower) + r"\.f(\d+|ba|bv|hls|dash|[0-9]+p)[a-zA-Z0-9_-]*$", stem)):

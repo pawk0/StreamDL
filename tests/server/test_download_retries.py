@@ -1,6 +1,7 @@
 import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import ClassVar
 
 import pytest
@@ -19,6 +20,7 @@ from server.engine import (
     retry_backoff,
 )
 from server.task import DownloadTask
+from server.utils import staging_dir
 
 PAYLOAD = bytes(range(256)) * 4096  # 1 MiB
 CUT_AT = 245760
@@ -168,7 +170,7 @@ def test_resumes_past_retry_budget_while_progressing(chunking_server, ydl_runs, 
         assert f.read() == PAYLOAD
     # 16 dropped connections cannot fit in one run of 3 attempts.
     assert len(ydl_runs) > 1
-    assert not list(tmp_path.glob("*.part"))
+    assert not list(tmp_path.rglob("*.part"))
 
 
 def test_gives_up_after_run_without_progress(chunking_server, ydl_runs, tmp_path):
@@ -185,7 +187,9 @@ def test_gives_up_after_run_without_progress(chunking_server, ydl_runs, tmp_path
     # Bytes per connection vary by OS socket buffering, so only bound them by the stall point.
     assert 0 < task.downloaded_bytes <= CHUNK * 2
     assert len(ydl_runs) >= 2
-    assert list(tmp_path.glob("*.part"))
+    # The partial file waits in the staging folder, out of sight of finished downloads.
+    assert list(Path(staging_dir(str(tmp_path))).glob("*.part"))
+    assert not list(tmp_path.glob("*.part"))
 
 
 def test_non_transfer_error_is_not_rerun(chunking_server, ydl_runs, tmp_path):

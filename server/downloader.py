@@ -1,4 +1,5 @@
 import logging
+import os
 import threading
 import time
 import uuid
@@ -13,6 +14,7 @@ from server.utils import (
     is_generic_title,
     normalize_url,
     sanitize_filename,
+    staging_dir,
 )
 
 logger = logging.getLogger("video_dl.downloader")
@@ -272,7 +274,28 @@ class DownloadManager:
         # Ensure cleanup runs even if the worker had not started or took longer. File deletion
         # retries on locked files (Windows), so it never runs under the manager lock.
         cleanup_task_files(task)
+        self._prune_staging()
         return True
+
+    def _prune_staging(self) -> None:
+        with self._lock:
+            self._prune_staging_locked()
+
+    def _prune_staging_locked(self) -> None:
+        """Remove the staging folder once it is empty and no worker can be writing into it.
+
+        Workers start under the manager lock and yt-dlp recreates the folder when it
+        needs it, so checking for active workers under the same lock is race-free.
+        """
+        if self._active_threads:
+            return
+        download_dir = load_settings().get("download_dir")
+        if not download_dir:
+            return
+        try:
+            os.rmdir(staging_dir(str(download_dir)))
+        except OSError:
+            pass  # Missing, or still holds partial files that a resume or retry needs.
 
     def _remove_finished_task_locked(self, task_id: str) -> DownloadTask | None:
         """Drop a finished task; return it if its files still need cleanup outside the lock.
@@ -295,6 +318,7 @@ class DownloadManager:
             to_clean = self._remove_finished_task_locked(task_id)
         if to_clean:
             cleanup_task_files(to_clean)
+            self._prune_staging()
         return True
 
     def clear_finished(self):
@@ -307,6 +331,7 @@ class DownloadManager:
         for task in removed:
             if task:
                 cleanup_task_files(task)
+        self._prune_staging()
         logger.info(f"Cleared {len(to_remove)} finished tasks.")
 
     def get_all_tasks(self) -> list[dict]:
@@ -409,5 +434,6 @@ class DownloadManager:
                     task.status = "paused"
                     if task.resume_requested and not self._stop_dispatcher:
                         self._start_task_locked(task)
+                self._prune_staging_locked()
             # A worker slot was freed; let the dispatcher start the next queued task now.
             self._wake.set()

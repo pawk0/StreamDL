@@ -18,6 +18,7 @@ from server.cleanup import (
 )
 from server.config import save_settings
 from server.task import DownloadTask
+from server.utils import STAGING_DIR_NAME
 from tests.server.test_mock_downloader import MockYoutubeDL
 
 
@@ -295,8 +296,11 @@ def test_real_ytdlp_audio_conversion_output_is_tracked(manager, tmp_path, monkey
         assert task.file_size == converted.stat().st_size
         assert os.listdir(download_dir) == ["Tone.mp3"]
     else:
+        # The failed conversion never left the staging folder, and clearing the task removes
+        # its files along with the then-empty folder.
         assert task.status == "failed"
-        assert sorted(os.listdir(download_dir)) == ["Tone.m4a", "Tone.mp3"]
+        assert os.listdir(download_dir) == [STAGING_DIR_NAME]
+        assert sorted(os.listdir(download_dir / STAGING_DIR_NAME)) == ["Tone.m4a", "Tone.mp3"]
         assert manager.clear_task(task.id) is True
         assert os.listdir(download_dir) == []
 

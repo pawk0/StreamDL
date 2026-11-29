@@ -42,12 +42,14 @@ from server.resolvers import resolve_url
 from server.task import DownloadTask
 from server.utils import (
     FALLBACK_USER_AGENT,
+    STAGING_DIR_NAME,
     format_bytes,
     format_eta,
     get_unique_base,
     is_generic_title,
     is_tls_cert_error,
     sanitize_filename,
+    staging_dir,
 )
 
 logger = logging.getLogger("video_dl.engine")
@@ -156,10 +158,11 @@ def build_ydl_options(
     if task.title and not is_generic_title(task.title):
         clean_base = sanitize_filename(task.title)
 
+    # Relative to paths["home"]: an absolute template would make yt-dlp ignore the staging folder.
     if clean_base:
-        out_template = os.path.join(download_dir, f"{clean_base}.%(ext)s")
+        out_template = f"{clean_base}.%(ext)s"
     else:
-        out_template = os.path.join(download_dir, "%(title).150s.%(ext)s")
+        out_template = "%(title).150s.%(ext)s"
 
     if tls_mode is None or concurrent_fragments is None:
         settings = load_settings()
@@ -172,6 +175,9 @@ def build_ydl_options(
 
     ydl_opts: dict[str, Any] = {
         "outtmpl": task.output_template or out_template,
+        # Unfinished files stay in the staging folder; yt-dlp moves the finished file into
+        # the download folder in one rename (same drive), so it never shows half-written files.
+        "paths": {"home": download_dir, "temp": STAGING_DIR_NAME},
         "progress_hooks": [progress_hook],
         "postprocessor_hooks": [postprocessor_hook],
         "quiet": True,
@@ -288,6 +294,10 @@ def execute_download(
     tls_mode = str(settings.get("tls_mode", "auto")).lower()
     min_free_bytes = min_free_space_bytes(settings)
     os.makedirs(download_dir, exist_ok=True)
+    staging = os.path.abspath(staging_dir(download_dir))
+
+    def is_staged(path: str) -> bool:
+        return os.path.normcase(os.path.dirname(os.path.abspath(path))) == os.path.normcase(staging)
 
     # Verify cancellation state before transitioning to downloading to prevent
     # thread startup race conditions from overwriting user cancellation.
@@ -476,14 +486,12 @@ def execute_download(
                             if unique_stem != planned_stem:
                                 task.title = unique_stem
                                 if "outtmpl" in ydl.params and isinstance(ydl.params["outtmpl"], dict):
-                                    ydl.params["outtmpl"]["default"] = os.path.join(
-                                        download_dir, f"{sanitize_filename(unique_stem)}.%(ext)s"
-                                    )
+                                    ydl.params["outtmpl"]["default"] = f"{sanitize_filename(unique_stem)}.%(ext)s"
                                 planned_fn = ydl.prepare_filename(info)
 
-                            task.output_template = os.path.join(
-                                os.path.dirname(os.path.abspath(planned_fn)),
-                                os.path.splitext(os.path.basename(planned_fn))[0].replace("%", "%%") + ".%(ext)s",
+                            # Pin the resolved name; relative so the staging folder still applies.
+                            task.output_template = (
+                                os.path.splitext(os.path.basename(planned_fn))[0].replace("%", "%%") + ".%(ext)s"
                             )
                             if isinstance(ydl.params.get("outtmpl"), dict):
                                 ydl.params["outtmpl"]["default"] = task.output_template
@@ -531,6 +539,9 @@ def execute_download(
                                 task.tracked_files.add(os.path.abspath(post_fn))
                                 final_fn = post_fn
 
+                # Paths seen while downloading point into the staging folder, not at the result.
+                if task.filepath and is_staged(task.filepath):
+                    task.filepath = None
                 # Prefer the post-processed output; otherwise keep the file detected while downloading
                 if final_fn:
                     task.filepath = os.path.abspath(final_fn)
@@ -545,6 +556,16 @@ def execute_download(
                         if isinstance(req_fn, str):
                             task.filepath = os.path.abspath(req_fn)
                             task.filename = os.path.basename(req_fn)
+
+                # yt-dlp only warns when it cannot move the result out of the staging folder
+                # (a file with that name appeared in the download folder meanwhile).
+                if task.filepath:
+                    left_behind = os.path.join(staging, os.path.basename(task.filepath))
+                    if os.path.exists(left_behind):
+                        raise DownloadError(
+                            f"Finished file was kept in {staging} because "
+                            f"{task.filepath} already exists. Move or rename one of them."
+                        )
 
     def _run_ydl_resuming(opts: dict[str, Any]) -> None:
         """Re-run yt-dlp after retry exhaustion as long as the previous run made progress.
