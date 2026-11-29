@@ -148,6 +148,57 @@ function getStreamKey(url) {
   }
 }
 
+// File extensions of segments, subtitles and page assets that are never a stream to offer.
+const EXCLUDED_EXTENSIONS = [
+  ".ts", ".m4s", ".aac", ".jpg", ".png", ".gif", ".svg", ".vtt", ".srt", ".css", ".js",
+];
+
+// Extensions of files that are themselves a stream, so their own name decides exclusion.
+const STREAM_EXTENSIONS = [".m3u8", ".mpd", ".mp4", ".webm"];
+
+/**
+ * Lower-cased URL path without query string or fragment.
+ */
+function urlPathname(url) {
+  try {
+    return new URL(url).pathname.toLowerCase();
+  } catch (e) {
+    return url.split(/[?#]/)[0].toLowerCase();
+  }
+}
+
+/**
+ * Lower-cased file names of http(s) URLs carried in query parameter values, as an HLS
+ * proxy does with "/proxy?url=https://cdn.example/hls/segment-1.m4s".
+ */
+function embeddedUrlFilenames(url) {
+  let params;
+  try {
+    params = new URL(url).searchParams;
+  } catch (e) {
+    return [];
+  }
+  const names = [];
+  for (const value of params.values()) {
+    if (!/^https?:\/\//i.test(value)) continue;
+    const name = urlPathname(value).split("/").pop();
+    if (name) names.push(name);
+  }
+  return names;
+}
+
+/**
+ * Whether a lower-cased file name is a media segment, subtitle or page asset.
+ */
+function isExcludedFilename(name) {
+  return (
+    EXCLUDED_EXTENSIONS.some((ext) => name.endsWith(ext)) ||
+    name.includes("segment-") ||
+    name.startsWith("seg-") ||
+    name.startsWith("fragment")
+  );
+}
+
 /**
  * Determines stream type, master vs variant status, and exclusions.
  */
@@ -156,34 +207,22 @@ function analyzeStreamUrl(url, typeHint = "", contentType = "") {
 
   const lower = url.toLowerCase();
   const lowerCt = (contentType || "").toLowerCase();
+  const filename = urlPathname(url).split("/").pop() || "";
 
-  // Exclude segment chunks, transport streams, subtitles, images, styles
-  if (
-    lowerCt.includes("mp2t") ||
-    lower.includes(".ts") ||
-    lower.includes(".m4s") ||
-    lower.includes(".aac") ||
-    lower.includes("segment-") ||
-    lower.includes("/seg-") ||
-    lower.includes("/fragment") ||
-    lower.endsWith(".jpg") ||
-    lower.endsWith(".png") ||
-    lower.endsWith(".gif") ||
-    lower.endsWith(".svg") ||
-    lower.endsWith(".vtt") ||
-    lower.endsWith(".srt") ||
-    lower.endsWith(".css") ||
-    lower.endsWith(".js")
-  ) {
+  // Exclude segment chunks, transport streams, subtitles, images, styles. Judged by file
+  // names alone, so "cdn.tsunami.example" or "/segment-reel/master.m3u8" still count. A
+  // proxy path ("/proxy?url=...") is also judged by the upstream URL it carries, unless the
+  // path names a stream file itself ("master.m3u8?poster=https://.../a.jpg").
+  const candidates = STREAM_EXTENSIONS.some((ext) => filename.endsWith(ext))
+    ? [filename]
+    : [filename, ...embeddedUrlFilenames(url)];
+  if (lowerCt.includes("mp2t") || candidates.some(isExcludedFilename)) {
     return null;
   }
 
   let type = "other";
   let isMaster = false;
   let isVariant = false;
-
-  const pathname = url.split("?")[0].toLowerCase();
-  const filename = pathname.split("/").pop() || "";
 
   // Doodstream detection by host, so "dood." elsewhere in a URL does not count
   if (isDoodstreamUrl(url)) {
