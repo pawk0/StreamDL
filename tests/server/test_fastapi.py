@@ -448,3 +448,16 @@ def test_domain_error_docs_and_request_examples(client):
     assert "403" in schema["paths"]["/api/open-file/{task_id}"]["post"]["responses"]
     assert schema["components"]["schemas"]["DownloadRequest"]["examples"]
     assert schema["components"]["schemas"]["SettingsPatch"]["examples"]
+
+
+@pytest.mark.parametrize("path", ["/static/css/style.css", "/static/js/app.js", "/static/js/ui.js"])
+def test_static_assets_require_revalidation(client, path):
+    response = client.get(path)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-cache"
+    etag = response.headers["etag"]
+
+    revalidated = client.get(path, headers={"If-None-Match": etag})
+    assert revalidated.status_code == 304
+    assert revalidated.headers["cache-control"] == "no-cache"
+    assert revalidated.headers["etag"] == etag

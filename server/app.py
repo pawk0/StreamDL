@@ -14,6 +14,8 @@ from fastapi.responses import JSONResponse
 from fastapi.sse import EventSourceResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.responses import Response
+from starlette.types import Scope
 
 from server.config import (
     ALLOWED_HOSTS,
@@ -37,6 +39,27 @@ from server.models import (
 from server.version import APP_VERSION
 
 router = APIRouter()
+
+
+class RevalidatingStaticFiles(StaticFiles):
+    """Static files that browsers must revalidate on every load.
+
+    Without Cache-Control, browsers cache heuristically from Last-Modified and keep
+    serving stale CSS/JS after an edit. "no-cache" still caches but always asks the
+    server first, so unchanged files cost only an ETag round trip (304).
+    """
+
+    def file_response(
+        self,
+        full_path: os.PathLike[str] | str,
+        stat_result: os.stat_result,
+        scope: Scope,
+        status_code: int = 200,
+    ) -> Response:
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 
 
@@ -443,7 +466,7 @@ def create_app(manager: DownloadManager | None = None) -> FastAPI:
     application.include_router(router)
     application.mount(
         "/static",
-        StaticFiles(directory=str(Path(__file__).parent / "static")),
+        RevalidatingStaticFiles(directory=str(Path(__file__).parent / "static")),
         name="static",
     )
     return application
