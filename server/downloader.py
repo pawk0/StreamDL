@@ -5,7 +5,7 @@ import time
 import uuid
 
 from server.cleanup import cleanup_task_files
-from server.config import load_settings, match_provider
+from server.config import load_settings, match_provider, resolve_provider_limit
 from server.diagnostics import redact_url
 from server.engine import execute_download
 from server.task import FINAL_STATUSES, DownloadTask, apply_worker_status
@@ -416,11 +416,7 @@ class DownloadManager:
                         if task and task.status == "queued" and not task.cancel_requested:
                             p_active = provider_counts.get(task.provider_id, 0)
                             # Dynamically resolve latest limit for this provider from settings
-                            provider_entry = next((p for p in (settings.get("providers") or []) if p.get("id") == task.provider_id), None)
-                            if provider_entry:
-                                p_limit = provider_entry.get("max_concurrent") or settings.get("max_concurrent_per_provider", 1)
-                            else:
-                                p_limit = settings.get("max_concurrent_per_provider", 1)
+                            p_limit = resolve_provider_limit(task.provider_id, settings)
                             task.provider_limit = p_limit
 
                             # If this provider has hit its concurrency limit, skip this task for now

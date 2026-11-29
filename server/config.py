@@ -492,6 +492,23 @@ def tls_fallback_provider_name(url: str, settings: dict | None = None) -> str | 
     return str(provider.get("name", "Provider"))
 
 
+def _provider_limit(provider: dict | None, settings: dict) -> int:
+    """A provider's own max_concurrent, else the max_concurrent_per_provider every provider inherits."""
+    default_limit = settings.get("max_concurrent_per_provider", 1)
+    if provider is None:
+        return default_limit
+    return provider.get("max_concurrent") or default_limit
+
+
+def resolve_provider_limit(provider_id: str, settings: dict) -> int:
+    """Concurrency limit for the provider with this id; ids of unconfigured hosts get the default."""
+    provider = next(
+        (p for p in _configured_providers(settings) if isinstance(p, dict) and p.get("id") == provider_id),
+        None,
+    )
+    return _provider_limit(provider, settings)
+
+
 def match_provider(url: str, referer: str | None = None, settings: dict | None = None) -> tuple[str, str, int]:
     """
     Matches a URL and referer against configured providers using exact suffix matching.
@@ -500,13 +517,11 @@ def match_provider(url: str, referer: str | None = None, settings: dict | None =
     if settings is None:
         settings = load_settings()
 
-    default_limit = settings.get("max_concurrent_per_provider", 1)
     candidate_hosts = _candidate_hosts(url, referer)
 
     p = _find_provider(candidate_hosts, _configured_providers(settings))
     if p is not None:
-        limit = p.get("max_concurrent") or default_limit
-        return p.get("id", "provider"), p.get("name", "Provider"), limit
+        return p.get("id", "provider"), p.get("name", "Provider"), _provider_limit(p, settings)
 
     # Fallback: extract root domain from candidate hosts
     domain = "Direct"
@@ -518,5 +533,5 @@ def match_provider(url: str, referer: str | None = None, settings: dict | None =
             domain = host
         break
 
-    return domain.lower(), domain, default_limit
+    return domain.lower(), domain, _provider_limit(None, settings)
 
