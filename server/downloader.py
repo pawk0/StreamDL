@@ -434,6 +434,17 @@ class DownloadManager:
                             if slots_available <= 0:
                                 break
 
+    def _claim_name(self, task: DownloadTask, download_dir: str, stem: str) -> str:
+        """Pick the worker's output stem against other tasks' reservations and the disk, and reserve it.
+
+        Runs under the lock, so two workers that resolve the same title cannot both claim it.
+        """
+        with self._lock:
+            reserved = {name for tid, name in self._reserved_names.items() if tid != task.id}
+            unique = get_unique_base(download_dir, stem, reserved_names=reserved)
+            self._reserved_names[task.id] = sanitize_filename(unique).lower()
+            return unique
+
     def _report_status(self, task: DownloadTask, status: str, error_message: str | None = None) -> bool:
         """Apply a status reported by a worker; False tells it the task was cancelled."""
         with self._lock:
@@ -471,7 +482,7 @@ class DownloadManager:
     def _run_worker(self, task: DownloadTask):
         """Worker thread body; _start_task_locked registered the thread before starting it."""
         try:
-            execute_download(task, report_status=self._report_status)
+            execute_download(task, report_status=self._report_status, claim_name=self._claim_name)
         finally:
             with self._lock:
                 needs_cleanup = self._finish_worker_locked(task)

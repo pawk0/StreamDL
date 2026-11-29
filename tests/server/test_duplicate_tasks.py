@@ -402,6 +402,37 @@ def test_extracted_title_collision_prevention(isolated_env, video_server):
         assert os.path.basename(task.filepath).startswith("video (1)")
 
 
+def test_worker_name_claims_respect_other_tasks(manager, isolated_env):
+    """Two workers that resolve the same title claim different names; a worker keeps its own claim."""
+    download_dir = str(isolated_env["download_dir"])
+    t1 = manager.add_task(url="https://a.example/1.mp4")
+    t2 = manager.add_task(url="https://b.example/2.mp4")
+
+    assert manager._claim_name(t1, download_dir, "clip") == "clip"
+    assert manager._claim_name(t2, download_dir, "clip") == "clip (1)"
+    assert manager._claim_name(t1, download_dir, "clip") == "clip"
+    assert manager._reserved_names[t1.id] == "clip"
+    assert manager._reserved_names[t2.id] == "clip (1)"
+
+
+def test_extracted_title_avoids_name_reserved_by_queued_task(manager, isolated_env, video_server):
+    """An untitled task must not take a name a queued task reserved but has not written yet."""
+    download_dir = isolated_env["download_dir"]
+    reserved = manager.add_task(url="https://other.example/clip.mp4", title="clip")
+    assert manager._reserved_names[reserved.id] == "clip"
+    assert not any(download_dir.iterdir())
+
+    # The test server serves any path; the generic extractor names the task after it.
+    untitled = manager.add_task(url=video_server.replace("/video.mp4", "/clip.mp4"))
+    manager._execute_download(untitled)
+
+    assert untitled.status == "completed"
+    assert untitled.title == "clip (1)"
+    assert untitled.filepath and os.path.basename(untitled.filepath) == "clip (1).mp4"
+    assert manager._reserved_names[reserved.id] == "clip"
+    assert manager._reserved_names[untitled.id] == "clip (1)"
+
+
 def test_symbols_only_title_same_url_rejected(manager):
     """
     Titles consisting purely of punctuation or symbols (e.g. ':::***???')

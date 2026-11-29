@@ -41,7 +41,7 @@ def isolated_env(tmp_path, monkeypatch, request):
     manager._wake = PassCountingEvent()
     manual_dispatch = request.node.get_closest_marker("manual_dispatch") is not None
     if not manual_dispatch and request.node.get_closest_marker("live") is None:
-        def local_download(task, report_status):
+        def local_download(task, report_status, claim_name=None):
             report_status(task, "downloading", None)
             while not task.pause_requested and not task.cancel_requested:
                 time.sleep(0.01)

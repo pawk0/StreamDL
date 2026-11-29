@@ -269,12 +269,21 @@ class DownloadCancelledError(Exception):
 # Applies a status the worker reports (see apply_worker_status); False means it was cancelled.
 StatusReporter = Callable[[DownloadTask, str, str | None], bool]
 
+# Returns a collision-free stem for the task's output in download_dir and claims it for that task.
+NameClaimer = Callable[[DownloadTask, str, str], str]
+
+
+def claim_unreserved_name(task: DownloadTask, download_dir: str, stem: str) -> str:
+    """Default NameClaimer for a task run outside a manager: only files on disk are checked."""
+    return get_unique_base(download_dir, stem)
+
 
 def execute_download(
     task: DownloadTask,
     download_dir: str | None = None,
     resolver: Callable[[str, dict[str, str] | None], tuple[str, dict[str, str]] | None] | None = None,
     report_status: StatusReporter = apply_worker_status,
+    claim_name: NameClaimer = claim_unreserved_name,
 ) -> None:
     """
     Executes a single DownloadTask using yt-dlp, handling progress tracking,
@@ -287,6 +296,11 @@ def execute_download(
     cancellation, the engine stops and reports "cancelled".
     Deleting a cancelled task's files is left to the caller, which does it once this
     function has returned, so cleanup never runs while the worker still writes.
+
+    Name Ownership:
+    The output name is picked through claim_name, which the manager answers under its lock
+    against the names other tasks have reserved as well as files on disk. Two workers that
+    resolve the same title therefore never write to the same file.
 
     Cancellation & Exception Unwinding Rationale:
     When aborting downloads via exceptions in callbacks/hooks (e.g. yt-dlp progress hooks),
@@ -496,7 +510,7 @@ def execute_download(
                             planned_stem = os.path.splitext(os.path.basename(planned_fn))[0]
                             unique_stem = (
                                 planned_stem if task.output_template
-                                else get_unique_base(download_dir, planned_stem)
+                                else claim_name(task, download_dir, planned_stem)
                             )
                             if unique_stem != planned_stem:
                                 task.title = unique_stem
