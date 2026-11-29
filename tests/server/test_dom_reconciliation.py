@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
+from jinja2 import Environment, FileSystemLoader
 from playwright.sync_api import sync_playwright
 
 INDEX_HTML_PATH = Path(__file__).resolve().parent.parent.parent / "server" / "templates" / "index.html"
@@ -520,10 +521,12 @@ def test_dashboard_settings_mapping_and_download_workflow(browser_context):
         page.locator("#btn-submit-new-provider").click()
         expect(page.locator("#modal-map-provider")).not_to_have_class("modal-backdrop open")
         assert settings["providers"][0]["patterns"] == ["*example.com*"]
+        # A blank limit inherits the global per-provider default.
+        assert settings["providers"][0]["max_concurrent"] is None
 
         # A fresh queue response supplies providers to the mapping controller.
         page.locator(".btn-map-provider").click()
-        expect(page.locator("#select-existing-provider option")).to_have_text("Example (limit: 1)")
+        expect(page.locator("#select-existing-provider option")).to_have_text("Example (default limit: 1)")
         page.keyboard.press("Escape")
         expect(page.locator("#modal-map-provider")).not_to_have_class("modal-backdrop open")
 
@@ -533,6 +536,7 @@ def test_dashboard_settings_mapping_and_download_workflow(browser_context):
         page.locator('#form-settings button[type="submit"]').click()
         expect(page.locator("#modal-settings")).not_to_have_class("modal-backdrop open")
         assert settings["download_dir"] == "updated-downloads"
+        assert settings["providers"][0]["max_concurrent"] is None
 
         page.locator('.tab-btn[data-filter="completed"]').click()
         expect(page.locator(".task-item")).to_have_count(0)
@@ -542,6 +546,62 @@ def test_dashboard_settings_mapping_and_download_workflow(browser_context):
         page.locator('#form-download button[type="submit"]').click()
         expect(page.locator("#input-url")).to_have_value("")
         assert downloads == [{"url": "https://example.com/new.mp4", "quality": "best", "format": "mp4"}]
+    finally:
+        page.close()
+
+
+def test_dashboard_download_form_uses_saved_default_quality_and_format(browser_context):
+    from playwright.sync_api import expect
+
+    page = browser_context.new_page()
+    page.add_init_script("""
+        window.EventSource = class { constructor() {} addEventListener() {} close() {} };
+        window.setInterval = () => 0;
+    """)
+    settings = {"providers": [], "max_concurrent": 3, "download_dir": "d", "default_quality": "720p", "default_format": "mkv"}
+    downloads = []
+
+    def settings_response(route):
+        if route.request.method == "POST":
+            settings.update(route.request.post_data_json)
+        route.fulfill(json={"success": True, "settings": settings})
+
+    def download_response(route):
+        downloads.append(route.request.post_data_json)
+        route.fulfill(json={"success": True})
+
+    page.route("**/*", lambda route: route.abort())
+    rendered = Environment(loader=FileSystemLoader(INDEX_HTML_PATH.parent), autoescape=True).get_template(
+        INDEX_HTML_PATH.name
+    ).render(settings=settings)
+    page.route(f"{BASE_TEST_URL}/", lambda route: route.fulfill(content_type="text/html", body=rendered))
+    page.route(f"{BASE_TEST_URL}/static/js/*.js", lambda route: route.fulfill(
+        content_type="application/javascript",
+        body=(APP_JS_PATH.parent / route.request.url.rsplit("/", 1)[-1]).read_text(encoding="utf-8")))
+    page.route(f"{BASE_TEST_URL}/api/queue", lambda route: route.fulfill(json={"tasks": [], "providers": []}))
+    page.route(f"{BASE_TEST_URL}/api/settings", settings_response)
+    page.route(f"{BASE_TEST_URL}/api/download", download_response)
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        expect(page.locator("#select-quality")).to_have_value("720p")
+        expect(page.locator("#select-format")).to_have_value("mkv")
+
+        page.locator("#input-url").fill("https://example.com/a.mp4")
+        page.locator('#form-download button[type="submit"]').click()
+        expect(page.locator("#input-url")).to_have_value("")
+        assert downloads[-1] == {"url": "https://example.com/a.mp4", "quality": "720p", "format": "mkv"}
+
+        # Saving new defaults in the settings modal updates the download form.
+        page.locator("#select-quality").select_option("best")
+        page.locator("#btn-open-settings").click()
+        # The modal opens only after its fields are filled from /api/settings.
+        expect(page.locator("#modal-settings")).to_have_class("modal-backdrop open")
+        page.locator("#setting-quality").select_option("480p")
+        page.locator("#setting-format").select_option("mp4")
+        page.locator('#form-settings button[type="submit"]').click()
+        expect(page.locator("#modal-settings")).not_to_have_class("modal-backdrop open")
+        expect(page.locator("#select-quality")).to_have_value("480p")
+        expect(page.locator("#select-format")).to_have_value("mp4")
     finally:
         page.close()
 

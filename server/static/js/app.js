@@ -8,14 +8,16 @@ function initApp() {
   const view = createTasksView();
   const queue = createQueuePoller(data => {
     view.update(data);
-    mapping.updateProviders(data.providers || []);
+    mapping.updateProviders(data.providers || [], data.max_concurrent_per_provider);
   });
-  const settings = initSettings(queue);
   const mapping = initProviderMapping(queue);
-  initDownloadActions({
+  const downloads = initDownloadActions({
     refresh: queue.refresh,
     openMapModal: mapping.open,
     setFilter: view.setFilter,
+  });
+  const settings = initSettings(queue, {
+    onSaved: saved => downloads.applyDefaults(saved, { force: true }),
   });
 
   document.addEventListener('keydown', event => {

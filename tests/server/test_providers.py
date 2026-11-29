@@ -114,33 +114,31 @@ def test_load_settings_corrupted_json(tmp_path, monkeypatch):
     corrupt_file = tmp_path / "corrupt_settings.json"
     corrupt_file.write_text("{invalid json syntax!!!", encoding="utf-8")
     monkeypatch.setenv("VIDEO_DL_SETTINGS_FILE", str(corrupt_file))
-    monkeypatch.delenv("VIDEO_DL_PORT", raising=False)
     settings = load_settings()
-    assert settings["port"] == 7921
+    assert settings["max_concurrent"] == 3
     assert "download_dir" in settings
-
-
-def test_invalid_port_env_variable(monkeypatch):
-    monkeypatch.setenv("VIDEO_DL_PORT", "not_a_number")
-    settings = load_settings()
-    assert isinstance(settings["port"], int)
 
 
 @pytest.mark.parametrize("raw_provider, expected_patterns, expected_limit", [
     (
         {"name": "StringPatterns", "patterns": "alpha.com, beta.com", "max_concurrent": "invalid"},
         ["alpha.com", "beta.com"],
-        1,
+        None,
     ),
     (
         {"name": "DefaultConcurrency", "patterns": ["gamma.com"], "max_concurrent": None},
         ["gamma.com"],
-        1,
+        None,
     ),
     (
         {"name": "RawList", "patterns": 12345},
         [],
-        1,
+        None,
+    ),
+    (
+        {"name": "Clamped", "patterns": ["delta.com"], "max_concurrent": 99},
+        ["delta.com"],
+        10,
     ),
 ])
 def test_save_settings_provider_sanitization(raw_provider, expected_patterns, expected_limit):

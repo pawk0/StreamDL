@@ -14,6 +14,7 @@ export function initProviderMapping({ refresh: fetchQueue }) {
   const btnSubmitNewProvider = document.getElementById('btn-submit-new-provider');
 
   let currentProviders = [];
+  let defaultProviderLimit = 1;
   let currentMapDomain = '';
 
   // Quick Map Provider Modal Logic
@@ -38,7 +39,10 @@ export function initProviderMapping({ refresh: fetchQueue }) {
         currentProviders.forEach(p => {
           const opt = document.createElement('option');
           opt.value = p.id;
-          opt.textContent = `${p.name} (limit: ${p.max_concurrent || 1})`;
+          const limitLabel = Number.isInteger(p.max_concurrent)
+            ? `limit: ${p.max_concurrent}`
+            : `default limit: ${defaultProviderLimit}`;
+          opt.textContent = `${p.name} (${limitLabel})`;
           selectExistingProvider.appendChild(opt);
         });
       }
@@ -53,7 +57,8 @@ export function initProviderMapping({ refresh: fetchQueue }) {
       inputNewProviderPattern.value = `*${domain}*`;
     }
     if (inputNewProviderLimit) {
-      inputNewProviderLimit.value = '1';
+      inputNewProviderLimit.value = '';
+      inputNewProviderLimit.placeholder = String(defaultProviderLimit);
     }
 
     if (modalMapProvider) {
@@ -145,7 +150,9 @@ export function initProviderMapping({ refresh: fetchQueue }) {
         ? inputNewProviderPattern.value.trim()
         : `*${currentMapDomain}*`;
       const patterns = patternVal.split(',').map(s => s.trim()).filter(Boolean);
-      const limit = inputNewProviderLimit ? (parseInt(inputNewProviderLimit.value, 10) || 1) : 1;
+      // Blank inherits the global per-provider default.
+      const parsedLimit = inputNewProviderLimit ? parseInt(inputNewProviderLimit.value, 10) : NaN;
+      const limit = Number.isNaN(parsedLimit) ? null : Math.min(10, Math.max(1, parsedLimit));
       const genId = name.toLowerCase().replace(/[^a-z0-9_-]/g, '') || ('prov_' + Date.now());
 
       try {
@@ -159,7 +166,7 @@ export function initProviderMapping({ refresh: fetchQueue }) {
           patterns.forEach(pat => {
             if (!existing.patterns.includes(pat)) existing.patterns.push(pat);
           });
-          existing.max_concurrent = limit;
+          if (limit !== null) existing.max_concurrent = limit;
         } else {
           settings.providers.push({
             id: genId,
@@ -204,6 +211,9 @@ export function initProviderMapping({ refresh: fetchQueue }) {
   return {
     open: openMapModal,
     close: closeMapModal,
-    updateProviders(providers) { currentProviders = providers; },
+    updateProviders(providers, defaultLimit) {
+      currentProviders = providers;
+      if (Number.isInteger(defaultLimit)) defaultProviderLimit = defaultLimit;
+    },
   };
 }

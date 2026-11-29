@@ -20,6 +20,7 @@ from starlette.types import Scope
 from server.config import (
     ALLOWED_HOSTS,
     DEFAULT_ALLOWED_ORIGIN_PATTERNS,
+    SERVER_PORT,
     load_settings,
     min_free_space_bytes,
     save_settings,
@@ -161,12 +162,13 @@ def queue_download(body: DownloadRequest, manager: Manager):
         key.lower() == "referer" and value for key, value in headers.items()
     ):
         headers["Referer"] = body.referer
+    settings = load_settings()
     try:
         task = manager.add_task(
             url=body.url,
             title=body.title,
-            quality=body.quality,
-            fmt=body.format,
+            quality=body.quality or settings["default_quality"],
+            fmt=body.format or settings["default_format"],
             headers=headers,
             provider_name=body.provider,
         )
@@ -527,11 +529,8 @@ def configure_logging() -> None:
     logging.getLogger("video_dl").setLevel(logging.DEBUG if debug else logging.INFO)
 
 
-def run_server(port: int | None = None):
+def run_server(port: int = SERVER_PORT):
     configure_logging()
-    settings = load_settings()
-    if port is None:
-        port = settings.get("port", 7921)
     print(f"StreamDL: http://localhost:{port}")
     config = uvicorn.Config(
         app,

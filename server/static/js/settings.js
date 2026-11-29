@@ -1,7 +1,7 @@
 import { apiError } from './ui.js';
 import { escapeHtml, showToast } from './ui.js';
 
-export function initSettings({ refresh: fetchQueue }) {
+export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
   // Settings Modal Elements
   const modalSettings = document.getElementById('modal-settings');
   const btnOpenSettings = document.getElementById('btn-open-settings');
@@ -26,6 +26,8 @@ export function initSettings({ refresh: fetchQueue }) {
     const card = document.createElement('div');
     card.className = 'provider-card';
     const patternsStr = Array.isArray(p.patterns) ? p.patterns.join(', ') : (p.patterns || '');
+    const limit = Number.isInteger(p.max_concurrent) ? p.max_concurrent : '';
+    const defaultLimit = settingProviderConcurrency ? settingProviderConcurrency.value : '1';
     const fragments = Number.isInteger(p.max_fragments) ? p.max_fragments : '';
     const defaultFragments = settingFragmentConcurrency ? settingFragmentConcurrency.value : '1';
     card.innerHTML = `
@@ -36,7 +38,8 @@ export function initSettings({ refresh: fetchQueue }) {
         </div>
         <div class="provider-field limit-field">
           <span class="provider-field-label">Max Limit</span>
-          <input type="number" class="provider-limit-input" min="1" max="10" value="${p.max_concurrent || 1}">
+          <input type="number" class="provider-limit-input" min="1" max="10" value="${limit}"
+            placeholder="${escapeHtml(defaultLimit)}" title="Simultaneous downloads for this provider. Leave blank to use the global per-provider default.">
         </div>
         <div class="provider-field limit-field">
           <span class="provider-field-label">Fragments</span>
@@ -124,6 +127,9 @@ export function initSettings({ refresh: fetchQueue }) {
   if (settingProviderConcurrency) {
     settingProviderConcurrency.addEventListener('input', () => {
       valProviderConcurrency.textContent = settingProviderConcurrency.value;
+      providersList.querySelectorAll('.provider-limit-input').forEach(input => {
+        input.placeholder = settingProviderConcurrency.value;
+      });
     });
   }
 
@@ -145,7 +151,7 @@ export function initSettings({ refresh: fetchQueue }) {
     providerCards.forEach(card => {
       const name = card.querySelector('.provider-name-input').value.trim();
       const patternsRaw = card.querySelector('.provider-patterns-input').value.trim();
-      const limit = parseInt(card.querySelector('.provider-limit-input').value, 10) || 1;
+      const limit = parseInt(card.querySelector('.provider-limit-input').value, 10);
       const fragmentsInput = card.querySelector('.provider-fragments-input');
       const fragments = fragmentsInput ? parseInt(fragmentsInput.value, 10) : NaN;
       if (name) {
@@ -154,7 +160,7 @@ export function initSettings({ refresh: fetchQueue }) {
           id: name.toLowerCase().replace(/[^a-z0-9_-]/g, ''),
           name: name,
           patterns: patterns,
-          max_concurrent: limit,
+          max_concurrent: Number.isNaN(limit) ? null : Math.min(10, Math.max(1, limit)),
           max_fragments: Number.isNaN(fragments) ? null : Math.min(16, Math.max(1, fragments))
         });
       }
@@ -184,6 +190,7 @@ export function initSettings({ refresh: fetchQueue }) {
       const data = await res.json();
       if (data.success) {
         showToast('Settings saved successfully!', 'success');
+        if (onSaved) onSaved(data.settings);
         closeModal();
         fetchQueue();
       } else {

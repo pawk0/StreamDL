@@ -1,0 +1,206 @@
+"""settings.json can be hand-edited, so load_settings must repair what the API would reject."""
+
+import json
+import re
+import time
+import typing
+from pathlib import Path
+
+import pytest
+
+from server.config import (
+    DEFAULT_DOWNLOAD_DIR,
+    MAX_CONCURRENT,
+    VALID_FORMATS,
+    VALID_QUALITIES,
+    clear_settings_cache,
+    load_settings,
+    match_provider,
+    save_settings,
+)
+from server.models import MediaFormat, Quality
+
+TEMPLATE = Path(__file__).resolve().parents[2] / "server" / "templates" / "index.html"
+
+
+def write_settings(isolated_env, data) -> None:
+    isolated_env["settings_file"].write_text(json.dumps(data), encoding="utf-8")
+    clear_settings_cache()
+
+
+def with_download_dir(isolated_env, **fields) -> dict:
+    return {"download_dir": str(isolated_env["download_dir"]), **fields}
+
+
+@pytest.mark.parametrize(
+    "key, raw, expected",
+    [
+        ("max_concurrent", 0, 1),
+        ("max_concurrent", 50, MAX_CONCURRENT),
+        ("max_concurrent", "4", 4),
+        ("max_concurrent", "many", 3),
+        ("max_concurrent", True, 3),
+        ("max_concurrent_per_provider", "x", 1),
+        ("max_concurrent_per_provider", -2, 1),
+        ("default_quality", "4k", "best"),
+        ("default_format", "exe", "mp4"),
+        ("default_format", "mkv", "mkv"),
+    ],
+)
+def test_load_repairs_hand_edited_values(isolated_env, key, raw, expected):
+    write_settings(isolated_env, with_download_dir(isolated_env, **{key: raw}))
+    assert load_settings()[key] == expected
+
+
+@pytest.mark.parametrize("download_dir", ["", "   ", 42, None])
+def test_load_repairs_invalid_download_dir(isolated_env, download_dir):
+    write_settings(isolated_env, {"download_dir": download_dir})
+    assert load_settings()["download_dir"] == DEFAULT_DOWNLOAD_DIR
+
+
+@pytest.mark.parametrize("content", ["[1, 2]", '"text"', "42", "null"])
+def test_non_object_settings_file_falls_back_to_defaults(isolated_env, content):
+    isolated_env["settings_file"].write_text(content, encoding="utf-8")
+    clear_settings_cache()
+    settings = load_settings()
+    assert settings["max_concurrent"] == 3
+    assert settings["default_format"] == "mp4"
+
+
+def test_load_normalizes_hand_edited_providers(isolated_env):
+    write_settings(
+        isolated_env,
+        with_download_dir(
+            isolated_env,
+            providers=[
+                "not-a-provider",
+                {"patterns": ["*nameless.com*"]},
+                {"name": " Example ", "patterns": "*example.com*, *ex-cdn.net*", "max_concurrent": 99},
+            ],
+        ),
+    )
+    providers = load_settings()["providers"]
+
+    assert len(providers) == 1
+    assert providers[0]["id"] == "example"
+    assert providers[0]["name"] == "Example"
+    assert providers[0]["patterns"] == ["*example.com*", "*ex-cdn.net*"]
+    assert providers[0]["max_concurrent"] == MAX_CONCURRENT
+    assert match_provider("https://media.ex-cdn.net/a.m3u8") == ("example", "Example", MAX_CONCURRENT)
+
+
+def test_legacy_port_key_is_dropped(isolated_env):
+    """The port is the SERVER_PORT constant; a saved value is ignored and removed on the next save."""
+    write_settings(isolated_env, with_download_dir(isolated_env, port=8100))
+
+    assert "port" not in load_settings()
+    save_settings({"max_concurrent": 4})
+    on_disk = json.loads(isolated_env["settings_file"].read_text(encoding="utf-8"))
+
+    assert "port" not in on_disk
+    assert on_disk["max_concurrent"] == 4
+
+
+def test_settings_api_ignores_port(client):
+    res = client.post("/api/settings", json={"port": 8100, "max_concurrent": 4})
+    assert res.status_code == 200
+    assert "port" not in res.json()["settings"]
+    assert "port" not in load_settings()
+
+
+@pytest.mark.parametrize("raw_limit", [None, "", "many"])
+def test_provider_without_limit_follows_global_default(isolated_env, raw_limit):
+    provider = {"name": "Example", "patterns": ["*example.com*"], "max_concurrent": raw_limit}
+    saved = save_settings({"max_concurrent_per_provider": 2, "providers": [provider]})
+    assert saved["providers"][0]["max_concurrent"] is None
+    assert match_provider("https://cdn.example.com/a.m3u8")[2] == 2
+
+    save_settings({"max_concurrent_per_provider": 4})
+    assert load_settings()["providers"][0]["max_concurrent"] is None
+    assert match_provider("https://cdn.example.com/a.m3u8")[2] == 4
+
+
+def test_provider_with_explicit_limit_keeps_it(isolated_env):
+    save_settings({"max_concurrent_per_provider": 2, "providers": [{"name": "Example", "patterns": ["*example.com*"], "max_concurrent": 1}]})
+    save_settings({"max_concurrent_per_provider": 4})
+    assert match_provider("https://cdn.example.com/a.m3u8")[2] == 1
+
+
+def test_dispatcher_applies_global_default_to_provider_without_limit(manager):
+    save_settings({
+        "max_concurrent": 10,
+        "max_concurrent_per_provider": 2,
+        "providers": [{"name": "Example", "patterns": ["*example.com*"]}],
+    })
+    tasks = [manager.add_task(f"https://cdn.example.com/{i}.m3u8") for i in range(4)]
+
+    def statuses():
+        return [manager.get_task(t.id)["status"] for t in tasks]
+
+    deadline = time.monotonic() + 3
+    while statuses().count("downloading") < 2 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    time.sleep(0.6)  # one more dispatcher pass must not start a third task
+    assert statuses().count("downloading") == 2
+    assert statuses().count("queued") == 2
+
+    save_settings({"max_concurrent_per_provider": 3})
+    deadline = time.monotonic() + 3
+    while statuses().count("downloading") < 3 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert statuses().count("downloading") == 3
+
+    for t in tasks:
+        manager.cancel_task(t.id)
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [{"default_quality": "4k"}, {"default_format": "exe"}, {"max_concurrent": True}],
+)
+def test_save_skips_invalid_direct_values(isolated_env, patch):
+    before = load_settings()
+    after = save_settings(patch)
+    key = next(iter(patch))
+    assert after[key] == before[key]
+
+
+def test_settings_endpoint_survives_hand_edited_file(client, isolated_env):
+    write_settings(
+        isolated_env,
+        with_download_dir(isolated_env, max_concurrent="x", providers=[1, {"name": "P", "patterns": "p.com"}]),
+    )
+    res = client.get("/api/settings")
+    assert res.status_code == 200
+    settings = res.json()["settings"]
+    assert settings["max_concurrent"] == 3
+    assert settings["providers"][0]["patterns"] == ["p.com"]
+
+
+def test_download_uses_default_quality_and_format(client, isolated_env):
+    save_settings({"default_quality": "720p", "default_format": "mkv"})
+
+    defaulted = client.post("/api/download", json={"url": "https://media.example.com/a.m3u8", "title": "Defaulted"})
+    explicit = client.post(
+        "/api/download",
+        json={"url": "https://media.example.com/b.m3u8", "title": "Explicit", "quality": "best", "format": "mp4"},
+    )
+
+    assert defaulted.status_code == 200
+    assert defaulted.json()["task"]["quality"] == "720p"
+    assert defaulted.json()["task"]["format"] == "mkv"
+    assert explicit.json()["task"]["quality"] == "best"
+    assert explicit.json()["task"]["format"] == "mp4"
+
+
+def test_model_literals_match_config_choices():
+    assert typing.get_args(Quality) == VALID_QUALITIES
+    assert typing.get_args(MediaFormat) == VALID_FORMATS
+
+
+@pytest.mark.parametrize("input_id", ["setting-concurrency", "setting-provider-concurrency"])
+def test_dashboard_concurrency_sliders_match_server_limit(input_id):
+    html = TEMPLATE.read_text(encoding="utf-8")
+    match = re.search(rf'<input[^>]*id="{input_id}"[^>]*>', html)
+    assert match, input_id
+    assert f'max="{MAX_CONCURRENT}"' in match.group(0)

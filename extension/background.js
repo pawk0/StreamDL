@@ -345,7 +345,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 // Send download command to local Flask server
-async function sendDownloadRequest({ url, title, referer, headers: customHeaders, provider, quality = "best", format = "mp4" }) {
+// quality/format left undefined are dropped by JSON.stringify, so the server applies its defaults.
+async function sendDownloadRequest({ url, title, referer, headers: customHeaders, provider, quality, format }) {
   const serverUrl = await getServerUrl();
   const headers = { ...(customHeaders || {}) };
   if (referer && !headers["Referer"] && !headers["referer"]) {

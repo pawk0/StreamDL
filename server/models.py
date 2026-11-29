@@ -6,13 +6,19 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from server.config import (
     DEFAULT_CONCURRENT_FRAGMENTS,
+    DEFAULT_MAX_CONCURRENT,
+    DEFAULT_MAX_CONCURRENT_PER_PROVIDER,
+    DEFAULT_MIN_FREE_SPACE_MB,
+    MAX_CONCURRENT,
     MAX_CONCURRENT_FRAGMENTS,
     MAX_FREE_SPACE_MB,
+    MIN_CONCURRENT,
     MIN_CONCURRENT_FRAGMENTS,
     MIN_FREE_SPACE_MB,
 )
 from server.utils import is_valid_http_url
 
+# Keep in sync with VALID_QUALITIES and VALID_FORMATS in server/config.py.
 Quality = Literal["best", "1080p", "720p", "480p", "audio"]
 MediaFormat = Literal["mp4", "mkv", "mp3"]
 
@@ -33,8 +39,9 @@ class DownloadRequest(BaseModel):
     )
     url: str
     title: str | None = None
-    quality: Quality = "best"
-    format: MediaFormat = "mp4"
+    # Omitted values fall back to the default_quality / default_format settings.
+    quality: Quality | None = None
+    format: MediaFormat | None = None
     headers: dict[str, str] | None = None
     referer: str | None = None
     provider: str | None = None
@@ -61,7 +68,8 @@ class Provider(BaseModel):
     id: str = ""
     name: str
     patterns: str | list[str] = Field(default_factory=list)
-    max_concurrent: int | None = Field(default=None, ge=1, le=10)
+    # Simultaneous downloads for this provider; None inherits max_concurrent_per_provider.
+    max_concurrent: int | None = Field(default=None, ge=MIN_CONCURRENT, le=MAX_CONCURRENT)
     # Parallel fragment requests for this provider; None inherits concurrent_fragment_downloads.
     max_fragments: int | None = Field(default=None, ge=MIN_CONCURRENT_FRAGMENTS, le=MAX_CONCURRENT_FRAGMENTS)
 
@@ -79,11 +87,12 @@ class SettingsPatch(BaseModel):
         return value.strip()
 
     download_dir: str = Field(default="", min_length=1)
-    max_concurrent: int = Field(default=3, ge=1, le=10)
-    max_concurrent_per_provider: int = Field(default=1, ge=1, le=10)
+    max_concurrent: int = Field(default=DEFAULT_MAX_CONCURRENT, ge=MIN_CONCURRENT, le=MAX_CONCURRENT)
+    max_concurrent_per_provider: int = Field(
+        default=DEFAULT_MAX_CONCURRENT_PER_PROVIDER, ge=MIN_CONCURRENT, le=MAX_CONCURRENT
+    )
     default_quality: Quality = "best"
     default_format: MediaFormat = "mp4"
-    port: int = Field(default=7921, ge=1, le=65535)
     providers: list[Provider] = Field(default_factory=list)
     tls_mode: Literal["auto", "strict", "permissive"] = "auto"
     concurrent_fragment_downloads: int = Field(
@@ -92,7 +101,7 @@ class SettingsPatch(BaseModel):
         le=MAX_CONCURRENT_FRAGMENTS,
     )
     # Free space (MB) every download must leave in the download folder; 0 disables the reserve.
-    min_free_space_mb: int = Field(default=500, ge=MIN_FREE_SPACE_MB, le=MAX_FREE_SPACE_MB)
+    min_free_space_mb: int = Field(default=DEFAULT_MIN_FREE_SPACE_MB, ge=MIN_FREE_SPACE_MB, le=MAX_FREE_SPACE_MB)
     tls_verify: bool = True
     check_certificate: bool = True
 
@@ -145,7 +154,6 @@ class SettingsResponse(BaseModel):
     max_concurrent_per_provider: int
     default_quality: str
     default_format: str
-    port: int
     providers: list[ProviderResponse]
     tls_mode: str
     concurrent_fragment_downloads: int

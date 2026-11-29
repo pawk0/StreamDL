@@ -116,7 +116,7 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>
           Add Download
         </h2>
-        <form id="form-download" class="download-form">
+        <form id="form-download" class="download-form" data-default-quality="{{ settings.default_quality }}" data-default-format="{{ settings.default_format }}">
           <div class="input-row">
             <div class="input-group flex-grow">
               <input 
@@ -206,7 +206,7 @@
                 <span>Default Max Concurrent per Provider</span>
                 <span class="range-val-badge" id="val-provider-concurrency">1</span>
               </label>
-              <input type="range" id="setting-provider-concurrency" min="1" max="5" step="1" value="1">
+              <input type="range" id="setting-provider-concurrency" min="1" max="10" step="1" value="1">
               <small class="form-hint">Fallback simultaneous limit for any individual provider/CDN to prevent rate-limiting.</small>
             </div>
 
@@ -334,7 +334,7 @@
               </div>
               <div class="form-group limit-field-sm">
                 <label for="input-new-provider-limit">Max Limit</label>
-                <input type="number" id="input-new-provider-limit" min="1" max="10" value="1">
+                <input type="number" id="input-new-provider-limit" min="1" max="10" placeholder="1" title="Leave blank to use the global per-provider default.">
               </div>
             </div>
             <button type="button" class="btn btn-primary btn-full" id="btn-submit-new-provider">Create Provider</button>

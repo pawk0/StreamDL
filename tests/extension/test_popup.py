@@ -65,14 +65,14 @@ def browser():
         browser.close()
 
 
-def open_popup(browser, providers):
+def open_popup(browser, providers, settings=None):
     page = browser.new_page()
     config = {"streams": STREAMS, "serverUrl": SERVER_URL, "providers": providers}
     page.add_init_script(MOCK_CHROME_JS % json.dumps(config))
     page.route(f"{SERVER_URL}/api/status", lambda route: route.fulfill(json={"active_count": 0}))
     page.route(
         f"{SERVER_URL}/api/settings",
-        lambda route: route.fulfill(json={"settings": {"providers": providers}}),
+        lambda route: route.fulfill(json={"settings": {"providers": providers, **(settings or {})}}),
     )
     page.goto(POPUP_HTML.as_uri())
     page.wait_for_function("document.getElementById('select-stream-choice').options.length === 2")
@@ -97,5 +97,20 @@ def test_download_keeps_selected_stream(browser, providers):
         assert payload["headers"]["User-Agent"] == "CapturedUA"
         assert page.input_value("#select-stream-choice") == chosen
         assert page.text_content("#stream-url-text") == chosen
+    finally:
+        page.close()
+
+
+def test_popup_preselects_server_default_quality_and_format(browser):
+    page = open_popup(browser, [], {"default_quality": "720p", "default_format": "mkv"})
+    try:
+        page.wait_for_function("document.getElementById('select-quality').value === '720p'")
+        assert page.input_value("#select-format") == "mkv"
+
+        page.click("#btn-download-stream")
+        page.wait_for_function("window.__sentDownloads.length === 1")
+        payload = page.evaluate("window.__sentDownloads[0]")
+        assert payload["quality"] == "720p"
+        assert payload["format"] == "mkv"
     finally:
         page.close()
