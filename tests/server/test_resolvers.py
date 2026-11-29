@@ -382,6 +382,41 @@ def test_resolve_doodstream_timeout_error(monkeypatch, caplog):
         assert any("timeout" in record.message.lower() for record in caplog.records)
 
 
+@pytest.mark.parametrize("fail_pass_fetch", [False, True], ids=["resolved", "pass-url-error"])
+def test_resolve_doodstream_logs_no_tokens(monkeypatch, caplog, fail_pass_fetch):
+    """Logs name the page without its query and never the pass_md5 path or stream token."""
+    def mock_urlopen(req, timeout=12):
+        if "/pass_md5/" in req.full_url:
+            if fail_pass_fetch:
+                raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, None)  # pyrefly: ignore [bad-argument-type] - mock HTTPError
+            body = b"https://stream.dood.to/video/"
+        else:
+            body = b'<script src="/pass_md5/PASSTOKEN"></script><script>var token="STREAMTOKEN";</script>'
+
+        class MockResp:
+            def read(self):
+                return body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
+        return MockResp()
+
+    monkeypatch.setattr("urllib.request.urlopen", mock_urlopen)
+
+    with caplog.at_level(logging.INFO, logger="video_dl.resolvers"):
+        res = resolve_doodstream("https://dood.to/e/abc123?sig=QUERYTOKEN")
+
+    assert (res is None) == fail_pass_fetch
+    logged = "\n".join(record.getMessage() for record in caplog.records)
+    assert "https://dood.to/e/abc123" in logged
+    for secret in ("QUERYTOKEN", "PASSTOKEN", "STREAMTOKEN"):
+        assert secret not in logged
+
+
 def test_resolve_doodstream_missing_pass_md5(monkeypatch, caplog):
     def mock_urlopen(req, timeout=12):
         class MockResp:
