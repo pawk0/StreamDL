@@ -18,6 +18,7 @@ from fastapi.templating import Jinja2Templates
 from server.config import (
     ALLOWED_HOSTS,
     DEFAULT_ALLOWED_ORIGIN_PATTERNS,
+    SERVER_PORT,
     load_settings,
     min_free_space_bytes,
     save_settings,
@@ -505,11 +506,8 @@ def configure_logging() -> None:
     logging.getLogger("video_dl").setLevel(logging.DEBUG if debug else logging.INFO)
 
 
-def run_server(port: int | None = None):
+def run_server(port: int = SERVER_PORT):
     configure_logging()
-    settings = load_settings()
-    if port is None:
-        port = settings["port"]
     print(f"StreamDL: http://localhost:{port}")
     config = uvicorn.Config(
         app,

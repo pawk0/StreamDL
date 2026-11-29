@@ -63,7 +63,7 @@ def test_provider_list_repopulation_after_clearance():
 def test_settings_caching_and_external_invalidation(tmp_path, monkeypatch):
     """Verify that load_settings caches in memory and invalidates when file mtime changes."""
     test_file = tmp_path / "cache_test_settings.json"
-    data = {"download_dir": str(tmp_path), "port": 17921, "max_concurrent": 4}
+    data = {"download_dir": str(tmp_path), "max_concurrent": 4}
     test_file.write_text(json.dumps(data), encoding="utf-8")
 
     monkeypatch.setenv("VIDEO_DL_SETTINGS_FILE", str(test_file))
@@ -161,11 +161,10 @@ def test_logging_used_instead_of_print(tmp_path, monkeypatch, caplog):
     corrupt_file = tmp_path / "broken_settings.json"
     corrupt_file.write_text("invalid json{{", encoding="utf-8")
     monkeypatch.setenv("VIDEO_DL_SETTINGS_FILE", str(corrupt_file))
-    monkeypatch.delenv("VIDEO_DL_PORT", raising=False)
     clear_settings_cache()
 
     with caplog.at_level(logging.ERROR, logger="video_dl.config"):
         settings = load_settings()
-        assert settings["port"] == 7921
+        assert settings["max_concurrent"] == 3
 
     assert any("Error loading settings" in record.message for record in caplog.records)

@@ -8,7 +8,7 @@ function initApp() {
   const view = createTasksView();
   const queue = createQueuePoller(data => {
     view.update(data);
-    mapping.updateProviders(data.providers || []);
+    mapping.updateProviders(data.providers || [], data.max_concurrent_per_provider);
   });
   const settings = initSettings(queue);
   const mapping = initProviderMapping(queue);

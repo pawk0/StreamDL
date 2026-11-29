@@ -79,8 +79,6 @@ def test_download_accepts_http_urls(client, manager, url, stored):
         ("max_concurrent_per_provider", 11),
         ("concurrent_fragment_downloads", 0),
         ("concurrent_fragment_downloads", 17),
-        ("port", 0),
-        ("port", 65536),
         ("tls_mode", "off"),
         ("default_quality", "4k"),
         ("default_format", "exe"),
@@ -98,8 +96,6 @@ def test_settings_validation(client, field, value):
         ("max_concurrent", 10),
         ("concurrent_fragment_downloads", 1),
         ("concurrent_fragment_downloads", 16),
-        ("port", 1),
-        ("port", 65535),
         ("tls_mode", "strict"),
         ("tls_mode", "auto"),
         ("tls_mode", "permissive"),
@@ -123,7 +119,7 @@ def test_provider_patterns_and_partial_settings(client, patterns):
     settings = response.json()["settings"]
     assert settings["providers"][0]["patterns"] == ["*.example.com", "*.example.org"]
     assert settings["download_dir"] == before["download_dir"]
-    assert settings["port"] == before["port"]
+    assert settings["max_concurrent"] == before["max_concurrent"]
 
 
 @pytest.mark.parametrize("alias", ["tls_verify", "check_certificate"])

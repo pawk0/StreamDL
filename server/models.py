@@ -9,15 +9,12 @@ from server.config import (
     DEFAULT_MAX_CONCURRENT,
     DEFAULT_MAX_CONCURRENT_PER_PROVIDER,
     DEFAULT_MIN_FREE_SPACE_MB,
-    DEFAULT_PORT,
     MAX_CONCURRENT,
     MAX_CONCURRENT_FRAGMENTS,
     MAX_FREE_SPACE_MB,
-    MAX_PORT,
     MIN_CONCURRENT,
     MIN_CONCURRENT_FRAGMENTS,
     MIN_FREE_SPACE_MB,
-    MIN_PORT,
 )
 from server.utils import is_valid_http_url
 
@@ -71,6 +68,7 @@ class Provider(BaseModel):
     id: str = ""
     name: str
     patterns: str | list[str] = Field(default_factory=list)
+    # Simultaneous downloads for this provider; None inherits max_concurrent_per_provider.
     max_concurrent: int | None = Field(default=None, ge=MIN_CONCURRENT, le=MAX_CONCURRENT)
     # Parallel fragment requests for this provider; None inherits concurrent_fragment_downloads.
     max_fragments: int | None = Field(default=None, ge=MIN_CONCURRENT_FRAGMENTS, le=MAX_CONCURRENT_FRAGMENTS)
@@ -95,7 +93,6 @@ class SettingsPatch(BaseModel):
     )
     default_quality: Quality = "best"
     default_format: MediaFormat = "mp4"
-    port: int = Field(default=DEFAULT_PORT, ge=MIN_PORT, le=MAX_PORT)
     providers: list[Provider] = Field(default_factory=list)
     tls_mode: Literal["auto", "strict", "permissive"] = "auto"
     concurrent_fragment_downloads: int = Field(
@@ -157,7 +154,6 @@ class SettingsResponse(BaseModel):
     max_concurrent_per_provider: int
     default_quality: str
     default_format: str
-    port: int
     providers: list[ProviderResponse]
     tls_mode: str
     concurrent_fragment_downloads: int

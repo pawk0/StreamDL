@@ -520,10 +520,12 @@ def test_dashboard_settings_mapping_and_download_workflow(browser_context):
         page.locator("#btn-submit-new-provider").click()
         expect(page.locator("#modal-map-provider")).not_to_have_class("modal-backdrop open")
         assert settings["providers"][0]["patterns"] == ["*example.com*"]
+        # A blank limit inherits the global per-provider default.
+        assert settings["providers"][0]["max_concurrent"] is None
 
         # A fresh queue response supplies providers to the mapping controller.
         page.locator(".btn-map-provider").click()
-        expect(page.locator("#select-existing-provider option")).to_have_text("Example (limit: 1)")
+        expect(page.locator("#select-existing-provider option")).to_have_text("Example (default limit: 1)")
         page.keyboard.press("Escape")
         expect(page.locator("#modal-map-provider")).not_to_have_class("modal-backdrop open")
 
@@ -533,6 +535,7 @@ def test_dashboard_settings_mapping_and_download_workflow(browser_context):
         page.locator('#form-settings button[type="submit"]').click()
         expect(page.locator("#modal-settings")).not_to_have_class("modal-backdrop open")
         assert settings["download_dir"] == "updated-downloads"
+        assert settings["providers"][0]["max_concurrent"] is None
 
         page.locator('.tab-btn[data-filter="completed"]').click()
         expect(page.locator(".task-item")).to_have_count(0)

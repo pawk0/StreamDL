@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 import typing
 from pathlib import Path
 
@@ -9,7 +10,6 @@ import pytest
 
 from server.config import (
     DEFAULT_DOWNLOAD_DIR,
-    DEFAULT_PORT,
     MAX_CONCURRENT,
     VALID_FORMATS,
     VALID_QUALITIES,
@@ -52,20 +52,6 @@ def test_load_repairs_hand_edited_values(isolated_env, key, raw, expected):
     assert load_settings()[key] == expected
 
 
-@pytest.mark.parametrize("raw", ["abc", 0, 70000, None])
-def test_load_repairs_invalid_stored_port(isolated_env, monkeypatch, raw):
-    monkeypatch.delenv("VIDEO_DL_PORT")
-    write_settings(isolated_env, with_download_dir(isolated_env, port=raw))
-    assert load_settings()["port"] == DEFAULT_PORT
-
-
-@pytest.mark.parametrize("raw_env", ["not_a_number", "0", "99999"])
-def test_invalid_port_env_is_ignored(isolated_env, monkeypatch, raw_env):
-    monkeypatch.setenv("VIDEO_DL_PORT", raw_env)
-    write_settings(isolated_env, with_download_dir(isolated_env, port=8100))
-    assert load_settings()["port"] == 8100
-
-
 @pytest.mark.parametrize("download_dir", ["", "   ", 42, None])
 def test_load_repairs_invalid_download_dir(isolated_env, download_dir):
     write_settings(isolated_env, {"download_dir": download_dir})
@@ -73,13 +59,12 @@ def test_load_repairs_invalid_download_dir(isolated_env, download_dir):
 
 
 @pytest.mark.parametrize("content", ["[1, 2]", '"text"', "42", "null"])
-def test_non_object_settings_file_falls_back_to_defaults(isolated_env, monkeypatch, content):
-    monkeypatch.delenv("VIDEO_DL_PORT")
+def test_non_object_settings_file_falls_back_to_defaults(isolated_env, content):
     isolated_env["settings_file"].write_text(content, encoding="utf-8")
     clear_settings_cache()
     settings = load_settings()
-    assert settings["port"] == DEFAULT_PORT
     assert settings["max_concurrent"] == 3
+    assert settings["default_format"] == "mp4"
 
 
 def test_load_normalizes_hand_edited_providers(isolated_env):
@@ -104,32 +89,74 @@ def test_load_normalizes_hand_edited_providers(isolated_env):
     assert match_provider("https://media.ex-cdn.net/a.m3u8") == ("example", "Example", MAX_CONCURRENT)
 
 
-def test_save_does_not_persist_port_env_override(isolated_env):
-    """The fixture sets VIDEO_DL_PORT=17921; saving another field must keep the file's port."""
+def test_legacy_port_key_is_dropped(isolated_env):
+    """The port is the SERVER_PORT constant; a saved value is ignored and removed on the next save."""
     write_settings(isolated_env, with_download_dir(isolated_env, port=8100))
 
-    returned = save_settings({"max_concurrent": 4})
+    assert "port" not in load_settings()
+    save_settings({"max_concurrent": 4})
     on_disk = json.loads(isolated_env["settings_file"].read_text(encoding="utf-8"))
 
-    assert returned["port"] == isolated_env["port"]
-    assert on_disk["port"] == 8100
+    assert "port" not in on_disk
     assert on_disk["max_concurrent"] == 4
 
 
-def test_save_persists_explicit_port_while_env_override_wins(isolated_env):
-    write_settings(isolated_env, with_download_dir(isolated_env, port=8100))
+def test_settings_api_ignores_port(client):
+    res = client.post("/api/settings", json={"port": 8100, "max_concurrent": 4})
+    assert res.status_code == 200
+    assert "port" not in res.json()["settings"]
+    assert "port" not in load_settings()
 
-    returned = save_settings({"port": 8200})
-    on_disk = json.loads(isolated_env["settings_file"].read_text(encoding="utf-8"))
 
-    assert on_disk["port"] == 8200
-    assert returned["port"] == isolated_env["port"]
-    assert load_settings()["port"] == isolated_env["port"]
+@pytest.mark.parametrize("raw_limit", [None, "", "many"])
+def test_provider_without_limit_follows_global_default(isolated_env, raw_limit):
+    provider = {"name": "Example", "patterns": ["*example.com*"], "max_concurrent": raw_limit}
+    saved = save_settings({"max_concurrent_per_provider": 2, "providers": [provider]})
+    assert saved["providers"][0]["max_concurrent"] is None
+    assert match_provider("https://cdn.example.com/a.m3u8")[2] == 2
+
+    save_settings({"max_concurrent_per_provider": 4})
+    assert load_settings()["providers"][0]["max_concurrent"] is None
+    assert match_provider("https://cdn.example.com/a.m3u8")[2] == 4
+
+
+def test_provider_with_explicit_limit_keeps_it(isolated_env):
+    save_settings({"max_concurrent_per_provider": 2, "providers": [{"name": "Example", "patterns": ["*example.com*"], "max_concurrent": 1}]})
+    save_settings({"max_concurrent_per_provider": 4})
+    assert match_provider("https://cdn.example.com/a.m3u8")[2] == 1
+
+
+def test_dispatcher_applies_global_default_to_provider_without_limit(manager):
+    save_settings({
+        "max_concurrent": 10,
+        "max_concurrent_per_provider": 2,
+        "providers": [{"name": "Example", "patterns": ["*example.com*"]}],
+    })
+    tasks = [manager.add_task(f"https://cdn.example.com/{i}.m3u8") for i in range(4)]
+
+    def statuses():
+        return [manager.get_task(t.id)["status"] for t in tasks]
+
+    deadline = time.monotonic() + 3
+    while statuses().count("downloading") < 2 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    time.sleep(0.6)  # one more dispatcher pass must not start a third task
+    assert statuses().count("downloading") == 2
+    assert statuses().count("queued") == 2
+
+    save_settings({"max_concurrent_per_provider": 3})
+    deadline = time.monotonic() + 3
+    while statuses().count("downloading") < 3 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert statuses().count("downloading") == 3
+
+    for t in tasks:
+        manager.cancel_task(t.id)
 
 
 @pytest.mark.parametrize(
     "patch",
-    [{"default_quality": "4k"}, {"default_format": "exe"}, {"port": "abc"}, {"max_concurrent": True}],
+    [{"default_quality": "4k"}, {"default_format": "exe"}, {"max_concurrent": True}],
 )
 def test_save_skips_invalid_direct_values(isolated_env, patch):
     before = load_settings()
@@ -141,7 +168,7 @@ def test_save_skips_invalid_direct_values(isolated_env, patch):
 def test_settings_endpoint_survives_hand_edited_file(client, isolated_env):
     write_settings(
         isolated_env,
-        with_download_dir(isolated_env, port="abc", max_concurrent="x", providers=[1, {"name": "P", "patterns": "p.com"}]),
+        with_download_dir(isolated_env, max_concurrent="x", providers=[1, {"name": "P", "patterns": "p.com"}]),
     )
     res = client.get("/api/settings")
     assert res.status_code == 200

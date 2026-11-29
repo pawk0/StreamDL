@@ -15,21 +15,15 @@ _settings_lock = threading.RLock()
 _cached_settings: dict | None = None
 _cached_path: Path | None = None
 _cached_mtime: float | None = None
-_cached_port_env: str | None = None
-# The port saved in settings.json, before any VIDEO_DL_PORT override, so a save keeps
-# a temporary override out of the file.
-_cached_stored_port: int | None = None
 
 
 def clear_settings_cache() -> None:
     """Clears in-memory settings cache, forcing the next load_settings() to read from disk."""
-    global _cached_settings, _cached_path, _cached_mtime, _cached_port_env, _cached_stored_port
+    global _cached_settings, _cached_path, _cached_mtime
     with _settings_lock:
         _cached_settings = None
         _cached_path = None
         _cached_mtime = None
-        _cached_port_env = None
-        _cached_stored_port = None
 
 
 def get_settings_file() -> Path:
@@ -69,6 +63,10 @@ DEFAULT_ALLOWED_ORIGIN_PATTERNS: list[str] = [
     r"^extension://.*",
 ]
 
+# Fixed server port. The browser extension's default server URL and host_permissions
+# (extension/utils.js, extension/manifest.json) use the same port.
+SERVER_PORT = 7921
+
 # The server binds to loopback only; rejecting any other Host header blocks
 # DNS-rebinding pages from gaining same-origin access to the API.
 ALLOWED_HOSTS: tuple[str, ...] = ("localhost", "127.0.0.1")
@@ -81,10 +79,6 @@ _CHOICE_SETTINGS: dict[str, tuple[str, ...]] = {
     "default_quality": VALID_QUALITIES,
     "default_format": VALID_FORMATS,
 }
-
-DEFAULT_PORT = 7921
-MIN_PORT = 1
-MAX_PORT = 65535
 
 # Bounds for the global and per-provider download slot limits.
 MIN_CONCURRENT = 1
@@ -111,12 +105,11 @@ def clamp_concurrency(value: object, default: int) -> int:
     return max(MIN_CONCURRENT, min(MAX_CONCURRENT, count))
 
 
-def coerce_port(value: object) -> int | None:
-    """A TCP port from a stored value, or None when it is not a whole number in range."""
-    port = _coerce_int(value)
-    if port is None or not MIN_PORT <= port <= MAX_PORT:
+def clamp_provider_concurrency(value: object) -> int | None:
+    """Coerce a provider's optional `max_concurrent`; None means "inherit max_concurrent_per_provider"."""
+    if _coerce_int(value) is None:
         return None
-    return port
+    return clamp_concurrency(value, DEFAULT_MAX_CONCURRENT_PER_PROVIDER)
 
 # Parallel fragment requests per HLS/DASH download (yt-dlp's concurrent_fragment_downloads).
 # Defaults to 1 because many CDNs rate-limit bursts of fragment requests.
@@ -195,8 +188,7 @@ def _normalize_loaded_providers(providers: list) -> list[dict]:
         entry["id"] = _provider_id(p.get("id"), entry["name"])
         entry["patterns"] = _provider_patterns(p.get("patterns"))
         if "max_concurrent" in entry:
-            limit = entry["max_concurrent"]
-            entry["max_concurrent"] = None if limit is None else clamp_concurrency(limit, DEFAULT_MAX_CONCURRENT_PER_PROVIDER)
+            entry["max_concurrent"] = clamp_provider_concurrency(entry["max_concurrent"])
         if "max_fragments" in entry:
             entry["max_fragments"] = clamp_provider_fragments(entry["max_fragments"])
         cleaned.append(entry)
@@ -223,28 +215,24 @@ DEFAULT_SETTINGS = {
     "providers": DEFAULT_PROVIDERS,
     "default_quality": "best",
     "default_format": "mp4",
-    "port": DEFAULT_PORT,
     "tls_mode": "auto",
     "concurrent_fragment_downloads": DEFAULT_CONCURRENT_FRAGMENTS,
     "min_free_space_mb": DEFAULT_MIN_FREE_SPACE_MB,
 }
 
 
-def _env_port(raw: str | None) -> int | None:
-    """The VIDEO_DL_PORT override, or None when it is unset or invalid."""
-    if raw is None:
-        return None
-    port = coerce_port(raw.strip())
-    if port is None:
-        logger.warning(f"Ignoring VIDEO_DL_PORT={raw!r}: expected a port from {MIN_PORT} to {MAX_PORT}")
-    return port
+# Keys older versions saved that no longer have any effect; dropped on load so the
+# next save removes them from settings.json.
+_OBSOLETE_KEYS: tuple[str, ...] = (
+    "allowed_origins",  # CORS origins are fixed (DEFAULT_ALLOWED_ORIGIN_PATTERNS)
+    "port",  # the server always listens on SERVER_PORT
+)
 
 
 def load_settings(force_reload: bool = False) -> dict:
-    global _cached_settings, _cached_path, _cached_mtime, _cached_port_env, _cached_stored_port
+    global _cached_settings, _cached_path, _cached_mtime
     with _settings_lock:
         settings_file = get_settings_file()
-        current_port_env = os.environ.get("VIDEO_DL_PORT")
 
         file_mtime: float | None = None
         file_exists = settings_file.exists()
@@ -259,7 +247,6 @@ def load_settings(force_reload: bool = False) -> dict:
             and _cached_settings is not None
             and _cached_path == settings_file
             and _cached_mtime == file_mtime
-            and _cached_port_env == current_port_env
         ):
             return copy.deepcopy(_cached_settings)
 
@@ -280,15 +267,6 @@ def load_settings(force_reload: bool = False) -> dict:
 
         # settings.json can be edited by hand, so repair values the API would have rejected
         # instead of letting them crash the dispatcher or the settings endpoints.
-        stored_port = coerce_port(settings.get("port"))
-        if stored_port is None:
-            logger.warning(f"Invalid port {settings.get('port')!r} in settings; using {DEFAULT_PORT}")
-            stored_port = DEFAULT_PORT
-        settings["port"] = stored_port
-        env_port = _env_port(current_port_env)
-        if env_port is not None:
-            settings["port"] = env_port
-
         settings["max_concurrent"] = clamp_concurrency(settings.get("max_concurrent"), DEFAULT_MAX_CONCURRENT)
         settings["max_concurrent_per_provider"] = clamp_concurrency(
             settings.get("max_concurrent_per_provider"), DEFAULT_MAX_CONCURRENT_PER_PROVIDER
@@ -304,9 +282,8 @@ def load_settings(force_reload: bool = False) -> dict:
             settings["providers"] = [dict(p) for p in DEFAULT_PROVIDERS]
         else:
             settings["providers"] = _normalize_loaded_providers(settings["providers"])
-        # Legacy key: CORS origins are fixed (DEFAULT_ALLOWED_ORIGIN_PATTERNS), so drop any
-        # saved value instead of keeping a setting that has no effect.
-        settings.pop("allowed_origins", None)
+        for key in _OBSOLETE_KEYS:
+            settings.pop(key, None)
 
         # Ensure download directory exists
         download_dir = settings["download_dir"]
@@ -332,31 +309,21 @@ def load_settings(force_reload: bool = False) -> dict:
         _cached_settings = copy.deepcopy(settings)
         _cached_path = settings_file
         _cached_mtime = file_mtime
-        _cached_port_env = current_port_env
-        _cached_stored_port = stored_port
 
         return copy.deepcopy(settings)
 
 
 def save_settings(new_settings: dict) -> dict:
-    global _cached_settings, _cached_path, _cached_mtime, _cached_port_env, _cached_stored_port
+    global _cached_settings, _cached_path, _cached_mtime
     with _settings_lock:
         settings = load_settings()
-        # Persist the port from settings.json (or the new one), never a VIDEO_DL_PORT override.
-        stored_port = _cached_stored_port if _cached_stored_port is not None else DEFAULT_PORT
-        for k in ["download_dir", "max_concurrent", "max_concurrent_per_provider", "default_quality", "default_format", "port"]:
+        for k in ["download_dir", "max_concurrent", "max_concurrent_per_provider", "default_quality", "default_format"]:
             if k in new_settings:
                 val = new_settings[k]
                 if k in ["max_concurrent", "max_concurrent_per_provider"]:
                     if _coerce_int(val) is None:
                         continue
                     val = clamp_concurrency(val, MIN_CONCURRENT)
-                elif k == "port":
-                    port = coerce_port(val)
-                    if port is None:
-                        continue
-                    stored_port = port
-                    continue
                 elif k in _CHOICE_SETTINGS and val not in _CHOICE_SETTINGS[k]:
                     continue
                 elif k == "download_dir":
@@ -398,29 +365,23 @@ def save_settings(new_settings: dict) -> dict:
                     continue
                 pid = _provider_id(p.get("id"), name)
                 patterns = _provider_patterns(p.get("patterns", []))
-                max_c = clamp_concurrency(p.get("max_concurrent"), settings["max_concurrent_per_provider"])
-
                 cleaned_providers.append({
                     "id": pid,
                     "name": name,
                     "patterns": patterns,
-                    "max_concurrent": max_c,
+                    # None inherits max_concurrent_per_provider when tasks are dispatched.
+                    "max_concurrent": clamp_provider_concurrency(p.get("max_concurrent")),
                     "max_fragments": clamp_provider_fragments(p.get("max_fragments")),
                 })
             # Always assign cleaned_providers if "providers" is in new_settings, allowing clearance to []
             settings["providers"] = cleaned_providers
-
-        current_port_env = os.environ.get("VIDEO_DL_PORT")
-        env_port = _env_port(current_port_env)
-        settings["port"] = env_port if env_port is not None else stored_port
-        to_write = dict(settings, port=stored_port)
 
         settings_file = get_settings_file()
         temp_file = settings_file.parent / f".{settings_file.name}.{os.getpid()}_{threading.get_ident()}.tmp"
         try:
             settings_file.parent.mkdir(parents=True, exist_ok=True)
             with open(temp_file, "w", encoding="utf-8") as f:
-                json.dump(to_write, f, indent=2)
+                json.dump(settings, f, indent=2)
             os.replace(temp_file, settings_file)
             new_mtime = settings_file.stat().st_mtime
         except OSError as e:
@@ -435,8 +396,6 @@ def save_settings(new_settings: dict) -> dict:
         _cached_settings = copy.deepcopy(settings)
         _cached_path = settings_file
         _cached_mtime = new_mtime
-        _cached_port_env = current_port_env
-        _cached_stored_port = stored_port
 
         return copy.deepcopy(settings)
 
