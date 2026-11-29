@@ -11,6 +11,7 @@ from server.config import (
     load_settings,
     match_provider,
     save_settings,
+    tls_fallback_provider_name,
 )
 from server.engine import build_ydl_options, execute_download
 from server.resolvers import open_url_with_tls_policy, resolve_doodstream
@@ -485,3 +486,59 @@ def test_execute_download_strict_mode_fails_on_ssl(monkeypatch):
     assert task.error_message is not None
     assert "SSL_ERROR" in task.error_message
     assert "Try Permissive Mode" in task.error_message
+
+
+@pytest.mark.parametrize("url, expected", [
+    ("https://dood.to/e/x", "Doodstream"),
+    ("https://node1.cloudatacdn.com/v.mp4", "Doodstream"),
+    ("https://www.lulustream.com/e/x", "LuluStream"),
+    ("https://media.example.net/v.mp4", None),
+    ("https://dood.to.attacker.net/e/x", None),
+    ("", None),
+])
+def test_tls_fallback_provider_name_matches_url_host_only(url, expected):
+    assert tls_fallback_provider_name(url, settings=DEFAULT_SETTINGS) == expected
+
+
+def test_tls_fallback_ignores_fallback_ids_that_equal_a_provider_id():
+    """A host's root-domain fallback id must not count as a configured provider."""
+    settings = {"providers": [{"id": "example.net", "name": "Shadow", "patterns": ["*other.org*"]}]}
+    assert match_provider("https://media.example.net/v.mp4", settings=settings)[0] == "example.net"
+    assert tls_fallback_provider_name("https://media.example.net/v.mp4", settings=settings) is None
+
+
+@pytest.mark.parametrize("task_kwargs", [
+    pytest.param({"headers": {"Referer": "https://dood.to/e/page"}}, id="provider-referer"),
+    pytest.param({"provider_id": "doodstream", "provider_name": "Doodstream"}, id="provider-task"),
+])
+def test_execute_download_no_tls_retry_for_media_host_on_provider_page(monkeypatch, task_kwargs):
+    """Only the download host decides the auto-mode retry, not the Referer or the task's provider."""
+    save_settings({"tls_mode": "auto"})
+    task = DownloadTask(task_id="task_embedded_media", url="https://media.example.net/v.mp4", **task_kwargs)
+    assert task.provider_id == "doodstream"
+    attempt_opts = []
+
+    class MockYoutubeDL:
+        def __init__(self, opts):
+            self.opts = opts
+            self.params = opts
+            attempt_opts.append(opts)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def extract_info(self, url, download=True):
+            raise yt_dlp.utils.DownloadError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
+
+    monkeypatch.setattr("yt_dlp.YoutubeDL", MockYoutubeDL)
+
+    execute_download(task, download_dir="C:\\Downloads")
+
+    assert task.status == "failed"
+    assert len(attempt_opts) == 1
+    assert attempt_opts[0].get("nocheckcertificate") is False
+    assert task.error_message is not None
+    assert "SSL_ERROR" in task.error_message

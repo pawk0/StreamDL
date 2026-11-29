@@ -11,7 +11,7 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
-from server.config import load_settings, match_provider
+from server.config import load_settings, match_provider, tls_fallback_provider_name
 from server.utils import FALLBACK_USER_AGENT, is_tls_cert_error, is_valid_http_url
 
 logger = logging.getLogger("video_dl.resolvers")
@@ -62,10 +62,8 @@ def open_url_with_tls_policy(
     except (urllib.error.URLError, ssl.SSLError, OSError) as e:
         if is_tls_cert_error(e) and tls_mode == "auto":
             req_url = req.full_url if hasattr(req, "full_url") else str(req)
-            settings = load_settings()
-            pid, pname, _ = match_provider(req_url, settings=settings)
-            known_pids = {p.get("id") for p in settings.get("providers", []) if isinstance(p, dict)}
-            if pid in known_pids:
+            pname = tls_fallback_provider_name(req_url)
+            if pname is not None:
                 logger.warning(
                     f"TLS certificate verification failed for {req_url} ({e}); "
                     f"falling back to unverified TLS for matched provider '{pname}' rotating domain."
