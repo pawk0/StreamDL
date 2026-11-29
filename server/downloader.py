@@ -277,19 +277,14 @@ class DownloadManager:
     def _remove_finished_task_locked(self, task_id: str) -> DownloadTask | None:
         """Drop a finished task; return it if its files still need cleanup outside the lock.
 
-        Failed tasks keep their partial files while listed so a retry can resume. Once
-        cleared nothing can resume them, so their leftovers are removed as well.
+        Failed tasks keep their files while listed so a retry can resume. Once cleared
+        nothing can resume them, so they are cleaned up exactly like cancelled tasks.
         """
         task = self.tasks.pop(task_id)
         self._reserved_names.pop(task_id, None)
         if task_id in self.task_order:
             self.task_order.remove(task_id)
         return task if task.status in {"cancelled", "failed"} else None
-
-    @staticmethod
-    def _cleanup_cleared_task(task: DownloadTask) -> None:
-        # A failed run may have finished its output before a later step failed; keep it.
-        cleanup_task_files(task, keep_output=task.status == "failed")
 
     def clear_task(self, task_id: str) -> bool:
         """Remove one finished task using the same cleanup rules as bulk clearing."""
@@ -299,7 +294,7 @@ class DownloadManager:
                 return False
             to_clean = self._remove_finished_task_locked(task_id)
         if to_clean:
-            self._cleanup_cleared_task(to_clean)
+            cleanup_task_files(to_clean)
         return True
 
     def clear_finished(self):
@@ -311,7 +306,7 @@ class DownloadManager:
             removed = [self._remove_finished_task_locked(tid) for tid in to_remove]
         for task in removed:
             if task:
-                self._cleanup_cleared_task(task)
+                cleanup_task_files(task)
         logger.info(f"Cleared {len(to_remove)} finished tasks.")
 
     def get_all_tasks(self) -> list[dict]:
