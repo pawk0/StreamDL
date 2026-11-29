@@ -41,6 +41,28 @@ def __getattr__(name: str):
 
 DEFAULT_DOWNLOAD_DIR = str(Path.home() / "Downloads" / "VideoDL")
 
+# Built-in Doodstream domains. Each also covers its subdomains. The Doodstream resolver
+# (server/resolvers.py) and the browser extension (DOODSTREAM_DOMAINS in extension/utils.js,
+# kept equal by tests/extension/test_utils.py) read this list, so a mirror added here
+# reaches every component.
+DOODSTREAM_DOMAINS: tuple[str, ...] = (
+    "doodstream.com",
+    "dood.cx",
+    "dood.la",
+    "dood.pm",
+    "dood.re",
+    "dood.sh",
+    "dood.so",
+    "dood.to",
+    "dood.video",
+    "dood.watch",
+    "dood.wf",
+    "dood.ws",
+    "cloudatacdn.com",
+)
+
+# Only providers with code of their own (a resolver) ship as defaults; any other site is
+# grouped by adding it in Settings (see settings.json.example).
 # Default patterns name exact domains (each also matches its subdomains). Wildcards without
 # a dot, such as *dood*, would also match unrelated sites whose name starts with that word,
 # and matched hosts get the auto-mode TLS fallback, so add new mirror domains explicitly.
@@ -48,27 +70,7 @@ DEFAULT_PROVIDERS: list[dict] = [
     {
         "id": "doodstream",
         "name": "Doodstream",
-        "patterns": [
-            "*doodstream.com*",
-            "*dood.cx*",
-            "*dood.la*",
-            "*dood.pm*",
-            "*dood.re*",
-            "*dood.sh*",
-            "*dood.so*",
-            "*dood.to*",
-            "*dood.video*",
-            "*dood.watch*",
-            "*dood.wf*",
-            "*dood.ws*",
-            "*cloudatacdn.com*",
-        ],
-        "max_concurrent": 1
-    },
-    {
-        "id": "lulustream",
-        "name": "LuluStream",
-        "patterns": ["*cdn-tnmr.org*", "*lulustream.com*", "*luluvdo.com*", "*luluvid.com*", "*lulu.st*"],
+        "patterns": [f"*{d}*" for d in DOODSTREAM_DOMAINS],
         "max_concurrent": 1
     }
 ]

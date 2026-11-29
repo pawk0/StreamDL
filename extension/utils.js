@@ -1,6 +1,84 @@
 // StreamDL Extension Shared Utilities
 const DEFAULT_SERVER_URL = "http://localhost:7921";
 
+// Built-in Doodstream domains; each also covers its subdomains. Must equal DOODSTREAM_DOMAINS
+// in server/config.py (tests/extension/test_utils.py checks this).
+const DOODSTREAM_DOMAINS = [
+  "doodstream.com",
+  "dood.cx",
+  "dood.la",
+  "dood.pm",
+  "dood.re",
+  "dood.sh",
+  "dood.so",
+  "dood.to",
+  "dood.video",
+  "dood.watch",
+  "dood.wf",
+  "dood.ws",
+  "cloudatacdn.com",
+];
+
+/**
+ * webRequest URL filters for Doodstream hosts, whose stream requests carry no media
+ * file extension. "*://*.example.com/*" also matches the bare domain.
+ */
+function doodstreamRequestFilters() {
+  return DOODSTREAM_DOMAINS.map((d) => `*://*.${d}/*`);
+}
+
+/**
+ * Lower-cased hostname of a URL without a trailing dot, or "" if it does not parse.
+ */
+function urlHostname(url) {
+  if (!url || typeof url !== "string") return "";
+  try {
+    return new URL(url).hostname.toLowerCase().replace(/\.+$/, "");
+  } catch (e) {
+    return "";
+  }
+}
+
+/**
+ * Whether a hostname is exactly a domain or one of its subdomains (server/utils.py
+ * is_domain_or_subdomain). "dood.to.attacker.net" is not under "dood.to".
+ */
+function isDomainOrSubdomain(hostname, domain) {
+  if (!hostname || !domain) return false;
+  const h = hostname.toLowerCase().trim().replace(/\.+$/, "");
+  const d = domain.toLowerCase().trim().replace(/^\.+/, "").replace(/\.+$/, "");
+  if (!h || !d) return false;
+  return h === d || h.endsWith("." + d);
+}
+
+const COUNTRY_SECOND_LEVEL_LABELS = new Set(["ac", "co", "com", "edu", "gov", "net", "or", "org"]);
+
+/**
+ * The label naming the site a hostname belongs to (server/utils.py site_label):
+ * "example" for "cdn.example.com" and "www.example.co.uk"; "" for IP addresses.
+ */
+function siteLabel(hostname) {
+  if (!hostname) return "";
+  const host = hostname.toLowerCase().trim().replace(/\.+$/, "");
+  if (!host) return "";
+  if (host.includes(":") || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return "";
+  const labels = host.split(".");
+  if (labels.length === 1) return labels[0];
+  if (
+    labels.length >= 3 &&
+    labels[labels.length - 1].length === 2 &&
+    COUNTRY_SECOND_LEVEL_LABELS.has(labels[labels.length - 2])
+  ) {
+    return labels[labels.length - 3];
+  }
+  return labels[labels.length - 2];
+}
+
+function isDoodstreamUrl(url) {
+  const host = urlHostname(url);
+  return DOODSTREAM_DOMAINS.some((d) => isDomainOrSubdomain(host, d));
+}
+
 /**
  * Resolves the server base URL, checking chrome.storage.local for custom serverUrl or serverPort.
  * Falls back to DEFAULT_SERVER_URL.
@@ -107,12 +185,8 @@ function analyzeStreamUrl(url, typeHint = "", contentType = "") {
   const pathname = url.split("?")[0].toLowerCase();
   const filename = pathname.split("/").pop() || "";
 
-  // Doodstream detection (dood.re, dood.video, doodstream, etc.)
-  if (
-    lower.includes("dood.video") ||
-    lower.includes("doodstream") ||
-    lower.includes("dood.")
-  ) {
+  // Doodstream detection by host, so "dood." elsewhere in a URL does not count
+  if (isDoodstreamUrl(url)) {
     type = "Doodstream Video";
     isMaster = true;
   } else if (lower.includes("remote_control.php")) {
@@ -199,17 +273,23 @@ function deriveOriginFromReferer(referer) {
 }
 
 /**
- * Wildcard pattern matcher matching backend provider definitions (*dood*, *remote_control.php*, etc.).
+ * Matches a provider pattern against the host of a URL, the same way the server's
+ * _find_provider in server/config.py does: "*dood.to*" matches dood.to and its
+ * subdomains, and a pattern without a dot, such as "*dood*", matches by site name.
+ * Paths, query strings and labels left of the site name never count.
  */
-function matchPattern(pattern, text) {
-  if (!pattern || !text) return false;
-  let p = pattern.trim().toLowerCase();
-  if (!p) return false;
-  if (!p.includes("*")) {
-    p = `*${p}*`;
+function matchPattern(pattern, url) {
+  if (!pattern || typeof pattern !== "string") return false;
+  const host = urlHostname(url);
+  if (!host) return false;
+  const core = pattern.trim().toLowerCase().replace(/^\*+|\*+$/g, "").replace(/^\.+/, "").replace(/\.+$/, "");
+  if (!core) return false;
+  if (isDomainOrSubdomain(host, core)) return true;
+  if (!core.includes(".")) {
+    const label = siteLabel(host);
+    return label === core || (core.length >= 3 && label.startsWith(core));
   }
-  const regexStr = "^" + p.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$";
-  return new RegExp(regexStr, "i").test(text);
+  return false;
 }
 
 /**
@@ -306,6 +386,10 @@ if (typeof globalThis !== "undefined") {
     analyzeStreamUrl,
     extractHeaders,
     deriveOriginFromReferer,
+    DOODSTREAM_DOMAINS,
+    doodstreamRequestFilters,
+    isDomainOrSubdomain,
+    siteLabel,
     matchPattern,
     detectProvider,
     extractFilename,
@@ -325,6 +409,10 @@ if (typeof module !== "undefined" && module.exports) {
     analyzeStreamUrl,
     extractHeaders,
     deriveOriginFromReferer,
+    DOODSTREAM_DOMAINS,
+    doodstreamRequestFilters,
+    isDomainOrSubdomain,
+    siteLabel,
     matchPattern,
     detectProvider,
     extractFilename,

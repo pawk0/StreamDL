@@ -165,17 +165,7 @@ chrome.webRequest.onBeforeRequest.addListener(
       "*://*/*.mp4*",
       "*://*/*.webm*",
       "*://*/remote_control.php*",
-      "*://*.doodstream.com/*",
-      "*://*.dood.video/*",
-      "*://*.dood.re/*",
-      "*://*.dood.to/*",
-      "*://*.dood.so/*",
-      "*://*.dood.cx/*",
-      "*://*.dood.la/*",
-      "*://*.dood.ws/*",
-      "*://*.dood.sh/*",
-      "*://*.dood.wf/*",
-      "*://*.dood.pm/*"
+      ...doodstreamRequestFilters()
     ],
     types: ["xmlhttprequest", "other"]
   }
