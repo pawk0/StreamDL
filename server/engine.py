@@ -18,9 +18,9 @@ from server.cleanup import cleanup_task_files, release_file_handles
 from server.config import (
     clamp_concurrent_fragments,
     load_settings,
-    match_provider,
     min_free_space_bytes,
     resolve_fragment_limit,
+    tls_fallback_provider_name,
 )
 from server.diagnostics import (
     YtdlpLogger,
@@ -599,11 +599,8 @@ def execute_download(
                 raise
             if is_tls_cert_error(first_err):
                 if tls_mode == "auto" and not ydl_opts.get("nocheckcertificate"):
-                    pid, pname, _ = match_provider(download_url, referer=download_headers.get("Referer"), settings=settings)
-                    known_pids = {p.get("id") for p in settings.get("providers", []) if isinstance(p, dict)}
-                    is_provider = (pid in known_pids) or (getattr(task, "provider_id", None) in known_pids)
-                    if is_provider:
-                        provider_display = pname if pid in known_pids else getattr(task, "provider_name", "Provider")
+                    provider_display = tls_fallback_provider_name(download_url, settings=settings)
+                    if provider_display is not None:
                         logger.warning(
                             f"TLS certificate verification failed for task {task.id} ({download_url}): {first_err}. "
                             f"Retrying with TLS verification bypassed for matched provider '{provider_display}' rotating domain."

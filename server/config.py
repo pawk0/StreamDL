@@ -417,36 +417,30 @@ def save_settings(new_settings: dict) -> dict:
         return copy.deepcopy(settings)
 
 
-def match_provider(url: str, referer: str | None = None, settings: dict | None = None) -> tuple[str, str, int]:
-    """
-    Matches a URL and referer against configured providers using exact suffix matching.
-    Returns (provider_id, provider_name, provider_concurrency_limit).
-    """
-    if settings is None:
-        settings = load_settings()
-
-    default_limit = settings.get("max_concurrent_per_provider", 1)
-    providers = settings.get("providers")
-    if providers is None or not isinstance(providers, list):
-        providers = DEFAULT_PROVIDERS
-
-    candidates: list[str] = []
-    if url:
-        candidates.append(url)
-    if referer:
-        candidates.append(referer)
-
-    # Extract hostnames for each candidate
-    candidate_hosts: list[str] = []
-    for c in candidates:
+def _candidate_hosts(*urls: str | None) -> list[str]:
+    hosts: list[str] = []
+    for c in urls:
+        if not c:
+            continue
         try:
             parsed = urllib.parse.urlparse(c)
             host = (parsed.hostname or parsed.netloc.split(":")[0]).lower()
             if host:
-                candidate_hosts.append(host)
+                hosts.append(host)
         except (ValueError, AttributeError):
             pass
+    return hosts
 
+
+def _configured_providers(settings: dict) -> list:
+    providers = settings.get("providers")
+    if providers is None or not isinstance(providers, list):
+        return DEFAULT_PROVIDERS
+    return providers
+
+
+def _find_provider(hosts: list[str], providers: list) -> dict | None:
+    """Returns the first configured provider whose patterns match any of the hosts."""
     for p in providers:
         if not isinstance(p, dict):
             continue
@@ -457,11 +451,10 @@ def match_provider(url: str, referer: str | None = None, settings: dict | None =
                 continue
 
             core_domain = pat.strip("*").lstrip(".").rstrip(".")
-            for host in candidate_hosts:
+            for host in hosts:
                 # 1. Exact domain or subdomain match (e.g. doodstream.com, cloudatacdn.com)
                 if core_domain and is_domain_or_subdomain(host, core_domain):
-                    limit = p.get("max_concurrent") or default_limit
-                    return p.get("id", "provider"), p.get("name", "Provider"), limit
+                    return p
 
                 # 2. Site-name matching for non-dotted wildcard patterns (e.g. "*dood*" matches
                 # dood.to, cdn.dood.re and doodstream.com). Only the site's own label counts:
@@ -469,8 +462,40 @@ def match_provider(url: str, referer: str | None = None, settings: dict | None =
                 if core_domain and "." not in core_domain:
                     label = site_label(host)
                     if label == core_domain or (len(core_domain) >= 3 and label.startswith(core_domain)):
-                        limit = p.get("max_concurrent") or default_limit
-                        return p.get("id", "provider"), p.get("name", "Provider"), limit
+                        return p
+    return None
+
+
+def tls_fallback_provider_name(url: str, settings: dict | None = None) -> str | None:
+    """
+    Returns the name of the configured provider whose patterns match the host of `url`
+    itself, or None. Auto TLS mode retries only these hosts without certificate checks.
+    The Referer and the task's provider are deliberately ignored: a media host embedded
+    on a provider page is not a provider host.
+    """
+    if settings is None:
+        settings = load_settings()
+    provider = _find_provider(_candidate_hosts(url), _configured_providers(settings))
+    if provider is None:
+        return None
+    return str(provider.get("name", "Provider"))
+
+
+def match_provider(url: str, referer: str | None = None, settings: dict | None = None) -> tuple[str, str, int]:
+    """
+    Matches a URL and referer against configured providers using exact suffix matching.
+    Returns (provider_id, provider_name, provider_concurrency_limit).
+    """
+    if settings is None:
+        settings = load_settings()
+
+    default_limit = settings.get("max_concurrent_per_provider", 1)
+    candidate_hosts = _candidate_hosts(url, referer)
+
+    p = _find_provider(candidate_hosts, _configured_providers(settings))
+    if p is not None:
+        limit = p.get("max_concurrent") or default_limit
+        return p.get("id", "provider"), p.get("name", "Provider"), limit
 
     # Fallback: extract root domain from candidate hosts
     domain = "Direct"
