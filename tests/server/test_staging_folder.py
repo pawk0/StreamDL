@@ -72,12 +72,18 @@ def test_merged_download_only_shows_finished_file(manager, tmp_path, monkeypatch
     media.mkdir()
     # Separate video and audio streams make yt-dlp download .f<format> files, then merge
     # them through a .temp.mp4 file before the result exists.
+    # ffmpeg's DASH muxer finds the segment folder by searching the output path for "/" only,
+    # so a Windows path would put the segments in the current directory and the download
+    # would retry missing fragments for minutes. A bare name inside cwd avoids paths entirely.
     subprocess.run(
-        ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=160x120:rate=10",
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=160x120:rate=10",
          "-f", "lavfi", "-i", "sine=duration=2", "-map", "0:v", "-map", "1:a",
-         "-c:v", "mpeg4", "-c:a", "aac", "-f", "dash", "-seg_duration", "1", str(media / "manifest.mpd")],
+         "-c:v", "mpeg4", "-c:a", "aac", "-f", "dash", "-seg_duration", "1", "manifest.mpd"],
+        cwd=media,
         check=True,
+        timeout=60,
     )
+    assert any(media.glob("chunk-stream*.m4s")), "ffmpeg wrote no DASH segments next to the manifest"
     download_dir = tmp_path / "library"
     download_dir.mkdir()
     staging = download_dir / STAGING_DIR_NAME
