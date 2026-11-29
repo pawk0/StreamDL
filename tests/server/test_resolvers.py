@@ -95,6 +95,24 @@ def test_is_doodstream_url_dynamic_settings():
     assert is_doodstream_url("https://unlisted-domain.com/e/123", settings=custom_settings) is False
 
 
+@pytest.mark.parametrize(
+    "providers",
+    [
+        [],
+        [{"id": "dood", "name": "Dood", "patterns": ["*dood.to*"], "max_concurrent": 1}],
+        [{"id": "lulustream", "name": "LuluStream", "patterns": ["*lulu.st*"], "max_concurrent": 1}],
+    ],
+    ids=["deleted", "renamed", "only-other-provider"],
+)
+def test_is_doodstream_url_does_not_depend_on_provider_settings(providers):
+    """Renaming or deleting the Doodstream provider in Settings must not turn off the resolver."""
+    settings = {"providers": providers}
+    assert is_doodstream_url("https://dood.to/e/abc", settings=settings) is True
+    assert is_doodstream_url("https://node7.cloudatacdn.com/u/abc", settings=settings) is True
+    assert is_doodstream_url("https://dood.to.attacker.net/e/abc", settings=settings) is False
+    assert is_doodstream_embed_url("https://dood.to/e/abc", settings=settings) is True
+
+
 @pytest.mark.parametrize("url, expected", [
     ("https://dood.to/e/abcdef", True),
     ("https://dood.to/d/abcdef", True),

@@ -11,8 +11,18 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
-from server.config import load_settings, match_provider, tls_fallback_provider_name
-from server.utils import FALLBACK_USER_AGENT, is_tls_cert_error, is_valid_http_url
+from server.config import (
+    DOODSTREAM_DOMAINS,
+    load_settings,
+    match_provider,
+    tls_fallback_provider_name,
+)
+from server.utils import (
+    FALLBACK_USER_AGENT,
+    is_domain_or_subdomain,
+    is_tls_cert_error,
+    is_valid_http_url,
+)
 
 logger = logging.getLogger("video_dl.resolvers")
 
@@ -74,9 +84,19 @@ def open_url_with_tls_policy(
 
 
 def is_doodstream_url(url: str | None, settings: dict | None = None) -> bool:
-    """Checks whether the URL belongs to Doodstream based on configured provider patterns."""
+    """
+    Checks whether the URL is on a Doodstream host: a built-in Doodstream domain, or a
+    mirror the user added to the "doodstream" provider in Settings. The built-in list
+    keeps the resolver working when that provider is renamed or deleted.
+    """
     if not url or not isinstance(url, str):
         return False
+    try:
+        host = urllib.parse.urlparse(url).hostname
+    except ValueError:
+        return False
+    if any(is_domain_or_subdomain(host, d) for d in DOODSTREAM_DOMAINS):
+        return True
     provider_id, _, _ = match_provider(url, settings=settings)
     return provider_id == "doodstream"
 

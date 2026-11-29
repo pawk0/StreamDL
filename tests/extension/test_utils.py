@@ -4,7 +4,7 @@ from typing import Any
 import pytest
 from playwright.sync_api import sync_playwright
 
-from server.config import DEFAULT_PROVIDERS
+from server.config import DEFAULT_PROVIDERS, DOODSTREAM_DOMAINS, match_provider
 
 EXTENSION_DIR = Path(__file__).resolve().parent.parent.parent / "extension"
 UTILS_JS = (EXTENSION_DIR / "utils.js").read_text(encoding="utf-8")
@@ -92,6 +92,10 @@ def browser_page():
         ("https://dood.video/d/xyz123", "Doodstream Video", True, False),
         ("https://doodstream.com/e/abc456", "Doodstream Video", True, False),
         ("https://dood.so/pass_md5/xyz", "Doodstream Video", True, False),
+        ("https://dood.watch/e/xyz", "Doodstream Video", True, False),
+        ("https://node7.cloudatacdn.com/u/abc", "Doodstream Video", True, False),
+        ("https://evil.example/files/movie.mp4?next=dood.to", "MP4 Video", True, False),
+        ("https://cdn.example.com/doodstream/clip.webm", "WebM Video", True, False),
         ("https://player.org/remote_control.php?file=123", "Direct MP4 Stream", True, False),
         ("https://cdn.example.com/dash/stream.mpd", "DASH (.mpd)", True, False),
         ("https://cdn.example.com/files/movie.mp4", "MP4 Video", True, False),
@@ -220,11 +224,11 @@ def test_provider_matching_parity(browser_page):
 
     custom_providers = [
         *providers_list,
-        {"id": "custom", "name": "Custom Provider", "patterns": ["*remote_control.php*"]},
+        {"id": "custom", "name": "Custom Provider", "patterns": ["*media.server.org*"]},
     ]
     custom_match = browser_page.evaluate(
         """([url, providers]) => StreamDLUtils.detectProvider(url, '', providers)""",
-        ["https://media.server.org/remote_control.php?token=abc", custom_providers],
+        ["https://cdn.media.server.org/remote_control.php?token=abc", custom_providers],
     )
     assert custom_match == "Custom Provider"
 
@@ -233,6 +237,79 @@ def test_provider_matching_parity(browser_page):
         ["https://cdn.sub.unknownsite.org/stream.m3u8", providers_list],
     )
     assert fallback == "unknownsite.org"
+
+
+PARITY_PROVIDERS = [
+    *[dict(p) for p in DEFAULT_PROVIDERS],
+    {"id": "wild", "name": "Wild", "patterns": ["*example*"]},
+    {"id": "path", "name": "Path", "patterns": ["*remote_control.php*"]},
+]
+
+
+@pytest.mark.parametrize(
+    ("url", "referer"),
+    [
+        ("https://dood.to/e/abc", ""),
+        ("https://cdn.dood.re/e/abc", ""),
+        ("https://dood.watch/e/abc", ""),
+        ("https://node7.cloudatacdn.com/u/abc", ""),
+        ("https://DOOD.TO./e/abc", ""),
+        ("https://evil.example.net/?next=dood.to", ""),
+        ("https://dood.to.attacker.net/e/abc", ""),
+        ("https://evildood.to/e/abc", ""),
+        ("https://cdn.example/video.m3u8", "https://dood.so/e/abc"),
+        ("https://lulu.st/v/abc", ""),
+        ("https://cdn.example.co.uk/a.m3u8", ""),
+        ("https://www.examplehost.com/a.m3u8", ""),
+        ("https://example.attacker.net/a.m3u8", ""),
+        ("https://media.server.org/remote_control.php?file=1", ""),
+        ("http://127.0.0.1:8000/video.mp4", ""),
+        ("https://unknownsite.org/stream.m3u8", ""),
+    ],
+)
+def test_detect_provider_matches_server(browser_page, url: str, referer: str):
+    """The popup labels a stream with the provider the server will assign it."""
+    pid, name, _ = match_provider(url, referer, settings={"providers": PARITY_PROVIDERS})
+    expected = name if any(p["id"] == pid for p in PARITY_PROVIDERS) else None
+    res = browser_page.evaluate(
+        """([url, referer, providers]) => StreamDLUtils.detectProvider(url, referer, providers)""",
+        [url, referer, PARITY_PROVIDERS],
+    )
+    if expected is not None:
+        assert res == expected
+    else:
+        assert res not in {p["name"] for p in PARITY_PROVIDERS}
+
+
+@pytest.mark.parametrize(
+    ("pattern", "url", "expected"),
+    [
+        ("*dood.to*", "https://dood.to/e/abc", True),
+        ("*dood.to*", "https://evil.example/?next=dood.to", False),
+        ("*dood.to*", "https://evil.example/dood.to/e/abc", False),
+        ("*dood.to*", "https://dood.to.evil.example/e/abc", False),
+        ("dood.to", "https://www.dood.to/", True),
+        ("*dood*", "https://doodstream.com/e/abc", True),
+        ("*dood*", "https://dood.cdn.evil.example/", False),
+        ("*", "https://dood.to/", False),
+        ("*dood.to*", "not a url", False),
+        ("", "https://dood.to/", False),
+    ],
+)
+def test_match_pattern_uses_host_only(browser_page, pattern: str, url: str, expected: bool):
+    res = browser_page.evaluate(
+        "([pattern, url]) => StreamDLUtils.matchPattern(pattern, url)", [pattern, url]
+    )
+    assert res is expected
+
+
+def test_doodstream_domains_match_server(browser_page):
+    assert browser_page.evaluate("() => StreamDLUtils.DOODSTREAM_DOMAINS") == list(DOODSTREAM_DOMAINS)
+    filters = browser_page.evaluate("() => StreamDLUtils.doodstreamRequestFilters()")
+    assert filters == [f"*://*.{d}/*" for d in DOODSTREAM_DOMAINS]
+    background = (EXTENSION_DIR / "background.js").read_text(encoding="utf-8")
+    assert "...doodstreamRequestFilters()" in background
+    assert "dood." not in background.lower().replace("doodstreamrequestfilters", "")
 
 
 @pytest.mark.parametrize(
