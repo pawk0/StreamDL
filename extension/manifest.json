@@ -20,9 +20,7 @@
     "tabs"
   ],
   "host_permissions": [
-    "<all_urls>",
-    "http://localhost:7921/*",
-    "http://127.0.0.1:7921/*"
+    "<all_urls>"
   ],
   "background": {
     "service_worker": "background.js",

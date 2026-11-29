@@ -38,9 +38,8 @@ def test_manifest_permissions():
 def test_manifest_host_permissions():
     data = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     host_permissions = data.get("host_permissions", [])
-    assert "<all_urls>" in host_permissions
-    assert "http://localhost:7921/*" in host_permissions
-    assert "http://127.0.0.1:7921/*" in host_permissions
+    # <all_urls> already covers the local server on whichever port the user configured.
+    assert host_permissions == ["<all_urls>"]
 
 
 def test_manifest_service_worker_exists():
