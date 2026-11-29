@@ -227,6 +227,29 @@ def test_deprecated_feature_logged_once(caplog):
     assert [r.levelno for r in problems] == [logging.WARNING]
 
 
+def test_retry_exhaustion_left_to_engine(caplog):
+    from yt_dlp.downloader.common import FileDownloader
+    from yt_dlp.utils import ContentTooShortError, DownloadError
+
+    with (
+        caplog.at_level(logging.DEBUG, logger="video_dl"),
+        YoutubeDL(cast(Any, {"logger": YtdlpLogger("short")})) as ydl,
+    ):
+        fd = FileDownloader(ydl, cast(Any, {}))
+        with pytest.raises(DownloadError):
+            fd.report_retry(str(ContentTooShortError(100, 200)), 11, 10)
+    assert [r.levelno for r in caplog.records] == [logging.DEBUG]
+    assert "Giving up after 10 retries" in caplog.records[0].getMessage()
+    assert "\r" not in caplog.records[0].getMessage()
+
+
+@pytest.mark.parametrize("method", ["debug", "warning", "error"])
+def test_logged_messages_are_single_line(caplog, method):
+    with caplog.at_level(logging.DEBUG, logger="video_dl"):
+        getattr(YtdlpLogger("line"), method)("ERROR: \r[download] partial\nfailure")
+    assert caplog.records[0].getMessage() == "Task line yt-dlp: ERROR: [download] partial failure"
+
+
 def test_transport_patch_is_idempotent():
     from yt_dlp.networking.common import RequestHandler
 
