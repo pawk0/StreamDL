@@ -17,11 +17,13 @@ MOCK_CHROME_JS = """sessionSeed => {
     window.__requestListeners = [];
     window.__responseListeners = [];
     window.__sendHeadersListeners = [];
+    window.__sendHeadersFilters = [];
     window.__tabRemovedListeners = [];
     window.__tabUpdatedListeners = [];
     const clone = value => JSON.parse(JSON.stringify(value));
     window.chrome = {
         runtime: {
+            getURL: (path) => "chrome-extension://streamdl-test/" + path,
             onMessage: {
                 addListener: (cb) => window.__messageListeners.push(cb)
             },
@@ -59,7 +61,10 @@ MOCK_CHROME_JS = """sessionSeed => {
         },
         webRequest: {
             onBeforeRequest: { addListener: cb => window.__requestListeners.push(cb) },
-            onBeforeSendHeaders: { addListener: cb => window.__sendHeadersListeners.push(cb) },
+            onBeforeSendHeaders: { addListener: (cb, filter) => {
+                window.__sendHeadersListeners.push(cb);
+                window.__sendHeadersFilters.push(filter);
+            } },
             onSendHeaders: { addListener: () => {} },
             onHeadersReceived: { addListener: cb => window.__responseListeners.push(cb) }
         },
@@ -77,7 +82,8 @@ MOCK_CHROME_JS = """sessionSeed => {
         }
     };
     window.__getStreams = tabId => new Promise(resolve =>
-        window.__messageListeners[0]({action: "GET_TAB_STREAMS", tabId}, {}, r => resolve(r.streams)));
+        window.__messageListeners[0]({action: "GET_TAB_STREAMS", tabId}, window.__POPUP_SENDER, r => resolve(r.streams)));
+    window.__POPUP_SENDER = {id: "streamdl-test", url: "chrome-extension://streamdl-test/popup/popup.html"};
 }"""
 
 
@@ -387,7 +393,7 @@ def test_send_download_message_listener_error_propagation(extension_page):
             const listener = window.__messageListeners.find(l => typeof l === 'function');
             listener(
                 { action: 'SEND_DOWNLOAD', payload: { url: 'https://example.com/stream.m3u8' } },
-                {},
+                window.__POPUP_SENDER,
                 (response) => resolve(response)
             );
         })
@@ -406,3 +412,41 @@ def test_fastapi_error_detail_never_echoes_raw_inputs(extension_page, detail, ex
     }""")
     assert result == expected
     assert "secret-cookie" not in result
+
+
+CONTENT_SCRIPT_SENDER = {"id": "streamdl-test", "url": "https://site.example.com/watch", "tab": {"id": 9}}
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"action": "GET_TAB_STREAMS", "tabId": 7},
+        {"action": "SEND_DOWNLOAD", "payload": {"url": "https://cdn.example.com/a.mp4"}},
+    ],
+    ids=["get-streams", "send-download"],
+)
+def test_privileged_messages_rejected_from_content_scripts(fresh_worker, message):
+    page = fresh_worker()
+    downloads = []
+    page.route("**/api/download", lambda route: (downloads.append(route.request.url), route.fulfill(status=200, body="{}")))
+    result = page.evaluate("""async ([message, sender]) => {
+        window.__requestListeners[0]({tabId: 7, url: "https://cdn.example.com/a/master.m3u8", type: "media"});
+        await window.__getStreams(7);
+        return await new Promise(resolve => window.__messageListeners[0](message, sender, resolve));
+    }""", [message, CONTENT_SCRIPT_SENDER])
+    assert result["success"] is False
+    assert "streams" not in result
+    assert downloads == []
+
+
+def test_content_scripts_can_still_register_dom_media(fresh_worker):
+    streams = fresh_worker().evaluate("""async sender => {
+        window.__messageListeners[0]({action: "REGISTER_DOM_MEDIA", url: "https://cdn.example.com/v.mp4"}, sender, () => {});
+        return await window.__getStreams(9);
+    }""", CONTENT_SCRIPT_SENDER)
+    assert [s["url"] for s in streams] == ["https://cdn.example.com/v.mp4"]
+
+
+def test_header_capture_limited_to_stream_request_types(extension_page):
+    filters = extension_page.evaluate("() => window.__sendHeadersFilters")
+    assert filters == [{"urls": ["<all_urls>"], "types": ["media", "xmlhttprequest", "other"]}]

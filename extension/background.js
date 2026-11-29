@@ -242,7 +242,10 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
     });
   },
   {
-    urls: ["<all_urls>"]
+    // Same request types the stream detectors watch; page loads, images and scripts
+    // never carry stream headers, so their cookies are not read and the worker stays idle.
+    urls: ["<all_urls>"],
+    types: ["media", "xmlhttprequest", "other"]
   },
   sendHeadersOptions
 );
@@ -304,8 +307,18 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   }
 });
 
+// Only extension pages (the popup) may read captured streams or queue downloads;
+// content scripts run inside arbitrary websites and may only report DOM media.
+function isExtensionPage(sender) {
+  return Boolean(sender && typeof sender.url === "string" && sender.url.startsWith(chrome.runtime.getURL("")));
+}
+
 // Handle messages from Popup or Content Script
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if ((message.action === "GET_TAB_STREAMS" || message.action === "SEND_DOWNLOAD") && !isExtensionPage(sender)) {
+    sendResponse({ success: false, error: "Rejected message from outside the extension popup." });
+    return false;
+  }
   if (message.action === "GET_TAB_STREAMS") {
     const tabId = message.tabId;
     whenReady(() => sendResponse({ streams: streamsByTab.get(tabId) || [] }));
