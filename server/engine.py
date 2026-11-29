@@ -563,6 +563,7 @@ def execute_download(
         if is_generic_title(task.title):
             task.title = task.filename or f"Video {time.strftime('%Y-%m-%d %H:%M')}"
 
+        task.record_file_size()
         task.status = "completed"
         task.progress = 100.0
         task.completed_at = time.time()

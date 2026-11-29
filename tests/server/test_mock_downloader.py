@@ -237,6 +237,44 @@ def test_mock_ytdlp_successful_download(manager, monkeypatch):
 
 
 @pytest.mark.manual_dispatch
+def test_mock_ytdlp_completed_download_records_file_size(manager, monkeypatch, isolated_env):
+    final_file = isolated_env["download_dir"] / "sized_video.mp4"
+    final_file.write_bytes(b"\0" * 2048)
+
+    class SizedYDL(MockYoutubeDL):
+        def extract_info(self, url, download=True):
+            info = super().extract_info(url, download)
+            if download:
+                for hook in self.opts.get("postprocessor_hooks", []):
+                    hook({"status": "finished", "filepath": str(final_file)})
+            return info
+
+    monkeypatch.setattr("yt_dlp.YoutubeDL", SizedYDL)
+    task = DownloadTask(task_id="sized", url="https://example.com/sized")
+
+    manager._execute_download(task)
+
+    data = task.to_dict()
+    assert data["status"] == "completed"
+    assert data["filepath"] == str(final_file)
+    assert data["file_size"] == 2048
+    assert data["file_size_str"] == "2.0 KB"
+
+
+@pytest.mark.manual_dispatch
+def test_mock_ytdlp_missing_output_file_leaves_size_unknown(manager, monkeypatch):
+    monkeypatch.setattr("yt_dlp.YoutubeDL", MockYoutubeDL)
+    task = DownloadTask(task_id="unsized", url="https://example.com/unsized")
+
+    manager._execute_download(task)
+
+    data = task.to_dict()
+    assert data["status"] == "completed"
+    assert data["file_size"] is None
+    assert data["file_size_str"] is None
+
+
+@pytest.mark.manual_dispatch
 def test_mock_ytdlp_extract_title_override_generic(manager, monkeypatch):
     monkeypatch.setattr("yt_dlp.YoutubeDL", MockYoutubeDL)
 
