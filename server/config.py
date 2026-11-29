@@ -89,6 +89,29 @@ def clamp_concurrent_fragments(value: object) -> int:
     return max(MIN_CONCURRENT_FRAGMENTS, min(MAX_CONCURRENT_FRAGMENTS, count))
 
 
+# Free space (MB) every download must leave in the download folder; 0 disables the reserve
+# but downloads are still refused when their estimated size does not fit.
+MIN_FREE_SPACE_MB = 0
+MAX_FREE_SPACE_MB = 1024 * 1024
+DEFAULT_MIN_FREE_SPACE_MB = 500
+
+
+def clamp_min_free_space_mb(value: object) -> int:
+    """Coerce a stored free-space reserve to whole megabytes, falling back to the default."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return DEFAULT_MIN_FREE_SPACE_MB
+    try:
+        mb = int(value)
+    except (ValueError, OverflowError):
+        return DEFAULT_MIN_FREE_SPACE_MB
+    return max(MIN_FREE_SPACE_MB, min(MAX_FREE_SPACE_MB, mb))
+
+
+def min_free_space_bytes(settings: dict) -> int:
+    """The configured free-space reserve in bytes."""
+    return clamp_min_free_space_mb(settings.get("min_free_space_mb")) * 1024 * 1024
+
+
 def clamp_provider_fragments(value: object) -> int | None:
     """Coerce a provider's optional `max_fragments`; None means "inherit the global setting"."""
     if value is None or isinstance(value, bool) or (isinstance(value, str) and not value.strip()):
@@ -126,6 +149,7 @@ DEFAULT_SETTINGS = {
     "allowed_origins": list(DEFAULT_ALLOWED_ORIGIN_PATTERNS),
     "tls_mode": "auto",
     "concurrent_fragment_downloads": DEFAULT_CONCURRENT_FRAGMENTS,
+    "min_free_space_mb": DEFAULT_MIN_FREE_SPACE_MB,
 }
 
 
@@ -200,6 +224,7 @@ def load_settings(force_reload: bool = False) -> dict:
         settings["concurrent_fragment_downloads"] = clamp_concurrent_fragments(
             settings.get("concurrent_fragment_downloads")
         )
+        settings["min_free_space_mb"] = clamp_min_free_space_mb(settings.get("min_free_space_mb"))
         for p in settings["providers"]:
             if isinstance(p, dict) and "max_fragments" in p:
                 p["max_fragments"] = clamp_provider_fragments(p["max_fragments"])
@@ -254,6 +279,9 @@ def save_settings(new_settings: dict) -> dict:
             settings["concurrent_fragment_downloads"] = clamp_concurrent_fragments(
                 new_settings["concurrent_fragment_downloads"]
             )
+
+        if "min_free_space_mb" in new_settings:
+            settings["min_free_space_mb"] = clamp_min_free_space_mb(new_settings["min_free_space_mb"])
 
         if "providers" in new_settings and isinstance(new_settings["providers"], list):
             cleaned_providers = []

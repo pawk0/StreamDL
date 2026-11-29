@@ -7,7 +7,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from server.config import (
     DEFAULT_CONCURRENT_FRAGMENTS,
     MAX_CONCURRENT_FRAGMENTS,
+    MAX_FREE_SPACE_MB,
     MIN_CONCURRENT_FRAGMENTS,
+    MIN_FREE_SPACE_MB,
 )
 
 Quality = Literal["best", "1080p", "720p", "480p", "audio"]
@@ -86,6 +88,8 @@ class SettingsPatch(BaseModel):
         ge=MIN_CONCURRENT_FRAGMENTS,
         le=MAX_CONCURRENT_FRAGMENTS,
     )
+    # Free space (MB) every download must leave in the download folder; 0 disables the reserve.
+    min_free_space_mb: int = Field(default=500, ge=MIN_FREE_SPACE_MB, le=MAX_FREE_SPACE_MB)
     tls_verify: bool = True
     check_certificate: bool = True
 
@@ -143,6 +147,7 @@ class SettingsResponse(BaseModel):
     allowed_origins: list[str]
     tls_mode: str
     concurrent_fragment_downloads: int
+    min_free_space_mb: int
 
 
 class ActionResponse(BaseModel):
@@ -154,6 +159,21 @@ class ActionResponse(BaseModel):
     file: str | None = None
 
 
+class DiskSpaceResponse(BaseModel):
+    """Free space on the filesystem holding the download folder."""
+
+    path: str
+    free_bytes: int
+    total_bytes: int
+    free_str: str
+    total_str: str
+    used_percent: float
+    min_free_bytes: int
+    min_free_str: str
+    # True when free space is below the reserve, so new downloads will be refused.
+    low: bool
+
+
 class QueueResponse(BaseModel):
     tasks: list[TaskResponse]
     active_count: int
@@ -162,6 +182,7 @@ class QueueResponse(BaseModel):
     max_concurrent_per_provider: int
     providers: list[ProviderResponse]
     download_dir: str | None
+    disk: DiskSpaceResponse | None = None
 
 
 class StatusResponse(BaseModel):
@@ -174,6 +195,7 @@ class StatusResponse(BaseModel):
     max_concurrent: int
     max_concurrent_per_provider: int
     download_dir: str | None
+    disk: DiskSpaceResponse | None = None
 
 
 class DomainError(BaseModel):

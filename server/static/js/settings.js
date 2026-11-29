@@ -20,6 +20,7 @@ export function initSettings({ refresh: fetchQueue }) {
   const settingQuality = document.getElementById('setting-quality');
   const settingFormat = document.getElementById('setting-format');
   const settingTlsMode = document.getElementById('setting-tls-mode');
+  const settingMinFreeSpace = document.getElementById('setting-min-free-space');
 
   function buildProviderCard(p = {}) {
     const card = document.createElement('div');
@@ -93,6 +94,10 @@ export function initSettings({ refresh: fetchQueue }) {
         if (settingTlsMode) {
           settingTlsMode.value = data.settings.tls_mode || 'auto';
         }
+        if (settingMinFreeSpace) {
+          const reserve = data.settings.min_free_space_mb;
+          settingMinFreeSpace.value = Number.isInteger(reserve) ? reserve : 500;
+        }
 
         renderProviderRows(data.settings.providers || []);
       }
@@ -165,6 +170,10 @@ export function initSettings({ refresh: fetchQueue }) {
       default_format: settingFormat.value,
       tls_mode: settingTlsMode ? settingTlsMode.value : 'auto'
     };
+    if (settingMinFreeSpace) {
+      const reserve = parseInt(settingMinFreeSpace.value, 10);
+      if (!Number.isNaN(reserve)) updated.min_free_space_mb = Math.min(1048576, Math.max(0, reserve));
+    }
 
     try {
       const res = await fetch('/api/settings', {

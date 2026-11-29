@@ -19,6 +19,7 @@ from server.config import (
     clamp_concurrent_fragments,
     load_settings,
     match_provider,
+    min_free_space_bytes,
     resolve_fragment_limit,
 )
 from server.diagnostics import (
@@ -27,6 +28,14 @@ from server.diagnostics import (
     redact_message,
     redact_url,
     summarize_headers,
+)
+from server.diskspace import (
+    SPACE_LEDGER,
+    SpaceEstimate,
+    ensure_reserve,
+    estimate_required_space,
+    find_space_error,
+    is_disk_full_error,
 )
 from server.patches import apply_ytdlp_patches
 from server.resolvers import resolve_url
@@ -62,6 +71,12 @@ DEFAULT_HTTP_HEADERS: dict[str, str] = {
 # single dropped connection would abort a large download instead of resuming it.
 DOWNLOAD_RETRIES = 10
 MAX_RETRY_SLEEP_SECONDS = 30.0
+
+# Bitrate (kbit/s) of the MP3 that audio-only downloads are converted to.
+MP3_QUALITY_KBPS = 192
+
+# How often a running download re-checks that free space is still above the reserve.
+DISK_CHECK_INTERVAL_SECONDS = 2.0
 
 
 def retry_backoff(n: int) -> float:
@@ -185,7 +200,7 @@ def build_ydl_options(
         ydl_opts["postprocessors"] = [{
             "key": "FFmpegExtractAudio",
             "preferredcodec": "mp3",
-            "preferredquality": "192",
+            "preferredquality": str(MP3_QUALITY_KBPS),
         }]
     elif q == "1080p":
         ydl_opts["format"] = "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best"
@@ -275,6 +290,7 @@ def execute_download(
     else:
         settings = load_settings()
     tls_mode = str(settings.get("tls_mode", "auto")).lower()
+    min_free_bytes = min_free_space_bytes(settings)
     os.makedirs(download_dir, exist_ok=True)
 
     # Verify cancellation state before transitioning to downloading to prevent
@@ -322,6 +338,17 @@ def execute_download(
     # With concurrent_fragment_downloads > 1 yt-dlp calls this hook from every fragment
     # worker at once, all sharing one mutable state dict.
     progress_lock = threading.Lock()
+    space_estimate: SpaceEstimate | None = None
+    last_space_check = time.monotonic()
+
+    def check_disk_reserve() -> None:
+        """Stop the download once free space drops below the reserve (throttled)."""
+        nonlocal last_space_check
+        now = time.monotonic()
+        if now - last_space_check < DISK_CHECK_INTERVAL_SECONDS:
+            return
+        last_space_check = now
+        ensure_reserve(download_dir, min_free_bytes)
 
     def report_progress(d: dict[str, Any], stream_key: str | None) -> None:
         nonlocal progress_events
@@ -382,6 +409,7 @@ def execute_download(
 
             check_interruption()
             if status == "downloading":
+                check_disk_reserve()
                 report_progress(d, tmpfn or fn)
             elif status == "finished":
                 task.status = "processing"
@@ -413,6 +441,7 @@ def execute_download(
     )
 
     def _run_ydl(opts: dict[str, Any]) -> None:
+        nonlocal space_estimate
         logger.debug(
             "Task %s effective headers: %s; TLS mode=%s; fragment threads=%s",
             task.id, summarize_headers(opts["http_headers"]), tls_mode, opts["concurrent_fragment_downloads"],
@@ -429,6 +458,9 @@ def execute_download(
                     if extracted and not is_generic_title(extracted) and is_generic_title(task.title):
                         task.title = extracted
                     task.thumbnail = info.get("thumbnail") or task.thumbnail
+                    space_estimate = estimate_required_space(
+                        info, MP3_QUALITY_KBPS if task.quality.lower() == "audio" else None
+                    ) or space_estimate
 
                     # Check planned filename and disambiguate if colliding on disk
                     try:
@@ -467,6 +499,9 @@ def execute_download(
             # Keep the same naming policy even if metadata pre-extraction failed.
             if not task.output_template:
                 task.output_template = opts["outtmpl"]
+
+            # Refuse to start when the estimated output (or, if unknown, the reserve) does not fit.
+            SPACE_LEDGER.claim(task.id, download_dir, space_estimate, task.tracked_files, min_free_bytes)
 
             # Perform actual download
             info = ydl.extract_info(download_url, download=True)
@@ -585,9 +620,19 @@ def execute_download(
             task.eta = "--:--"
         else:
             task.status = "failed"
-            task.error_message = str(e)
-            logger.error("Task %s failed: %s", task.id, console_safe(str(e)))
+            space_err = find_space_error(e)
+            if space_err is not None:
+                task.error_message = str(space_err)
+            elif is_disk_full_error(e):
+                task.error_message = (
+                    f"Disk full: no space left in {download_dir}. Free up space, then retry to resume. ({e})"
+                )
+            else:
+                task.error_message = str(e)
+            logger.error("Task %s failed: %s", task.id, console_safe(task.error_message))
         if task.status != "pausing":
             task.completed_at = time.time()
         del e
         gc.collect()
+    finally:
+        SPACE_LEDGER.release(task.id)
