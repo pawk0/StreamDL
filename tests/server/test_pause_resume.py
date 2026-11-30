@@ -38,9 +38,10 @@ def test_pause_releases_slot_resume_requeues_start_bypasses_limits(manager, monk
         assert first.id in manager._reserved_names
         assert third.status == "queued"
 
-        # Resume re-queues at the original position instead of exceeding the limit.
+        # Resume re-queues at the end of the queue instead of exceeding the limit.
         assert manager.resume_task(first.id)
         assert first.status == "queued"
+        assert manager.task_order == [second.id, third.id, first.id]
         assert not manager.resume_task(first.id)
         time.sleep(0.1)
         assert runs.count(first.id) == 1
@@ -51,9 +52,10 @@ def test_pause_releases_slot_resume_requeues_start_bypasses_limits(manager, monk
         assert third.status == "paused"
         assert client.post(f"/api/resume/{third.id}").status_code == 200
         assert third.status == "queued"
+        assert manager.task_order == [second.id, first.id, third.id]
         assert client.post(f"/api/start/{second.id}").status_code == 409
 
-        # The freed slot goes to the earliest queued task: the resumed one.
+        # The freed slot goes to the earliest queued task: first, resumed before third.
         finish.add(second.id)
         wait_until(lambda: runs.count(first.id) == 2)
         assert first.status == "downloading"

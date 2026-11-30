@@ -684,6 +684,23 @@ select option {
   gap: 8px;
 }
 
+/* Compact icon buttons that reorder a queued task. */
+.queue-moves {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.queue-moves .btn-move {
+  padding: 6px;
+}
+
+.queue-moves .btn-move:disabled {
+  opacity: 0.35;
+  cursor: default;
+  background: transparent;
+  color: var(--text-muted);
+}
+
 /* Empty State */
 .empty-state {
   text-align: center;
@@ -1166,6 +1183,9 @@ input[type="range"] {
     flex-direction: column;
     align-items: flex-start;
     gap: 10px;
+  }
+  .task-actions {
+    flex-wrap: wrap;
   }
 }
 

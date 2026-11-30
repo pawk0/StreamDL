@@ -6,6 +6,8 @@ const TASK_ACTIONS = [
   { selector: '.btn-pause', action: 'pause', ok: 'Pause requested', fail: 'Failed to pause download' },
   { selector: '.btn-resume', action: 'resume', ok: 'Resume requested', fail: 'Failed to resume download' },
   { selector: '.btn-start', action: 'start', ok: 'Download started', fail: 'Failed to start download' },
+  // No success toast: the card moving is the feedback. The button's data-to picks the position.
+  { selector: '.btn-move', action: 'move', fail: 'Failed to move download' },
   { selector: '.btn-retry', action: 'retry', ok: 'Download re-queued', fail: 'Failed to retry download' },
   { selector: '.btn-cancel', action: 'cancel', ok: 'Download cancelled', fail: 'Failed to cancel task' },
   { selector: '.btn-open-file', action: 'open-file', fail: 'Could not open file', refresh: false },
@@ -69,7 +71,8 @@ export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilt
       if (!btn) continue;
       btn.disabled = true;
       try {
-        await postAction(`/api/${action}/${encodeURIComponent(btn.dataset.id)}`, messages);
+        const query = btn.dataset.to ? `?to=${encodeURIComponent(btn.dataset.to)}` : '';
+        await postAction(`/api/${action}/${encodeURIComponent(btn.dataset.id)}${query}`, messages);
       } finally {
         btn.disabled = false;
       }

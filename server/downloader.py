@@ -5,7 +5,7 @@ import time
 import uuid
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from server.cleanup import cleanup_task_files
 from server.config import load_settings, match_provider, resolve_provider_limit
@@ -39,6 +39,9 @@ def _title_key(title: str | None) -> str | None:
     stem = title_stem(title)
     return stem.lower() if stem else None
 
+
+# Where move_task can put a queued task, relative to the other queued tasks.
+QueueMove = Literal["top", "up", "down", "bottom"]
 
 # How long cancel_task waits for an active worker to unwind and clean up before returning.
 CANCEL_WAIT_SECONDS = 1.5
@@ -178,10 +181,10 @@ class DownloadManager:
             return True
 
     def resume_task(self, task_id: str) -> bool:
-        """Return a paused task to the queue at its original position.
+        """Return a paused task to the end of the queue.
 
         A resumed task waits for a free global and provider slot like any queued task;
-        start_task is the explicit way to run one past those limits.
+        move_task or start_task let the user run it sooner.
         """
         with self._lock:
             task = self.tasks.get(task_id)
@@ -212,8 +215,42 @@ class DownloadManager:
         logger.info("Task %s force-started past queue limits", task_id)
         return True
 
+    def move_task(self, task_id: str, to: QueueMove) -> bool:
+        """Change where a queued task waits; False if the task is not queued.
+
+        Positions count queued tasks only, so running and finished tasks keep their places:
+        "top" puts the task before the first queued task, giving it the next free slot its
+        provider allows; "up" and "down" swap it with the nearest queued task; "bottom" puts
+        it at the end, like a new task. Moving past either end is a successful no-op, so a
+        click based on a slightly stale view never shows an error.
+        """
+        with self._lock:
+            task = self.tasks.get(task_id)
+            if not task or task.status != "queued":
+                return False
+            queued = [
+                tid for tid in self.task_order
+                if (t := self.tasks.get(tid)) and t.status == "queued"
+            ]
+            index = queued.index(task_id)
+            if to == "bottom":
+                if index < len(queued) - 1:
+                    self._append_to_queue_locked(task)
+            elif to == "top":
+                if index > 0:
+                    self.task_order.remove(task_id)
+                    self.task_order.insert(self.task_order.index(queued[0]), task_id)
+            else:
+                neighbour = index - 1 if to == "up" else index + 1
+                if 0 <= neighbour < len(queued):
+                    a = self.task_order.index(task_id)
+                    b = self.task_order.index(queued[neighbour])
+                    self.task_order[a], self.task_order[b] = self.task_order[b], self.task_order[a]
+        logger.info("Task %s moved %s in the queue", task_id, to)
+        return True
+
     def retry_task(self, task_id: str) -> bool:
-        """Re-queue a failed task in place.
+        """Re-queue a failed task at the end of the queue.
 
         The task keeps its output template and tracked files, so the retry writes to the
         same filename and yt-dlp can continue from any partial file the failed run left.
@@ -242,6 +279,7 @@ class DownloadManager:
                     )
                 self._reserved_names[task_id] = reserved
 
+            self._append_to_queue_locked(task)
             task.status = "queued"
             task.error_message = None
             task.cancel_requested = False
@@ -256,8 +294,14 @@ class DownloadManager:
         logger.info("Task %s re-queued for retry", task_id)
         return True
 
+    def _append_to_queue_locked(self, task: DownloadTask) -> None:
+        """Move a task to the end of the dispatch order, behind every task already waiting."""
+        self.task_order.remove(task.id)
+        self.task_order.append(task.id)
+
     def _requeue_locked(self, task: DownloadTask) -> None:
-        """Put a paused task back in the queue; the dispatcher applies the limits."""
+        """Put a paused task back at the end of the queue; the dispatcher applies the limits."""
+        self._append_to_queue_locked(task)
         task.pause_requested = False
         task.resume_requested = False
         task.status = "queued"
