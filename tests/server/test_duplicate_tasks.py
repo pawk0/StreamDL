@@ -5,6 +5,7 @@ import logging
 import sys
 import threading
 from pathlib import Path
+from typing import override
 
 import pytest
 
@@ -18,9 +19,11 @@ pytestmark = pytest.mark.manual_dispatch
 
 
 class SimpleVideoHandler(http.server.SimpleHTTPRequestHandler):
+    @override
     def log_message(self, format, *args):
         pass
 
+    @override
     def do_GET(self):
         self.send_response(200)
         self.send_header("Content-Type", "video/mp4")

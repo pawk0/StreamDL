@@ -49,7 +49,7 @@ def reset_registry():
     ("/relative/path/pass_md5/xyz", False),
     ("", False),
     (None, False),
-    (12345, False),  # pyrefly: ignore [bad-argument-type] - testing runtime type safety
+    (12345, False),
 ])
 def test_is_valid_http_url(url, expected):
     assert is_valid_http_url(url) is expected

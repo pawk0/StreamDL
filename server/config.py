@@ -245,7 +245,7 @@ def _normalize_provider(raw: object) -> ProviderConfig | None:
     }
 
 
-def normalize_providers(providers: list) -> list[ProviderConfig]:
+def normalize_providers(providers: list[Any]) -> list[ProviderConfig]:
     """Repair provider entries from a hand-edited settings.json or a settings update.
 
     Matching and the dispatcher rely on this shape. Entries without a usable name are dropped.
@@ -460,14 +460,14 @@ def _candidate_hosts(*urls: str | None) -> list[str]:
     return hosts
 
 
-def _configured_providers(settings: Mapping[str, Any]) -> list:
+def _configured_providers(settings: Mapping[str, Any]) -> list[Any]:
     providers = settings.get("providers")
     if providers is None or not isinstance(providers, list):
         return DEFAULT_PROVIDERS
     return providers
 
 
-def _find_provider(hosts: list[str], providers: list) -> dict | None:
+def _find_provider(hosts: list[str], providers: list[Any]) -> dict[str, Any] | None:
     """Returns the first configured provider whose patterns match any of the hosts."""
     for p in providers:
         if not isinstance(p, dict):
@@ -509,7 +509,7 @@ def tls_fallback_provider_name(url: str, settings: Mapping[str, Any] | None = No
     return str(provider.get("name", "Provider"))
 
 
-def _provider_limit(provider: dict | None, settings: Mapping[str, Any]) -> int:
+def _provider_limit(provider: Mapping[str, Any] | None, settings: Mapping[str, Any]) -> int:
     """A provider's own max_concurrent, else the max_concurrent_per_provider every provider inherits."""
     default_limit = settings.get("max_concurrent_per_provider", 1)
     if provider is None:
