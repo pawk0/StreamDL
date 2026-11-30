@@ -1,0 +1,176 @@
+import os
+import threading
+import time
+
+import pytest
+
+from server.engine import (
+    DownloadCancelledError,
+    DownloadPausedError,
+    ProgressTracker,
+)
+from server.task import DownloadTask
+
+
+class StatusLog:
+    """A StatusReporter that records every report and accepts them all."""
+
+    def __init__(self) -> None:
+        self.reports: list[str] = []
+
+    def __call__(self, task: DownloadTask, status: str, error: str | None) -> bool:
+        self.reports.append(status)
+        return True
+
+
+@pytest.fixture
+def task(isolated_env):
+    return DownloadTask("tracker", "https://media.test/video.mp4", title="Tracker")
+
+
+def downloading(downloaded: int, total: int | None = None, name: str = "video.mp4.part", **extra) -> dict:
+    return {
+        "status": "downloading", "filename": "video.mp4", "tmpfilename": name,
+        "downloaded_bytes": downloaded, "total_bytes": total, **extra,
+    }
+
+
+def test_progress_never_moves_backwards_within_a_file(task):
+    tracker = ProgressTracker(task, StatusLog())
+
+    tracker.on_progress(downloading(50, 100))
+    assert (task.progress, task.downloaded_bytes) == (50.0, 50)
+
+    # A grown size estimate would put the ratio at 30%; the bar and byte count stay put.
+    tracker.on_progress(downloading(60, 200))
+    assert (task.progress, task.downloaded_bytes, task.total_bytes) == (50.0, 60, 200)
+
+    # A late callback with fewer bytes neither lowers the count nor the bar.
+    tracker.on_progress(downloading(40, 200))
+    assert (task.progress, task.downloaded_bytes) == (50.0, 60)
+
+    tracker.on_progress(downloading(180, 200))
+    assert (task.progress, task.downloaded_bytes) == (90.0, 180)
+
+
+def test_each_stream_file_starts_from_its_own_baseline(task):
+    tracker = ProgressTracker(task, StatusLog())
+
+    tracker.on_progress(downloading(90, 100, name="video.f1.mp4.part"))
+    tracker.on_progress(downloading(10, 100, name="video.f2.m4a.part"))
+
+    assert (task.progress, task.downloaded_bytes) == (10.0, 10)
+
+
+@pytest.mark.parametrize(
+    ("calls", "expected"),
+    [
+        pytest.param([downloading(10), downloading(20), downloading(30)], 3, id="growing"),
+        pytest.param([downloading(10), downloading(10), downloading(5)], 1, id="repeated-or-smaller"),
+        pytest.param([downloading(0)], 0, id="no-bytes"),
+        pytest.param(
+            [downloading(10, name="a.part"), downloading(10, name="b.part")], 2, id="separate-files",
+        ),
+        pytest.param(
+            [{"status": "downloading", "downloaded_bytes": 10}], 0, id="no-file-name",
+        ),
+        pytest.param([{"status": "finished", "filename": "video.mp4"}], 0, id="finished"),
+    ],
+)
+def test_events_count_calls_that_received_new_bytes(task, calls, expected):
+    tracker = ProgressTracker(task, StatusLog())
+    for call in calls:
+        tracker.on_progress(call)
+    assert tracker.events == expected
+
+
+def test_concurrent_progress_calls_are_serialized(task):
+    active = 0
+    overlaps = 0
+    guard = threading.Lock()
+
+    def report_status(task, status, error):
+        nonlocal active, overlaps
+        with guard:
+            active += 1
+            overlaps += active > 1
+        time.sleep(0.0005)
+        with guard:
+            active -= 1
+        return True
+
+    tracker = ProgressTracker(task, report_status)
+    threads_count, calls_per_thread = 8, 50
+    start = threading.Barrier(threads_count)
+
+    def worker(offset: int) -> None:
+        start.wait()
+        for step in range(calls_per_thread):
+            tracker.on_progress(downloading(offset + step * threads_count, 10_000))
+
+    threads = [threading.Thread(target=worker, args=(offset,)) for offset in range(1, threads_count + 1)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    highest = threads_count + (calls_per_thread - 1) * threads_count
+    assert overlaps == 0
+    assert task.downloaded_bytes == highest
+    assert task.progress == round(highest / 10_000 * 100, 1)
+    assert 1 <= tracker.events <= threads_count * calls_per_thread
+
+
+def test_finished_call_reports_processing_and_sets_output(task, tmp_path):
+    reports = StatusLog()
+    tracker = ProgressTracker(task, reports)
+    output = str(tmp_path / "video.mp4")
+
+    tracker.on_progress({"status": "finished", "filename": output})
+
+    assert reports.reports == ["processing"]
+    assert (task.progress, task.speed, task.eta) == (100.0, "Finalizing...", "00:00")
+    assert task.filepath == os.path.abspath(output)
+    assert os.path.abspath(output) in task.tracked_files
+
+
+def test_disk_check_runs_only_for_downloading_calls(task):
+    checks: list[None] = []
+    tracker = ProgressTracker(task, StatusLog(), check_disk=lambda: checks.append(None))
+
+    tracker.on_progress(downloading(10, 100))
+    tracker.on_progress({"status": "finished", "filename": "video.mp4"})
+
+    assert len(checks) == 1
+
+
+@pytest.mark.parametrize(
+    ("flag", "error"),
+    [("cancel_requested", DownloadCancelledError), ("pause_requested", DownloadPausedError)],
+)
+def test_hooks_raise_once_interrupted(task, flag, error):
+    reports = StatusLog()
+    tracker = ProgressTracker(task, reports)
+    setattr(task, flag, True)
+
+    with pytest.raises(error):
+        tracker.on_progress(downloading(10, 100))
+    with pytest.raises(error):
+        tracker.on_postprocess({"status": "started", "info_dict": {}})
+
+    # The files seen are still tracked for cleanup, but no progress is reported.
+    assert os.path.abspath("video.mp4.part") in task.tracked_files
+    assert reports.reports == []
+    assert tracker.events == 0
+
+
+def test_audio_extraction_tracks_converted_file_before_it_exists(task, tmp_path):
+    tracker = ProgressTracker(task, StatusLog())
+    source = str(tmp_path / "song.webm")
+
+    tracker.on_postprocess({
+        "status": "started", "postprocessor": "ExtractAudio",
+        "info_dict": {"filepath": source, "ext": "webm"},
+    })
+
+    assert task.tracked_files == {source, str(tmp_path / "song.mp3")}
