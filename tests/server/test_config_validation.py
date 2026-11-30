@@ -9,6 +9,11 @@ import pytest
 from server.config import (
     DEFAULT_DOWNLOAD_DIR,
     MAX_CONCURRENT,
+    MAX_CONCURRENT_FRAGMENTS,
+    MAX_FREE_SPACE_MB,
+    MIN_CONCURRENT,
+    MIN_CONCURRENT_FRAGMENTS,
+    MIN_FREE_SPACE_MB,
     VALID_FORMATS,
     VALID_QUALITIES,
     VALID_TLS_MODES,
@@ -224,9 +229,18 @@ def test_dashboard_choices_match_server(select_id, choices):
     assert tuple(re.findall(r'<option value="([^"]+)"', select.group(1))) == choices
 
 
-@pytest.mark.parametrize("input_id", ["setting-concurrency", "setting-provider-concurrency"])
-def test_dashboard_concurrency_sliders_match_server_limit(input_id):
-    html = TEMPLATE.read_text(encoding="utf-8")
-    match = re.search(rf'<input[^>]*id="{input_id}"[^>]*>', html)
+@pytest.mark.parametrize(
+    ("input_id", "low", "high"),
+    [
+        ("setting-concurrency", MIN_CONCURRENT, MAX_CONCURRENT),
+        ("setting-provider-concurrency", MIN_CONCURRENT, MAX_CONCURRENT),
+        ("input-new-provider-limit", MIN_CONCURRENT, MAX_CONCURRENT),
+        ("setting-fragment-concurrency", MIN_CONCURRENT_FRAGMENTS, MAX_CONCURRENT_FRAGMENTS),
+        ("setting-min-free-space", MIN_FREE_SPACE_MB, MAX_FREE_SPACE_MB),
+    ],
+)
+def test_dashboard_inputs_render_server_bounds(client, input_id, low, high):
+    """The dashboard scripts clamp to these attributes, so they must come from server/config.py."""
+    match = re.search(rf'<input[^>]*id="{input_id}"[^>]*>', client.get("/").text)
     assert match, input_id
-    assert f'max="{MAX_CONCURRENT}"' in match.group(0)
+    assert f'min="{low}" max="{high}"' in match.group(0)
