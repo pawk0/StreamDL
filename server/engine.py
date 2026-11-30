@@ -16,6 +16,7 @@ from yt_dlp.utils import ContentTooShortError, DownloadError, replace_extension
 
 from server.cleanup import release_file_handles
 from server.config import (
+    Settings,
     clamp_concurrent_fragments,
     load_settings,
     min_free_space_bytes,
@@ -287,6 +288,436 @@ def claim_unreserved_name(task: DownloadTask, download_dir: str, stem: str) -> s
     return get_unique_base(download_dir, stem)
 
 
+def raise_if_interrupted(task: DownloadTask) -> None:
+    """Raise once the user has asked to cancel or pause the task."""
+    if task.cancel_requested:
+        raise DownloadCancelledError("Download cancelled by user.")
+    if task.pause_requested:
+        raise DownloadPausedError("Download paused by user.")
+
+
+class DiskReserveCheck:
+    """Stops a running download once free space drops below the reserve.
+
+    Checks at most once every DISK_CHECK_INTERVAL_SECONDS; calls in between return at once.
+    """
+
+    def __init__(self, directory: str, min_free_bytes: int) -> None:
+        self._directory = directory
+        self._min_free_bytes = min_free_bytes
+        self._last_check = time.monotonic()
+
+    def __call__(self) -> None:
+        now = time.monotonic()
+        if now - self._last_check < DISK_CHECK_INTERVAL_SECONDS:
+            return
+        self._last_check = now
+        ensure_reserve(self._directory, self._min_free_bytes)
+
+
+class ProgressTracker:
+    """Applies yt-dlp's progress and post-processor hook calls to a task.
+
+    on_progress and on_postprocess are the hooks handed to yt-dlp. With
+    concurrent_fragment_downloads > 1, yt-dlp calls on_progress from every fragment worker
+    at once, so the tracker changes its own state and the task's only under one lock.
+    """
+
+    def __init__(
+        self,
+        task: DownloadTask,
+        report_status: StatusReporter,
+        check_disk: Callable[[], None] | None = None,
+    ) -> None:
+        self._task = task
+        self._report_status = report_status
+        self._check_disk = check_disk
+        self._lock = threading.Lock()
+        # Highest byte count and percentage seen per stream file. Separate video/audio downloads
+        # each report their own counters, so progress is only comparable within the same file.
+        self._high_water: dict[str, int] = {}
+        self._progress: dict[str, float] = {}
+        self._events = 0
+
+    @property
+    def events(self) -> int:
+        """How many progress calls so far moved a stream file past its previous byte count."""
+        with self._lock:
+            return self._events
+
+    def on_progress(self, d: Mapping[str, Any]) -> None:
+        # Snapshot first: other fragment threads keep mutating yt-dlp's shared dict.
+        d = dict(d)
+        task = self._task
+        status = d.get("status")
+        fn = d.get("filename")
+        tmpfn = d.get("tmpfilename")
+        with self._lock:
+            if fn:
+                task.track(fn)
+                if not task.filename:
+                    task.set_output(fn)
+            if tmpfn:
+                task.track(tmpfn)
+
+            raise_if_interrupted(task)
+            if status == "downloading":
+                if self._check_disk is not None:
+                    self._check_disk()
+                self._apply_progress(d, tmpfn or fn)
+            elif status == "finished":
+                self._report_status(task, "processing", None)
+                task.progress = 100.0
+                task.speed = "Finalizing..."
+                task.eta = "00:00"
+                if fn:
+                    task.set_output(fn)
+
+    def on_postprocess(self, d: Mapping[str, Any]) -> None:
+        # yt-dlp passes the file a post-processor works on in info_dict. Its "finished" call
+        # reuses the info from before the run, so the final path comes from extract_info.
+        info = d.get("info_dict") or {}
+        fn = info.get("filepath")
+        if isinstance(fn, str):
+            with self._lock:
+                self._task.track(fn)
+                if d.get("status") == "started" and d.get("postprocessor") == "ExtractAudio":
+                    # ffmpeg writes the converted file in place and leaves it half-written if it
+                    # fails, so track it before it exists for cleanup to find.
+                    converted = replace_extension(fn, AUDIO_CODEC, info.get("ext"))
+                    self._task.track(converted)
+
+        raise_if_interrupted(self._task)
+
+    def _apply_progress(self, d: Mapping[str, Any], stream_key: str | None) -> None:
+        """Copy one "downloading" call onto the task. The caller holds the lock."""
+        task = self._task
+        self._report_status(task, "downloading", None)
+        downloaded = d.get("downloaded_bytes") or 0
+        total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+        speed = d.get("speed") or 0
+        eta = d.get("eta")
+
+        # Handle HLS fragments progress if byte count isn't available
+        frag_index = d.get("fragment_index")
+        frag_count = d.get("fragment_count")
+
+        progress: float | None = None
+        if total > 0:
+            progress = round((downloaded / total) * 100, 1)
+            task.total_bytes = total
+        elif frag_count and frag_count > 0:
+            progress = round(((frag_index or 0) / frag_count) * 100, 1)
+        elif "_percent_str" in d:
+            try:
+                progress = float(re.sub(r'[^\d.]', '', d["_percent_str"]))
+            except (ValueError, TypeError) as e:
+                logger.debug(f"Failed to parse percent string {d.get('_percent_str')}: {e}")
+
+        if stream_key:
+            if downloaded > self._high_water.get(stream_key, 0):
+                self._high_water[stream_key] = downloaded
+                self._events += 1
+            downloaded = self._high_water.get(stream_key, downloaded)
+            # yt-dlp re-estimates fragmented totals as fragments land (faster with parallel
+            # fragments), so a raw ratio can dip; the bar only moves forward within a file.
+            if progress is not None:
+                progress = max(progress, self._progress.get(stream_key, 0.0))
+                self._progress[stream_key] = progress
+
+        if progress is not None:
+            task.progress = min(progress, 100.0)
+        task.downloaded_bytes = downloaded
+        task.speed_raw = speed
+        task.speed = f"{format_bytes(speed)}/s" if speed else "Calculating..."
+        task.eta = format_eta(eta)
+
+
+def _is_staged(path: str, staging: str) -> bool:
+    """True when path is directly inside the (absolute) staging folder."""
+    return os.path.normcase(os.path.dirname(os.path.abspath(path))) == os.path.normcase(staging)
+
+
+def _settle_output(task: DownloadTask, info: Mapping[str, Any], staging: str) -> None:
+    """Track the files a finished run reports and point the task at its final output.
+
+    Raises DownloadError when yt-dlp left the result in the staging folder.
+    """
+    # Track files from info dict
+    main_fn = info.get("_filename")
+    if isinstance(main_fn, str):
+        task.track(main_fn)
+    req_downloads = info.get("requested_downloads")
+    final_fn = None
+    if isinstance(req_downloads, list):
+        for req in req_downloads:
+            if isinstance(req, dict):
+                req_fn = req.get("_filename")
+                if isinstance(req_fn, str):
+                    task.track(req_fn)
+                # "filepath" is the output after post-processing (e.g. the MP3).
+                post_fn = req.get("filepath")
+                if isinstance(post_fn, str):
+                    task.track(post_fn)
+                    final_fn = post_fn
+
+    # Paths seen while downloading point into the staging folder, not at the result.
+    if task.filepath and _is_staged(task.filepath, staging):
+        task.filepath = None
+    # Prefer the post-processed output; otherwise keep the file detected while downloading
+    if final_fn:
+        task.set_output(final_fn)
+    elif not task.filepath and isinstance(main_fn, str):
+        task.set_output(main_fn)
+    elif not task.filepath and isinstance(req_downloads, list) and req_downloads:
+        req = req_downloads[0]
+        if isinstance(req, dict):
+            req_fn = req.get("_filename")
+            if isinstance(req_fn, str):
+                task.set_output(req_fn)
+
+    # yt-dlp only warns when it cannot move the result out of the staging folder
+    # (a file with that name appeared in the download folder meanwhile).
+    if task.filepath:
+        left_behind = os.path.join(staging, os.path.basename(task.filepath))
+        if os.path.exists(left_behind):
+            raise DownloadError(
+                f"Finished file was kept in {staging} because "
+                f"{task.filepath} already exists. Move or rename one of them."
+            )
+
+
+class _DownloadJob:
+    """The yt-dlp runs for one task: what they share and the state carried between them."""
+
+    def __init__(
+        self,
+        task: DownloadTask,
+        download_dir: str,
+        url: str,
+        headers: dict[str, str],
+        settings: Settings,
+        claim_name: NameClaimer,
+        tracker: ProgressTracker,
+    ) -> None:
+        self.task = task
+        self.download_dir = download_dir
+        self.url = url
+        self.headers = headers
+        self.settings = settings
+        self.tls_mode = settings["tls_mode"]
+        self.min_free_bytes = min_free_space_bytes(settings)
+        self.claim_name = claim_name
+        self.tracker = tracker
+        self.staging = os.path.abspath(staging_dir(download_dir))
+        # Kept from an earlier run when a later pre-extraction yields no estimate.
+        self.space_estimate: SpaceEstimate | None = None
+
+    def run_with_tls_fallback(self, opts: dict[str, Any]) -> None:
+        """Run the download; on a certificate failure apply the configured TLS mode.
+
+        In "auto" mode a provider that opted into the fallback gets one more attempt with
+        verification off; otherwise the failure becomes a TLS verification error.
+        """
+        task = self.task
+        try:
+            self.run_resuming(opts)
+        except Exception as first_err:
+            if (
+                task.cancel_requested or task.pause_requested
+                or isinstance(first_err, (DownloadCancelledError, DownloadPausedError))
+                or not is_tls_cert_error(first_err)
+            ):
+                raise
+            if self.tls_mode == "strict":
+                raise tls_verification_error(self.url, first_err, strict=True) from first_err
+            if self.tls_mode != "auto" or opts.get("nocheckcertificate"):
+                raise
+            provider_display = tls_fallback_provider_name(self.url, settings=self.settings)
+            if provider_display is None:
+                raise tls_verification_error(self.url, first_err, strict=False) from first_err
+            logger.warning(
+                f"TLS certificate verification failed for task {task.id} ({self.url}): {first_err}. "
+                f"Retrying with TLS verification bypassed for matched provider '{provider_display}' rotating domain."
+            )
+            retry_opts = dict(opts)
+            retry_opts["nocheckcertificate"] = True
+            self.run_resuming(retry_opts)
+
+    def run_resuming(self, opts: dict[str, Any]) -> None:
+        """Re-run yt-dlp after retry exhaustion as long as the previous run made progress.
+
+        Each run resumes from the .part file (continuedl), so a flaky server only fails
+        the task once a whole run of retries passes without receiving any new bytes.
+        """
+        task = self.task
+        while True:
+            events_before = self.tracker.events
+            try:
+                self.run(opts)
+                return
+            except Exception as err:
+                if task.cancel_requested or task.pause_requested or not is_resumable_transfer_error(err):
+                    raise
+                # A run made progress if any stream file grew past its previous high-water mark.
+                if self.tracker.events == events_before:
+                    raise
+                logger.warning(
+                    "Task %s exhausted retries after receiving new data; resuming: %s",
+                    task.id, console_safe(str(err)),
+                )
+            raise_if_interrupted(task)
+
+    def run(self, opts: dict[str, Any]) -> None:
+        """One yt-dlp run: pre-extract and claim the name, download, then settle the output."""
+        task = self.task
+        logger.debug(
+            "Task %s effective headers: %s; TLS mode=%s; fragment threads=%s",
+            task.id, summarize_headers(opts["http_headers"]), self.tls_mode, opts["concurrent_fragment_downloads"],
+        )
+        with yt_dlp.YoutubeDL(cast(Any, opts)) as ydl:
+            cookie_header = get_header(self.headers, "Cookie")
+            if cookie_header:
+                scope_cookie_header(ydl.cookiejar, cookie_header, self.url)
+            self._prepare(ydl)
+            raise_if_interrupted(task)
+
+            # Keep the same naming policy even if metadata pre-extraction failed.
+            if not task.output_template:
+                task.output_template = opts["outtmpl"]
+
+            # Refuse to start when the estimated output (or, if unknown, the reserve) does not fit.
+            SPACE_LEDGER.claim(task.id, self.download_dir, self.space_estimate, task.tracked_files, self.min_free_bytes)
+
+            info = ydl.extract_info(self.url, download=True)
+            if info:
+                apply_info_metadata(task, info)
+                _settle_output(task, info, self.staging)
+
+    def _prepare(self, ydl: Any) -> None:
+        """Extract metadata without downloading: title, thumbnail, space estimate and name."""
+        task = self.task
+        try:
+            info = ydl.extract_info(self.url, download=False)
+            if info:
+                apply_info_metadata(task, info)
+                self.space_estimate = estimate_required_space(
+                    info, MP3_QUALITY_KBPS if task.quality.lower() == "audio" else None
+                ) or self.space_estimate
+                self._claim_planned_name(ydl, info)
+        except Exception as extract_err:  # noqa: BLE001 - non-fatal pre-extraction failure should not abort download
+            logger.warning("Task %s metadata pre-extraction failed; retrying download: %s", task.id, redact_message(str(extract_err)))
+
+    def _claim_planned_name(self, ydl: Any, info: Mapping[str, Any]) -> None:
+        """Claim a collision-free name for the planned file and pin it in the output template."""
+        task = self.task
+        try:
+            planned_fn = ydl.prepare_filename(info)
+            if not planned_fn:
+                return
+            planned_stem = os.path.splitext(os.path.basename(planned_fn))[0]
+            unique_stem = (
+                planned_stem if task.output_template
+                else self.claim_name(task, self.download_dir, planned_stem)
+            )
+            if unique_stem != planned_stem:
+                task.title = unique_stem
+                if "outtmpl" in ydl.params and isinstance(ydl.params["outtmpl"], dict):
+                    ydl.params["outtmpl"]["default"] = f"{sanitize_filename(unique_stem)}.%(ext)s"
+                planned_fn = ydl.prepare_filename(info)
+
+            # Pin the resolved name; relative so the staging folder still applies.
+            task.output_template = (
+                os.path.splitext(os.path.basename(planned_fn))[0].replace("%", "%%") + ".%(ext)s"
+            )
+            if isinstance(ydl.params.get("outtmpl"), dict):
+                ydl.params["outtmpl"]["default"] = task.output_template
+            task.track(planned_fn)
+            if not task.filepath:
+                task.set_output(planned_fn)
+        except (KeyError, ValueError, TypeError, AttributeError, OSError) as plan_err:
+            logger.debug(f"Planned filename estimation non-fatal warning: {plan_err}")
+
+
+def _begin(task: DownloadTask, report_status: StatusReporter) -> bool:
+    """Report the task as downloading unless it was cancelled or paused before it started."""
+    # Verify cancellation state before transitioning to downloading to prevent
+    # thread startup race conditions from overwriting user cancellation.
+    if task.cancel_requested or task.status == "cancelled":
+        logger.info(f"Task {task.id} was cancelled before download began.")
+        report_status(task, "cancelled", None)
+        return False
+
+    if task.pause_requested:
+        report_status(task, "pausing", None)
+        return False
+
+    if not report_status(task, "downloading", None):
+        logger.info(f"Task {task.id} was cancelled before download began.")
+        report_status(task, "cancelled", None)
+        return False
+    return True
+
+
+def _resolve_stream(task: DownloadTask, resolver: UrlResolver) -> tuple[str, dict[str, str]]:
+    """The URL and headers to download, after the resolver had a chance to replace them."""
+    download_url = task.url
+    download_headers = dict(task.headers)
+    try:
+        resolved = resolver(download_url, download_headers)
+        if resolved:
+            download_url, extra_headers = resolved
+            download_headers.update(extra_headers)
+    except Exception as resolve_err:  # noqa: BLE001 - non-fatal resolver failure falls back to original URL
+        logger.warning(
+            "Stream resolution non-fatal warning for task %s (%s): %s",
+            task.id, redact_url(task.url), redact_message(str(resolve_err)),
+        )
+    return download_url, download_headers
+
+
+def _report_completed(task: DownloadTask, report_status: StatusReporter) -> None:
+    """Fill in the finished task's final stats and report it completed."""
+    raise_if_interrupted(task)
+    if is_generic_title(task.title):
+        task.title = task.filename or f"Video {time.strftime('%Y-%m-%d %H:%M')}"
+
+    task.record_file_size()
+    task.progress = 100.0
+    task.speed = "0 B/s"
+    task.eta = "00:00"
+    if not report_status(task, "completed", None):
+        raise DownloadCancelledError("Download cancelled by user.")
+    logger.info(f"Task {task.id} completed successfully: {task.filename}")
+
+
+def _report_error(
+    task: DownloadTask, err: Exception, download_dir: str, report_status: StatusReporter,
+) -> None:
+    """Report how a download that raised err ended: cancelled, paused or failed."""
+    is_cancelled = task.cancel_requested or isinstance(err, DownloadCancelledError) or "cancelled by user" in str(err).lower()
+    if not is_cancelled and (task.pause_requested or isinstance(err, DownloadPausedError)):
+        release_file_handles(task.tracked_files)
+        task.reset_transfer_stats()
+        is_cancelled = not report_status(task, "pausing", None)
+    elif not is_cancelled:
+        space_err = find_space_error(err)
+        if space_err is not None:
+            error_message = str(space_err)
+        elif is_disk_full_error(err):
+            error_message = (
+                f"Disk full: no space left in {download_dir}. Free up space, then retry to resume. ({err})"
+            )
+        else:
+            error_message = str(err)
+        is_cancelled = not report_status(task, "failed", error_message)
+        if not is_cancelled:
+            logger.error("Task %s failed: %s", task.id, console_safe(error_message))
+    if is_cancelled:
+        report_status(task, "cancelled", None)
+        logger.info(f"Task {task.id} was cancelled; its temporary files are removed once the worker exits.")
+
+
 def execute_download(
     task: DownloadTask,
     download_dir: str | None = None,
@@ -325,358 +756,35 @@ def execute_download(
     """
     settings = load_settings()
     download_dir = download_dir or settings["download_dir"]
-    tls_mode = settings["tls_mode"]
-    min_free_bytes = min_free_space_bytes(settings)
     os.makedirs(download_dir, exist_ok=True)
-    staging = os.path.abspath(staging_dir(download_dir))
 
-    def is_staged(path: str) -> bool:
-        return os.path.normcase(os.path.dirname(os.path.abspath(path))) == os.path.normcase(staging)
-
-    # Verify cancellation state before transitioning to downloading to prevent
-    # thread startup race conditions from overwriting user cancellation.
-    if task.cancel_requested or task.status == "cancelled":
-        logger.info(f"Task {task.id} was cancelled before download began.")
-        report_status(task, "cancelled", None)
-        return
-
-    if task.pause_requested:
-        report_status(task, "pausing", None)
-        return
-
-    if not report_status(task, "downloading", None):
-        logger.info(f"Task {task.id} was cancelled before download began.")
-        report_status(task, "cancelled", None)
+    if not _begin(task, report_status):
         return
     task.started_at = task.started_at or time.time()
     logger.info("Starting download for task %s: %s", task.id, redact_url(task.url))
     logger.debug("Task %s captured headers: %s", task.id, summarize_headers(task.headers))
 
-    download_url = task.url
-    download_headers = dict(task.headers)
-
-    # Automatic stream resolution via resolver registry (or explicit resolver)
-    resolution_fn = resolver or resolve_url
-    try:
-        resolved = resolution_fn(download_url, download_headers)
-        if resolved:
-            download_url, extra_headers = resolved
-            download_headers.update(extra_headers)
-    except Exception as resolve_err:  # noqa: BLE001 - non-fatal resolver failure falls back to original URL
-        logger.warning(
-            "Stream resolution non-fatal warning for task %s (%s): %s",
-            task.id, redact_url(task.url), redact_message(str(resolve_err)),
-        )
-
-    def check_interruption():
-        if task.cancel_requested:
-            raise DownloadCancelledError("Download cancelled by user.")
-        if task.pause_requested:
-            raise DownloadPausedError("Download paused by user.")
-
-    # Highest byte count and percentage seen per stream file. Separate video/audio downloads
-    # each report their own counters, so progress is only comparable within the same file.
-    stream_high_water: dict[str, int] = {}
-    stream_progress: dict[str, float] = {}
-    progress_events = 0
-    # With concurrent_fragment_downloads > 1 yt-dlp calls this hook from every fragment
-    # worker at once, all sharing one mutable state dict.
-    progress_lock = threading.Lock()
-    space_estimate: SpaceEstimate | None = None
-    last_space_check = time.monotonic()
-
-    def check_disk_reserve() -> None:
-        """Stop the download once free space drops below the reserve (throttled)."""
-        nonlocal last_space_check
-        now = time.monotonic()
-        if now - last_space_check < DISK_CHECK_INTERVAL_SECONDS:
-            return
-        last_space_check = now
-        ensure_reserve(download_dir, min_free_bytes)
-
-    def report_progress(d: dict[str, Any], stream_key: str | None) -> None:
-        nonlocal progress_events
-        report_status(task, "downloading", None)
-        downloaded = d.get("downloaded_bytes") or 0
-        total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
-        speed = d.get("speed") or 0
-        eta = d.get("eta")
-
-        # Handle HLS fragments progress if byte count isn't available
-        frag_index = d.get("fragment_index")
-        frag_count = d.get("fragment_count")
-
-        progress: float | None = None
-        if total > 0:
-            progress = round((downloaded / total) * 100, 1)
-            task.total_bytes = total
-        elif frag_count and frag_count > 0:
-            progress = round(((frag_index or 0) / frag_count) * 100, 1)
-        elif "_percent_str" in d:
-            try:
-                progress = float(re.sub(r'[^\d.]', '', d["_percent_str"]))
-            except (ValueError, TypeError) as e:
-                logger.debug(f"Failed to parse percent string {d.get('_percent_str')}: {e}")
-
-        if stream_key:
-            if downloaded > stream_high_water.get(stream_key, 0):
-                stream_high_water[stream_key] = downloaded
-                progress_events += 1
-            downloaded = stream_high_water.get(stream_key, downloaded)
-            # yt-dlp re-estimates fragmented totals as fragments land (faster with parallel
-            # fragments), so a raw ratio can dip; the bar only moves forward within a file.
-            if progress is not None:
-                progress = max(progress, stream_progress.get(stream_key, 0.0))
-                stream_progress[stream_key] = progress
-
-        if progress is not None:
-            task.progress = min(progress, 100.0)
-        task.downloaded_bytes = downloaded
-        task.speed_raw = speed
-        task.speed = f"{format_bytes(speed)}/s" if speed else "Calculating..."
-        task.eta = format_eta(eta)
-
-    def progress_hook(d):
-        # Snapshot first: other fragment threads keep mutating yt-dlp's shared dict.
-        d = dict(d)
-        status = d.get("status")
-        fn = d.get("filename")
-        tmpfn = d.get("tmpfilename")
-        with progress_lock:
-            if fn:
-                task.track(fn)
-                if not task.filename:
-                    task.set_output(fn)
-            if tmpfn:
-                task.track(tmpfn)
-
-            check_interruption()
-            if status == "downloading":
-                check_disk_reserve()
-                report_progress(d, tmpfn or fn)
-            elif status == "finished":
-                report_status(task, "processing", None)
-                task.progress = 100.0
-                task.speed = "Finalizing..."
-                task.eta = "00:00"
-                if fn:
-                    task.set_output(fn)
-
-    def postprocessor_hook(d):
-        # yt-dlp passes the file a post-processor works on in info_dict. Its "finished" call
-        # reuses the info from before the run, so the final path comes from extract_info.
-        info = d.get("info_dict") or {}
-        fn = info.get("filepath")
-        if isinstance(fn, str):
-            with progress_lock:
-                task.track(fn)
-                if d.get("status") == "started" and d.get("postprocessor") == "ExtractAudio":
-                    # ffmpeg writes the converted file in place and leaves it half-written if it
-                    # fails, so track it before it exists for cleanup to find.
-                    converted = replace_extension(fn, AUDIO_CODEC, info.get("ext"))
-                    task.track(converted)
-
-        check_interruption()
-
+    download_url, download_headers = _resolve_stream(task, resolver or resolve_url)
+    tracker = ProgressTracker(
+        task, report_status, DiskReserveCheck(download_dir, min_free_space_bytes(settings)),
+    )
     ydl_opts = build_ydl_options(
         task=task,
         download_dir=download_dir,
-        progress_hook=progress_hook,
-        postprocessor_hook=postprocessor_hook,
+        progress_hook=tracker.on_progress,
+        postprocessor_hook=tracker.on_postprocess,
         custom_headers=download_headers if download_headers else None,
-        tls_mode=tls_mode,
+        tls_mode=settings["tls_mode"],
         concurrent_fragments=resolve_fragment_limit(settings, task.provider_id),
     )
-
-    def _run_ydl(opts: dict[str, Any]) -> None:
-        nonlocal space_estimate
-        logger.debug(
-            "Task %s effective headers: %s; TLS mode=%s; fragment threads=%s",
-            task.id, summarize_headers(opts["http_headers"]), tls_mode, opts["concurrent_fragment_downloads"],
-        )
-        with yt_dlp.YoutubeDL(cast(Any, opts)) as ydl:
-            cookie_header = get_header(download_headers, "Cookie")
-            if cookie_header:
-                scope_cookie_header(ydl.cookiejar, cookie_header, download_url)
-            # First extract info (without re-downloading if we can fetch title/thumbnail)
-            try:
-                info = ydl.extract_info(download_url, download=False)
-                if info:
-                    apply_info_metadata(task, info)
-                    space_estimate = estimate_required_space(
-                        info, MP3_QUALITY_KBPS if task.quality.lower() == "audio" else None
-                    ) or space_estimate
-
-                    # Check planned filename and disambiguate if colliding on disk
-                    try:
-                        planned_fn = ydl.prepare_filename(info)
-                        if planned_fn:
-                            planned_stem = os.path.splitext(os.path.basename(planned_fn))[0]
-                            unique_stem = (
-                                planned_stem if task.output_template
-                                else claim_name(task, download_dir, planned_stem)
-                            )
-                            if unique_stem != planned_stem:
-                                task.title = unique_stem
-                                if "outtmpl" in ydl.params and isinstance(ydl.params["outtmpl"], dict):
-                                    ydl.params["outtmpl"]["default"] = f"{sanitize_filename(unique_stem)}.%(ext)s"
-                                planned_fn = ydl.prepare_filename(info)
-
-                            # Pin the resolved name; relative so the staging folder still applies.
-                            task.output_template = (
-                                os.path.splitext(os.path.basename(planned_fn))[0].replace("%", "%%") + ".%(ext)s"
-                            )
-                            if isinstance(ydl.params.get("outtmpl"), dict):
-                                ydl.params["outtmpl"]["default"] = task.output_template
-                            task.track(planned_fn)
-                            if not task.filepath:
-                                task.set_output(planned_fn)
-                    except (KeyError, ValueError, TypeError, AttributeError, OSError) as plan_err:
-                        logger.debug(f"Planned filename estimation non-fatal warning: {plan_err}")
-            except Exception as extract_err:  # noqa: BLE001 - non-fatal pre-extraction failure should not abort download
-                logger.warning("Task %s metadata pre-extraction failed; retrying download: %s", task.id, redact_message(str(extract_err)))
-
-            check_interruption()
-
-            # Keep the same naming policy even if metadata pre-extraction failed.
-            if not task.output_template:
-                task.output_template = opts["outtmpl"]
-
-            # Refuse to start when the estimated output (or, if unknown, the reserve) does not fit.
-            SPACE_LEDGER.claim(task.id, download_dir, space_estimate, task.tracked_files, min_free_bytes)
-
-            # Perform actual download
-            info = ydl.extract_info(download_url, download=True)
-            if info:
-                apply_info_metadata(task, info)
-
-                # Track files from info dict
-                main_fn = info.get("_filename")
-                if isinstance(main_fn, str):
-                    task.track(main_fn)
-                req_downloads = info.get("requested_downloads")
-                final_fn = None
-                if isinstance(req_downloads, list):
-                    for req in req_downloads:
-                        if isinstance(req, dict):
-                            req_fn = req.get("_filename")
-                            if isinstance(req_fn, str):
-                                task.track(req_fn)
-                            # "filepath" is the output after post-processing (e.g. the MP3).
-                            post_fn = req.get("filepath")
-                            if isinstance(post_fn, str):
-                                task.track(post_fn)
-                                final_fn = post_fn
-
-                # Paths seen while downloading point into the staging folder, not at the result.
-                if task.filepath and is_staged(task.filepath):
-                    task.filepath = None
-                # Prefer the post-processed output; otherwise keep the file detected while downloading
-                if final_fn:
-                    task.set_output(final_fn)
-                elif not task.filepath and isinstance(main_fn, str):
-                    task.set_output(main_fn)
-                elif not task.filepath and isinstance(req_downloads, list) and req_downloads:
-                    req = req_downloads[0]
-                    if isinstance(req, dict):
-                        req_fn = req.get("_filename")
-                        if isinstance(req_fn, str):
-                            task.set_output(req_fn)
-
-                # yt-dlp only warns when it cannot move the result out of the staging folder
-                # (a file with that name appeared in the download folder meanwhile).
-                if task.filepath:
-                    left_behind = os.path.join(staging, os.path.basename(task.filepath))
-                    if os.path.exists(left_behind):
-                        raise DownloadError(
-                            f"Finished file was kept in {staging} because "
-                            f"{task.filepath} already exists. Move or rename one of them."
-                        )
-
-    def _run_ydl_resuming(opts: dict[str, Any]) -> None:
-        """Re-run yt-dlp after retry exhaustion as long as the previous run made progress.
-
-        Each run resumes from the .part file (continuedl), so a flaky server only fails
-        the task once a whole run of retries passes without receiving any new bytes.
-        """
-        while True:
-            events_before = progress_events
-            try:
-                _run_ydl(opts)
-                return
-            except Exception as err:
-                if task.cancel_requested or task.pause_requested or not is_resumable_transfer_error(err):
-                    raise
-                # A run made progress if any stream file grew past its previous high-water mark.
-                if progress_events == events_before:
-                    raise
-                logger.warning(
-                    "Task %s exhausted retries after receiving new data; resuming: %s",
-                    task.id, console_safe(str(err)),
-                )
-            check_interruption()
+    job = _DownloadJob(task, download_dir, download_url, download_headers, settings, claim_name, tracker)
 
     try:
-        try:
-            check_interruption()
-            _run_ydl_resuming(ydl_opts)
-        except Exception as first_err:
-            if task.cancel_requested or task.pause_requested or isinstance(first_err, (DownloadCancelledError, DownloadPausedError)):
-                raise
-            if is_tls_cert_error(first_err):
-                if tls_mode == "auto" and not ydl_opts.get("nocheckcertificate"):
-                    provider_display = tls_fallback_provider_name(download_url, settings=settings)
-                    if provider_display is not None:
-                        logger.warning(
-                            f"TLS certificate verification failed for task {task.id} ({download_url}): {first_err}. "
-                            f"Retrying with TLS verification bypassed for matched provider '{provider_display}' rotating domain."
-                        )
-                        retry_opts = dict(ydl_opts)
-                        retry_opts["nocheckcertificate"] = True
-                        _run_ydl_resuming(retry_opts)
-                    else:
-                        raise tls_verification_error(download_url, first_err, strict=False) from first_err
-                elif tls_mode == "strict":
-                    raise tls_verification_error(download_url, first_err, strict=True) from first_err
-                else:
-                    raise
-            else:
-                raise
-
-        check_interruption()
-        if is_generic_title(task.title):
-            task.title = task.filename or f"Video {time.strftime('%Y-%m-%d %H:%M')}"
-
-        task.record_file_size()
-        task.progress = 100.0
-        task.speed = "0 B/s"
-        task.eta = "00:00"
-        if not report_status(task, "completed", None):
-            raise DownloadCancelledError("Download cancelled by user.")
-        logger.info(f"Task {task.id} completed successfully: {task.filename}")
-
+        raise_if_interrupted(task)
+        job.run_with_tls_fallback(ydl_opts)
+        _report_completed(task, report_status)
     except Exception as e:  # noqa: BLE001 - top-level thread boundary catches all errors to prevent hung tasks
-        is_cancelled = task.cancel_requested or isinstance(e, DownloadCancelledError) or "cancelled by user" in str(e).lower()
-        if not is_cancelled and (task.pause_requested or isinstance(e, DownloadPausedError)):
-            release_file_handles(task.tracked_files)
-            task.reset_transfer_stats()
-            is_cancelled = not report_status(task, "pausing", None)
-        elif not is_cancelled:
-            space_err = find_space_error(e)
-            if space_err is not None:
-                error_message = str(space_err)
-            elif is_disk_full_error(e):
-                error_message = (
-                    f"Disk full: no space left in {download_dir}. Free up space, then retry to resume. ({e})"
-                )
-            else:
-                error_message = str(e)
-            is_cancelled = not report_status(task, "failed", error_message)
-            if not is_cancelled:
-                logger.error("Task %s failed: %s", task.id, console_safe(error_message))
-        if is_cancelled:
-            report_status(task, "cancelled", None)
-            logger.info(f"Task {task.id} was cancelled; its temporary files are removed once the worker exits.")
+        _report_error(task, e, download_dir, report_status)
         del e
         gc.collect()
     finally:
