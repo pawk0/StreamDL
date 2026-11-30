@@ -447,7 +447,21 @@ function cleanVideoTitle(rawTitle) {
 }
 
 /**
- * Formats a display label for stream selector dropdowns.
+ * Formats a byte count like the server's format_bytes (server/utils.py): 1024-based,
+ * one decimal. Null for anything that is not a positive number.
+ */
+function formatBytes(bytes) {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return null;
+  let value = bytes;
+  for (const unit of ["B", "KB", "MB", "GB", "TB"]) {
+    if (value < 1024) return `${value.toFixed(1)} ${unit}`;
+    value /= 1024;
+  }
+  return `${value.toFixed(1)} PB`;
+}
+
+/**
+ * Formats a display label for stream selector dropdowns, with the size the browser saw.
  */
 function formatStreamLabel(stream, configuredProviders = []) {
   if (!stream || !stream.url) return "Unknown stream";
@@ -456,7 +470,8 @@ function formatStreamLabel(stream, configuredProviders = []) {
     const fn = extractFilename(stream.url);
     const provider = detectProvider(stream.url, stream.referer, configuredProviders);
     const prefix = stream.isMaster ? "⭐ [Master] " : "";
-    return `${prefix}${fn} (${provider || u.hostname})`;
+    const size = formatBytes(stream.size);
+    return `${prefix}${fn} (${provider || u.hostname})${size ? ` · ${size}` : ""}`;
   } catch (e) {
     return stream.url.substring(0, 45) + "...";
   }
@@ -500,6 +515,7 @@ if (typeof globalThis !== "undefined") {
     detectProvider,
     extractFilename,
     cleanVideoTitle,
+    formatBytes,
     formatStreamLabel,
   };
 }
@@ -527,6 +543,7 @@ if (typeof module !== "undefined" && module.exports) {
     detectProvider,
     extractFilename,
     cleanVideoTitle,
+    formatBytes,
     formatStreamLabel,
   };
 }

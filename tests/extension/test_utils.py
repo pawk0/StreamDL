@@ -5,7 +5,7 @@ import pytest
 from playwright.sync_api import sync_playwright
 
 from server.config import DEFAULT_PROVIDERS, DOODSTREAM_DOMAINS, match_provider
-from server.utils import url_origin
+from server.utils import format_bytes, url_origin
 
 EXTENSION_DIR = Path(__file__).resolve().parent.parent.parent / "extension"
 UTILS_JS = (EXTENSION_DIR / "utils.js").read_text(encoding="utf-8")
@@ -562,3 +562,26 @@ def test_format_stream_label(browser_page):
     assert "1080p.m3u8" in label2
     assert "example.com" in label2
 
+
+
+@pytest.mark.parametrize(
+    "size", [1, 1023, 1024, 1536, 734003200, 1024 ** 3 - 1, 5 * 1024 ** 4, 3 * 1024 ** 5, 2048.5],
+)
+def test_format_bytes_matches_server(browser_page, size):
+    assert browser_page.evaluate("s => StreamDLUtils.formatBytes(s)", size) == format_bytes(size)
+
+
+@pytest.mark.parametrize("size", [None, 0, -1, "734003200", True])
+def test_format_bytes_rejects_non_sizes(browser_page, size):
+    assert browser_page.evaluate("s => StreamDLUtils.formatBytes(s)", size) is None
+
+
+@pytest.mark.parametrize(
+    ("size", "suffix"),
+    [(734003200, " · 700.0 MB"), (None, ""), (0, ""), ("big", "")],
+    ids=["measured", "missing", "zero", "not-a-number"],
+)
+def test_format_stream_label_shows_captured_size(browser_page, size, suffix):
+    stream = {"url": "https://cdn.example.com/v/clip.mp4", "isMaster": True, "referer": "", "size": size}
+    label = browser_page.evaluate("s => StreamDLUtils.formatStreamLabel(s, [])", stream)
+    assert label == f"⭐ [Master] clip.mp4 (example.com){suffix}"

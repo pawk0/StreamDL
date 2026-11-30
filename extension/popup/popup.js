@@ -8,6 +8,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const streamTypeBadge = document.getElementById("stream-type-badge");
   const streamFilename = document.getElementById("stream-filename");
   const streamProviderBadge = document.getElementById("stream-provider-badge");
+  const streamSizeBadge = document.getElementById("stream-size-badge");
   const streamUrlText = document.getElementById("stream-url-text");
   const btnCopyUrl = document.getElementById("btn-copy-url");
   const btnClearStreams = document.getElementById("btn-clear-streams");
@@ -156,6 +157,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     streamTypeBadge.textContent = "None";
     streamFilename.textContent = "No stream";
     streamProviderBadge.style.display = "none";
+    if (streamSizeBadge) streamSizeBadge.style.display = "none";
     streamUrlText.textContent = "No stream captured yet. Play video on the page or use 'Download Page URL'.";
     streamUrlText.title = "";
     groupOtherStreams.style.display = "none";
@@ -189,6 +191,11 @@ document.addEventListener("DOMContentLoaded", async () => {
         streamProviderBadge.style.display = "inline-block";
       } else if (streamProviderBadge) {
         streamProviderBadge.style.display = "none";
+      }
+      const size = formatBytes(stream.size);
+      if (streamSizeBadge) {
+        streamSizeBadge.textContent = size || "";
+        streamSizeBadge.style.display = size ? "inline-block" : "none";
       }
       streamUrlText.textContent = stream.url;
       streamUrlText.title = stream.url;

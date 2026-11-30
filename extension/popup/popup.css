@@ -177,6 +177,15 @@ body {
   white-space: nowrap;
 }
 
+.badge-size {
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--text-muted);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  font-size: 9px;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
 .stream-preview {
   background: var(--bg-base);
   border: 1px solid var(--border);

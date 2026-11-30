@@ -107,6 +107,25 @@ def test_download_keeps_selected_stream(browser, providers):
         page.close()
 
 
+def test_stream_list_and_preview_show_captured_size(browser):
+    page = open_popup(browser, [])
+    try:
+        labels = page.eval_on_selector_all("#select-stream-choice option", "opts => opts.map(o => o.textContent)")
+        assert not labels[0].endswith("MB")
+        assert labels[1].endswith(" · 700.0 MB")
+
+        # The first stream has no size, so its badge stays hidden until a measured one is picked.
+        badge = page.locator("#stream-size-badge")
+        assert not badge.is_visible()
+        page.select_option("#select-stream-choice", STREAMS[1]["url"])
+        assert badge.is_visible()
+        assert badge.text_content() == "700.0 MB"
+        page.select_option("#select-stream-choice", STREAMS[0]["url"])
+        assert not badge.is_visible()
+    finally:
+        page.close()
+
+
 def test_popup_preselects_server_default_quality_and_format(browser):
     page = open_popup(browser, [], {"default_quality": "720p", "default_format": "mkv"})
     try:
