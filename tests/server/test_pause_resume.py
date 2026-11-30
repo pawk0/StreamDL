@@ -2,6 +2,7 @@ import contextlib
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import override
 
 import pytest
 
@@ -132,6 +133,7 @@ def test_http_partial_download_resumes_or_restarts(monkeypatch, isolated_env, su
     ranges = []
 
     class Handler(BaseHTTPRequestHandler):
+        @override
         def log_message(self, format, *args):
             pass
 

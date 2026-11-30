@@ -4,7 +4,6 @@ import urllib.error
 import urllib.request
 
 import pytest
-import yt_dlp
 from yt_dlp.utils import DownloadError
 
 from server.config import (
@@ -426,7 +425,7 @@ def test_execute_download_provider_ssl_retry_in_auto_mode(monkeypatch, caplog):
 
         def extract_info(self, url, download=True):
             if not self.opts.get("nocheckcertificate"):
-                raise yt_dlp.utils.DownloadError("Unable to download webpage: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: certificate has expired (_ssl.c:1000)")
+                raise DownloadError("Unable to download webpage: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: certificate has expired (_ssl.c:1000)")
             # With nocheckcertificate=True, download succeeds
             return {
                 "title": "SSL Video",
@@ -502,7 +501,7 @@ def test_execute_download_non_provider_ssl_fails_with_structured_error(monkeypat
             pass
 
         def extract_info(self, url, download=True):
-            raise yt_dlp.utils.DownloadError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self signed certificate")
+            raise DownloadError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self signed certificate")
 
     monkeypatch.setattr("yt_dlp.YoutubeDL", MockYoutubeDL)
 
@@ -534,7 +533,7 @@ def test_execute_download_strict_mode_fails_on_ssl(monkeypatch):
             pass
 
         def extract_info(self, url, download=True):
-            raise yt_dlp.utils.DownloadError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
+            raise DownloadError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
 
     monkeypatch.setattr("yt_dlp.YoutubeDL", MockYoutubeDL)
 
@@ -589,7 +588,7 @@ def test_execute_download_no_tls_retry_for_media_host_on_provider_page(monkeypat
             pass
 
         def extract_info(self, url, download=True):
-            raise yt_dlp.utils.DownloadError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
+            raise DownloadError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
 
     monkeypatch.setattr("yt_dlp.YoutubeDL", MockYoutubeDL)
 

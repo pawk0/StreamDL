@@ -265,7 +265,7 @@ class StreamResolver:
 
     def can_resolve(self, url: str) -> bool:
         try:
-            return bool(self.matcher(url))
+            return self.matcher(url)
         except Exception as e:  # noqa: BLE001 - third-party resolver matcher plugins may raise arbitrary exceptions
             logger.debug("Resolver matcher error for '%s' on %s: %s", self.name, redact_url(url), e)
             return False
