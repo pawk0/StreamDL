@@ -63,9 +63,35 @@ def generate_icon(size: int) -> bytes:
 
     return create_png(size, size, pixels)
 
-icons_dir = Path("extension/icons")
-icons_dir.mkdir(parents=True, exist_ok=True)
-for s in [16, 48, 128]:
-    path = icons_dir / f"icon{s}.png"
-    path.write_bytes(generate_icon(s))
-    print(f"Generated {path} ({s}x{s})")
+def create_ico(images: dict[int, bytes]) -> bytes:
+    """Packs PNG images (keyed by edge size) into a Windows ICO container."""
+    header = struct.pack('<HHH', 0, 1, len(images))  # reserved, type 1 = icon, count
+    entries = bytearray()
+    data = bytearray()
+    offset = len(header) + 16 * len(images)
+    for size, png in sorted(images.items()):
+        # Width/height of 0 means 256 in the ICO directory format.
+        dim = 0 if size >= 256 else size
+        entries.extend(struct.pack('<BBBBHHII', dim, dim, 0, 0, 1, 32, len(png), offset + len(data)))
+        data.extend(png)
+    return header + bytes(entries) + bytes(data)
+
+
+def main() -> None:
+    root = Path(__file__).parent
+
+    icons_dir = root / "extension" / "icons"
+    icons_dir.mkdir(parents=True, exist_ok=True)
+    for s in [16, 48, 128]:
+        path = icons_dir / f"icon{s}.png"
+        path.write_bytes(generate_icon(s))
+        print(f"Generated {path} ({s}x{s})")
+
+    favicon_sizes = [16, 32, 48]
+    favicon = root / "server" / "static" / "favicon.ico"
+    favicon.write_bytes(create_ico({s: generate_icon(s) for s in favicon_sizes}))
+    print(f"Generated {favicon} ({', '.join(f'{s}x{s}' for s in favicon_sizes)})")
+
+
+if __name__ == "__main__":
+    main()
