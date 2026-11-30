@@ -510,13 +510,96 @@ select option {
   margin-bottom: 4px;
 }
 
+/* Labelled URL lines (page, stream) under the title, each with a copy button. */
 .task-url {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   font-size: 0.78rem;
+  line-height: 1.5;
   color: var(--text-dim);
+}
+
+.task-url + .task-url {
+  margin-top: 1px;
+}
+
+.task-url-label {
+  flex-shrink: 0;
+  width: 3.6rem;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  opacity: 0.8;
+}
+
+.task-url-text {
+  flex: 0 1 auto;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: 'JetBrains Mono', monospace;
+  color: inherit;
+}
+
+a.task-url-text {
+  color: var(--text-muted);
+  text-decoration: none;
+  border-radius: 3px;
+}
+
+a.task-url-text:hover {
+  color: #a5b4fc;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+a.task-url-text:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+.btn-copy {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  opacity: 0.45;
+  transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.task-item:hover .btn-copy,
+.btn-copy:focus-visible {
+  opacity: 1;
+}
+
+.btn-copy:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-main);
+}
+
+.btn-copy:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+/* Touch screens have no hover, so the copy buttons stay fully visible. */
+@media (hover: none) {
+  .btn-copy {
+    opacity: 1;
+  }
 }
 
 .task-badges {
@@ -1181,8 +1264,13 @@ input[type="range"] {
   .download-form .input-row {
     flex-direction: column;
   }
+  /* Stretch, so the title block takes the card's width and long URLs are cut short. */
   .task-top {
     flex-direction: column;
+    align-items: stretch;
+  }
+  .task-badges {
+    flex-wrap: wrap;
   }
   .task-bottom {
     flex-direction: column;

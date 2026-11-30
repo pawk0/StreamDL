@@ -22,6 +22,47 @@ export function sanitizeMediaUrl(url) {
   return '';
 }
 
+// The URL, trimmed, when it is an absolute http(s) address; '' otherwise. Use it before
+// putting task data into an href, so a javascript: or data: URL never becomes a link.
+export function httpUrl(url) {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  try {
+    const { protocol } = new URL(trimmed);
+    return (protocol === 'http:' || protocol === 'https:') ? trimmed : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+// Copies text to the clipboard and resolves to whether it worked. The dashboard is served
+// from 127.0.0.1, a secure context, so the Clipboard API is normally there; the hidden
+// textarea covers browsers that lack it or refuse the write.
+export async function copyText(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (e) {
+    // Fall back to execCommand below.
+  }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.opacity = '0';
+  document.body.appendChild(area);
+  area.select();
+  try {
+    return document.execCommand('copy');
+  } catch (e) {
+    return false;
+  } finally {
+    area.remove();
+  }
+}
+
 // Toast notification helper
 export function showToast(message, type = 'info') {
   const container = document.getElementById('toast-container');

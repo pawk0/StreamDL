@@ -32,7 +32,7 @@ The StreamDL browser companion extension requests only the minimum necessary per
 ## How Data Flows
 
 1. **Detection**: When you visit a website containing media, the extension inspects network requests locally to identify adaptive streaming playlists (`.m3u8`, `.mpd`).
-2. **Local Queueing**: When you click "Download Stream" or use the context menu, the extension sends an HTTP POST request containing the media URL, title, and request headers directly to your local server at `http://localhost:7921/api/download`.
+2. **Local Queueing**: When you click "Download Stream" or use the context menu, the extension sends an HTTP POST request containing the media URL, title, request headers, and the URL of the page you found the stream on directly to your local server at `http://localhost:7921/api/download`.
 3. **Downloading**: The local Python server invokes `yt-dlp` to download and merge the media files directly to your configured local directory (defaults to `~/Downloads/VideoDL`).
 4. **Media Host Communication**: Stream requests are made directly between your local computer and the video host CDN. StreamDL acts as a direct client, exactly as if your browser were playing the media. No proxy, relay, or intermediary server is ever used.
 
@@ -43,6 +43,7 @@ The StreamDL browser companion extension requests only the minimum necessary per
 - **Server Configuration**: User settings (such as download paths, concurrency limits, and provider definitions) are saved locally in `settings.json` within your project folder.
 - **Downloaded Media**: Media files are saved exclusively to the destination folder you configure on your local file system.
 - **Logs**: Download task status and logs are kept strictly in local memory and can be cleared at any time from the web dashboard.
+- **Source Page URL**: The page a download was queued from is shown on that task in the dashboard, held only in local memory, and removed when the task is cleared or the server stops. It is never sent to the media host.
 
 ---
 

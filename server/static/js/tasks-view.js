@@ -1,4 +1,4 @@
-import { escapeHtml, sanitizeMediaUrl } from './ui.js';
+import { escapeHtml, httpUrl, sanitizeMediaUrl } from './ui.js';
 
 // Mirror ACTIVE_STATUSES, LIVE_STATUSES and FINAL_STATUSES in server/task.py.
 const ACTIVE_STATUSES = ['downloading', 'processing', 'pausing', 'resuming'];
@@ -23,6 +23,27 @@ function moveButtonsHtml(taskId, position, queuedCount) {
       + '</button>';
   });
   return `<span class="queue-moves" role="group" aria-label="Queue position">${buttons.join('')}</span>`;
+}
+
+const COPY_ICON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
+
+// One labelled URL line with a copy button. `href` turns the URL into a link that opens in
+// a new tab without sending a Referer.
+function urlRowHtml(kind, label, url, href = '') {
+  const text = escapeHtml(url);
+  const value = href
+    ? `<a class="task-url-text" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" title="${text}">${text}</a>`
+    : `<span class="task-url-text" title="${text}">${text}</span>`;
+  const what = `${label} URL`;
+  return `<div class="task-url task-url-${kind}"><span class="task-url-label">${label}</span>${value}`
+    + `<button type="button" class="btn-copy" data-copy="${text}" data-what="${what}" title="Copy ${what.toLowerCase()}" aria-label="Copy ${what.toLowerCase()}">${COPY_ICON}</button></div>`;
+}
+
+// The page line, when the task knows a webpage other than the stream itself, then the stream line.
+function urlRowsHtml(task) {
+  const pageUrl = httpUrl(task.page_url);
+  const pageRow = pageUrl && pageUrl !== task.url ? urlRowHtml('page', 'Page', pageUrl, pageUrl) : '';
+  return pageRow + urlRowHtml('stream', 'Stream', task.url || '');
 }
 
 // Where a size estimate came from (estimate_kind in server/diskspace.py), and whether it is exact.
@@ -343,7 +364,7 @@ export function createTasksView() {
             <div class="task-thumb">${thumbHtml}</div>
             <div class="task-details">
               <div class="task-title" title="${escapeHtml(task.title)}">${escapeHtml(task.title)}</div>
-              <div class="task-url" title="${escapeHtml(task.url)}">${escapeHtml(task.url)}</div>
+              ${urlRowsHtml(task)}
             </div>
           </div>
           <div class="task-badges">

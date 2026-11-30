@@ -139,6 +139,7 @@ class DownloadManager:
         provider_id: str | None = None,
         provider_name: str | None = None,
         provider_limit: int | None = None,
+        page_url: str | None = None,
         size_hint: int | None = None,
     ) -> DownloadTask:
         task_id = str(uuid.uuid4())[:8]
@@ -172,6 +173,7 @@ class DownloadManager:
                 provider_id=provider_id,
                 provider_name=provider_name,
                 provider_limit=provider_limit,
+                page_url=page_url,
             )
             if size_hint:
                 task.size_hint = size_hint

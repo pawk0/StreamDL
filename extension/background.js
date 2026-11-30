@@ -320,6 +320,7 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
       url: targetUrl,
       title: tab ? tab.title : undefined,
       referer: tab ? tab.url : undefined,
+      page_url: tab ? tab.url : undefined,
       headers: streamHeaders
     });
   }
@@ -370,7 +371,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 // Send download command to the local StreamDL server. The popup and the context menu both
 // come through here, so this is the one place request headers are filled in.
 // quality/format left undefined are dropped by JSON.stringify, so the server applies its defaults.
-async function sendDownloadRequest({ url, title, referer, headers: customHeaders, provider, quality, format, size_hint: sizeHint }) {
+async function sendDownloadRequest({ url, title, referer, page_url: pageUrl, headers: customHeaders, provider, quality, format, size_hint: sizeHint }) {
   const serverUrl = await getServerUrl();
   // The worker's navigator.userAgent is the browser's real one, as in the popup.
   const userAgent = typeof navigator !== "undefined" ? navigator.userAgent : "";
@@ -388,6 +389,8 @@ async function sendDownloadRequest({ url, title, referer, headers: customHeaders
         format,
         headers,
         provider,
+        // The tab the stream was found on, shown on the dashboard. Only http(s) pages are sent.
+        page_url: isHttpUrl(pageUrl) ? pageUrl : undefined,
         // Total length the browser saw for this URL; the server only displays it.
         size_hint: sizeHint
       })

@@ -35,6 +35,7 @@ class DownloadRequest(BaseModel):
                     "quality": "720p",
                     "format": "mp4",
                     "headers": {"Referer": "https://player.example.com/"},
+                    "page_url": "https://www.example.com/watch/123",
                 }
             ]
         }
@@ -47,6 +48,18 @@ class DownloadRequest(BaseModel):
     headers: dict[str, str] | None = None
     referer: str | None = None
     provider: str | None = None
+    # The webpage the stream was found on, shown on the dashboard. Display only: never sent
+    # as a request header, and an unusable value is dropped rather than refusing the download.
+    page_url: str | None = None
+
+    @field_validator("page_url", mode="before")
+    @classmethod
+    def http_page_url(cls, value: object) -> str | None:
+        if not isinstance(value, str):
+            return None
+        value = value.strip()
+        return value if is_valid_http_url(value) else None
+
     # Total length the browser saw for `url`; display only, so an unusable value is dropped.
     size_hint: int | None = None
 
@@ -124,6 +137,7 @@ class FolderRequest(BaseModel):
 class TaskResponse(BaseModel):
     id: str
     url: str
+    page_url: str | None
     title: str
     quality: str
     format: str

@@ -232,7 +232,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   // Queues a download through the background worker, which fills in Referer, Origin and
-  // User-Agent. Resolves once the outcome is shown.
+  // User-Agent. The active tab's URL goes along as page_url for the dashboard.
+  // Resolves once the outcome is shown.
   async function queueDownload({ url, referer, headers, sizeHint }) {
     try {
       if (!(await checkServer())) {
@@ -245,6 +246,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         referer,
         headers: { ...(headers || {}) },
         provider: detectProvider(url, referer, configuredProviders),
+        page_url: activeTab ? activeTab.url : undefined,
         quality: selectQuality.value,
         format: selectFormat.value,
         size_hint: sizeHint,
