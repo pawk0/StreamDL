@@ -8,13 +8,16 @@ import time
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
+import yt_dlp
 
 from server.cleanup import cleanup_task_files
 from server.config import save_settings
+from server.engine import build_ydl_options
 from server.task import DownloadTask
-from server.utils import STAGING_DIR_NAME, get_unique_base
+from server.utils import STAGING_DIR_NAME, effective_download_dir, get_unique_base, staging_dir
 
 needs_ffmpeg = pytest.mark.skipif(
     not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs ffmpeg and ffprobe"
@@ -191,3 +194,31 @@ def test_unique_name_avoids_staged_partials(tmp_path, staged_name, expected):
     (staging / staged_name).write_bytes(b"partial")
 
     assert get_unique_base(str(tmp_path), "Clip") == expected
+
+
+@pytest.mark.parametrize(
+    "folder",
+    [
+        "~/Videos",
+        "$STREAMDL_TEST_HOME/Videos",
+        "  ~/Videos  ",
+        "~/Movies: 2024/new.",
+        "~/a?b*c",
+        "~/x/../Videos",
+    ],
+)
+def test_effective_download_dir_is_where_yt_dlp_writes(tmp_path, monkeypatch, folder):
+    """Staging, cleanup and the open-file checks must use the folder yt-dlp really writes to."""
+    home = tmp_path / "home"
+    for var in ("HOME", "USERPROFILE", "STREAMDL_TEST_HOME"):
+        monkeypatch.setenv(var, str(home))
+    task = DownloadTask(task_id="paths", url="https://example.com/clip", title="Clip")
+    opts = build_ydl_options(task, folder, lambda _: None, lambda _: None, tls_mode="auto", concurrent_fragments=1)
+
+    effective = effective_download_dir(folder)
+
+    with yt_dlp.YoutubeDL(cast(Any, opts)) as ydl:
+        assert effective == ydl.get_output_path()
+        assert str(Path(staging_dir(effective)) / "Clip.mp4") == ydl.get_output_path("temp", "Clip.mp4")
+    assert Path(effective).is_relative_to(home)
+    assert effective_download_dir(effective) == effective

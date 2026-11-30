@@ -365,26 +365,28 @@ def open_file(task_id: str, manager: Manager):
         return error_response("Filepath not recorded for this task", 404)
 
     fp = str(task["filepath"])
-    norm_fp = os.path.normcase(os.path.realpath(fp))
+    # containment_error compares case-insensitively where the OS does; open and report
+    # the path in its real case.
+    real_fp = os.path.realpath(fp)
     refused = containment_error(
-        os.path.realpath(load_settings()["download_dir"]), norm_fp, "file", allow_base=False
+        os.path.realpath(load_settings()["download_dir"]), real_fp, "file", allow_base=False
     )
     if refused:
         return error_response(refused, 403)
 
-    ext = Path(norm_fp).suffix.lstrip(".").lower()
+    ext = Path(real_fp).suffix.lstrip(".").lower()
     if ext not in SAFE_MEDIA_EXTENSIONS:
         return error_response(f"Access denied: unsafe file extension '{ext}'", 403)
-    if not Path(norm_fp).exists():
+    if not Path(real_fp).exists():
         return error_response(f"File does not exist: {fp}", 404)
-    if not Path(norm_fp).is_file():
+    if not Path(real_fp).is_file():
         return error_response("Target path is not a regular file", 400)
 
     try:
-        open_with_default_app(norm_fp)
-        return {"success": True, "file": norm_fp}
+        open_with_default_app(real_fp)
+        return {"success": True, "file": real_fp}
     except OSError as e:
-        logger.warning("Could not open file %s: %s", norm_fp, e)
+        logger.warning("Could not open file %s: %s", real_fp, e)
         return error_response("Could not open the file; see the server log for details", 500)
 
 

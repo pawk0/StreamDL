@@ -6,6 +6,7 @@ import urllib.parse
 from collections.abc import Mapping
 from pathlib import Path
 
+from yt_dlp.utils import expand_path, sanitize_path
 from yt_dlp.utils.networking import std_headers
 
 # Fallback User-Agent for requests that arrive without a captured one. yt-dlp keeps this
@@ -19,6 +20,17 @@ STAGING_DIR_NAME = ".streamdl-incomplete"
 # Suffix yt-dlp gives each separately downloaded format stream of an output name, e.g.
 # "name.f137", "name.fhls-720p" or "name.faudio-1". Cleanup and name picking must agree on it.
 FORMAT_STREAM_SUFFIX = r"\.f(?:\d+|ba|bv|hls|dash|audio|video)[a-zA-Z0-9_-]*"
+
+
+def effective_download_dir(folder: str) -> str:
+    """The folder yt-dlp actually writes to when given `folder` as its "home" path.
+
+    yt-dlp strips the path, expands `~` and environment variables, and, because the engine
+    sets `windowsfilenames`, replaces characters such as `:` `?` `*` and trailing dots in
+    folder names on every platform. Normalizing the setting with the same helpers keeps
+    staging, cleanup, disk checks and the open-file checks on the folder yt-dlp uses.
+    """
+    return sanitize_path(expand_path(folder.strip()), force=True)
 
 
 def staging_dir(download_dir: str) -> str:

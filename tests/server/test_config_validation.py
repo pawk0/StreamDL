@@ -63,6 +63,23 @@ def test_load_repairs_invalid_download_dir(isolated_env, download_dir):
     assert load_settings()["download_dir"] == DEFAULT_DOWNLOAD_DIR
 
 
+@pytest.mark.parametrize("raw", ["~/Videos", "$STREAMDL_TEST_HOME/Videos", "  ~/Videos  "])
+def test_download_dir_expands_like_yt_dlp(isolated_env, tmp_path, monkeypatch, raw):
+    """A stored or saved "~" or $VAR folder is the expanded folder, not a literal one in the CWD."""
+    home = tmp_path / "home"
+    for var in ("HOME", "USERPROFILE", "STREAMDL_TEST_HOME"):
+        monkeypatch.setenv(var, str(home))
+    monkeypatch.chdir(tmp_path)
+    write_settings(isolated_env, {"download_dir": raw})
+
+    loaded = load_settings()["download_dir"]
+    saved = save_settings({"download_dir": raw})["download_dir"]
+
+    assert loaded == saved == str(home / "Videos")
+    assert (home / "Videos").is_dir()
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(["downloads", "home", "test_settings.json"])
+
+
 @pytest.mark.parametrize("content", ["[1, 2]", '"text"', "42", "null"])
 def test_non_object_settings_file_falls_back_to_defaults(isolated_env, content):
     isolated_env["settings_file"].write_text(content, encoding="utf-8")

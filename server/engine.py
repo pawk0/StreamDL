@@ -174,6 +174,7 @@ def build_ydl_options(
         "postprocessor_hooks": [postprocessor_hook],
         "quiet": True,
         "no_warnings": True,
+        # Also sanitizes paths["home"]; effective_download_dir (server/utils.py) mirrors it.
         "windowsfilenames": True,
         "restrictfilenames": False,
         "nocheckcertificate": nocheckcertificate,
