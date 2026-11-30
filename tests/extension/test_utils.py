@@ -330,36 +330,28 @@ def test_fill_request_headers(browser_page, captured, referer, expected):
 LULUSTREAM_PROVIDER = {"id": "lulustream", "name": "LuluStream", "patterns": ["*cdn-tnmr.org*", "*lulustream.com*"]}
 
 
-def test_provider_matching_parity(browser_page):
-    providers_list = [dict(p) for p in DEFAULT_PROVIDERS]
-
-    dood_provider = browser_page.evaluate(
+@pytest.mark.parametrize(
+    ("url", "extra_providers", "expected"),
+    [
+        ("https://doodstream.com/d/12345", [], "Doodstream"),
+        ("https://cdn-tnmr.org/video/index.m3u8", [LULUSTREAM_PROVIDER], "LuluStream"),
+        (
+            "https://cdn.media.server.org/remote_control.php?token=abc",
+            [{"id": "custom", "name": "Custom Provider", "patterns": ["*media.server.org*"]}],
+            "Custom Provider",
+        ),
+        ("https://cdn.sub.unknownsite.org/stream.m3u8", [], "unknownsite.org"),
+    ],
+    ids=["default-provider", "added-provider", "custom-pattern", "site-fallback"],
+)
+def test_detect_provider_labels(browser_page, url: str, extra_providers: list[dict[str, Any]], expected: str):
+    """detectProvider labels a URL with the matching provider's name, or its site when none match."""
+    providers = [*[dict(p) for p in DEFAULT_PROVIDERS], *extra_providers]
+    result = browser_page.evaluate(
         """([url, providers]) => StreamDLUtils.detectProvider(url, '', providers)""",
-        ["https://doodstream.com/d/12345", providers_list],
+        [url, providers],
     )
-    assert dood_provider == "Doodstream"
-
-    lulu_provider = browser_page.evaluate(
-        """([url, providers]) => StreamDLUtils.detectProvider(url, '', providers)""",
-        ["https://cdn-tnmr.org/video/index.m3u8", [*providers_list, LULUSTREAM_PROVIDER]],
-    )
-    assert lulu_provider == "LuluStream"
-
-    custom_providers = [
-        *providers_list,
-        {"id": "custom", "name": "Custom Provider", "patterns": ["*media.server.org*"]},
-    ]
-    custom_match = browser_page.evaluate(
-        """([url, providers]) => StreamDLUtils.detectProvider(url, '', providers)""",
-        ["https://cdn.media.server.org/remote_control.php?token=abc", custom_providers],
-    )
-    assert custom_match == "Custom Provider"
-
-    fallback = browser_page.evaluate(
-        """([url, providers]) => StreamDLUtils.detectProvider(url, '', providers)""",
-        ["https://cdn.sub.unknownsite.org/stream.m3u8", providers_list],
-    )
-    assert fallback == "unknownsite.org"
+    assert result == expected
 
 
 PARITY_PROVIDERS = [
