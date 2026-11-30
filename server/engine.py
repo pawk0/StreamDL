@@ -6,7 +6,7 @@ import re
 import threading
 import time
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, cast
 
 import yt_dlp
@@ -25,6 +25,7 @@ from server.config import (
 from server.diagnostics import (
     YtdlpLogger,
     console_safe,
+    debug_enabled,
     redact_message,
     redact_url,
     summarize_headers,
@@ -38,18 +39,20 @@ from server.diskspace import (
     is_disk_full_error,
 )
 from server.patches import apply_ytdlp_patches
-from server.resolvers import resolve_url
+from server.resolvers import UrlResolver, resolve_url
 from server.task import DownloadTask, apply_worker_status
 from server.utils import (
     FALLBACK_USER_AGENT,
     STAGING_DIR_NAME,
     format_bytes,
     format_eta,
+    get_header,
     get_unique_base,
     is_generic_title,
     is_tls_cert_error,
     sanitize_filename,
     staging_dir,
+    title_stem,
 )
 
 logger = logging.getLogger("video_dl.engine")
@@ -105,14 +108,6 @@ def is_resumable_transfer_error(err: BaseException) -> bool:
     return "giving up after" in str(err).lower()
 
 
-def get_cookie_header(headers: dict[str, str] | None) -> str | None:
-    """Return the captured Cookie header value, matching the name case-insensitively."""
-    for name, value in (headers or {}).items():
-        if name.lower() == "cookie" and value:
-            return value
-    return None
-
-
 def scope_cookie_header(cookiejar: http.cookiejar.CookieJar, cookie_header: str | None, url: str) -> int:
     """
     Load a captured Cookie header into yt-dlp's cookie jar, scoped to the download URL's host.
@@ -154,9 +149,7 @@ def build_ydl_options(
 ) -> dict[str, Any]:
     """Builds yt-dlp configuration options based on task quality, target format, TLS policy
     and the number of parallel HLS/DASH fragment requests."""
-    clean_base = None
-    if task.title and not is_generic_title(task.title):
-        clean_base = sanitize_filename(task.title)
+    clean_base = title_stem(task.title)
 
     # Relative to paths["home"]: an absolute template would make yt-dlp ignore the staging folder.
     if clean_base:
@@ -167,9 +160,9 @@ def build_ydl_options(
     if tls_mode is None or concurrent_fragments is None:
         settings = load_settings()
         if tls_mode is None:
-            tls_mode = str(settings.get("tls_mode", "auto")).lower()
+            tls_mode = settings["tls_mode"]
         if concurrent_fragments is None:
-            concurrent_fragments = settings.get("concurrent_fragment_downloads")
+            concurrent_fragments = settings["concurrent_fragment_downloads"]
     concurrent_fragments = clamp_concurrent_fragments(concurrent_fragments)
     nocheckcertificate = (tls_mode == "permissive")
 
@@ -193,9 +186,8 @@ def build_ydl_options(
         "file_access_retries": 3,
         "retry_sleep_functions": {"http": retry_backoff, "fragment": retry_backoff},
     }
-    verbose = os.environ.get("VIDEO_DL_DEBUG", "").lower() in {"1", "true", "yes"}
     ydl_opts["logger"] = YtdlpLogger(task.id)
-    ydl_opts["verbose"] = verbose
+    ydl_opts["verbose"] = debug_enabled()
     # Keep UI progress hooks active while avoiding a console line for each update.
     ydl_opts["noprogress"] = True
 
@@ -273,6 +265,23 @@ StatusReporter = Callable[[DownloadTask, str, str | None], bool]
 NameClaimer = Callable[[DownloadTask, str, str], str]
 
 
+def apply_info_metadata(task: DownloadTask, info: Mapping[str, Any]) -> None:
+    """Adopt the title (only over a placeholder) and thumbnail yt-dlp extracted."""
+    extracted = info.get("title")
+    if extracted and not is_generic_title(extracted) and is_generic_title(task.title):
+        task.title = extracted
+    task.thumbnail = info.get("thumbnail") or task.thumbnail
+
+
+def tls_verification_error(url: str, err: BaseException, strict: bool) -> ValueError:
+    """The error a task fails with when TLS verification fails and no fallback applies."""
+    mode = " in strict mode" if strict else ""
+    return ValueError(
+        f"SSL_ERROR: SSL Certificate Verification Failed{mode} for {url} ({err}). "
+        "suggested_fix: Try Permissive Mode in Settings or add domain to Providers if trusted."
+    )
+
+
 def claim_unreserved_name(task: DownloadTask, download_dir: str, stem: str) -> str:
     """Default NameClaimer for a task run outside a manager: only files on disk are checked."""
     return get_unique_base(download_dir, stem)
@@ -281,7 +290,7 @@ def claim_unreserved_name(task: DownloadTask, download_dir: str, stem: str) -> s
 def execute_download(
     task: DownloadTask,
     download_dir: str | None = None,
-    resolver: Callable[[str, dict[str, str] | None], tuple[str, dict[str, str]] | None] | None = None,
+    resolver: UrlResolver | None = None,
     report_status: StatusReporter = apply_worker_status,
     claim_name: NameClaimer = claim_unreserved_name,
 ) -> None:
@@ -314,12 +323,9 @@ def execute_download(
       3. Close task-scoped streams that are still open (release_file_handles on pause; the
          caller's cleanup_task_files on cancellation) before any file is deleted or reused.
     """
-    if not download_dir:
-        settings = load_settings()
-        download_dir = str(settings.get("download_dir") or "")
-    else:
-        settings = load_settings()
-    tls_mode = str(settings.get("tls_mode", "auto")).lower()
+    settings = load_settings()
+    download_dir = download_dir or settings["download_dir"]
+    tls_mode = settings["tls_mode"]
     min_free_bytes = min_free_space_bytes(settings)
     os.makedirs(download_dir, exist_ok=True)
     staging = os.path.abspath(staging_dir(download_dir))
@@ -438,12 +444,11 @@ def execute_download(
         tmpfn = d.get("tmpfilename")
         with progress_lock:
             if fn:
-                task.tracked_files.add(os.path.abspath(fn))
+                task.track(fn)
                 if not task.filename:
-                    task.filepath = os.path.abspath(fn)
-                    task.filename = os.path.basename(fn)
+                    task.set_output(fn)
             if tmpfn:
-                task.tracked_files.add(os.path.abspath(tmpfn))
+                task.track(tmpfn)
 
             check_interruption()
             if status == "downloading":
@@ -455,8 +460,7 @@ def execute_download(
                 task.speed = "Finalizing..."
                 task.eta = "00:00"
                 if fn:
-                    task.filepath = os.path.abspath(fn)
-                    task.filename = os.path.basename(fn)
+                    task.set_output(fn)
 
     def postprocessor_hook(d):
         # yt-dlp passes the file a post-processor works on in info_dict. Its "finished" call
@@ -465,12 +469,12 @@ def execute_download(
         fn = info.get("filepath")
         if isinstance(fn, str):
             with progress_lock:
-                task.tracked_files.add(os.path.abspath(fn))
+                task.track(fn)
                 if d.get("status") == "started" and d.get("postprocessor") == "ExtractAudio":
                     # ffmpeg writes the converted file in place and leaves it half-written if it
                     # fails, so track it before it exists for cleanup to find.
                     converted = replace_extension(fn, AUDIO_CODEC, info.get("ext"))
-                    task.tracked_files.add(os.path.abspath(converted))
+                    task.track(converted)
 
         check_interruption()
 
@@ -491,17 +495,14 @@ def execute_download(
             task.id, summarize_headers(opts["http_headers"]), tls_mode, opts["concurrent_fragment_downloads"],
         )
         with yt_dlp.YoutubeDL(cast(Any, opts)) as ydl:
-            cookie_header = get_cookie_header(download_headers)
+            cookie_header = get_header(download_headers, "Cookie")
             if cookie_header:
                 scope_cookie_header(ydl.cookiejar, cookie_header, download_url)
             # First extract info (without re-downloading if we can fetch title/thumbnail)
             try:
                 info = ydl.extract_info(download_url, download=False)
                 if info:
-                    extracted = info.get("title")
-                    if extracted and not is_generic_title(extracted) and is_generic_title(task.title):
-                        task.title = extracted
-                    task.thumbnail = info.get("thumbnail") or task.thumbnail
+                    apply_info_metadata(task, info)
                     space_estimate = estimate_required_space(
                         info, MP3_QUALITY_KBPS if task.quality.lower() == "audio" else None
                     ) or space_estimate
@@ -527,10 +528,9 @@ def execute_download(
                             )
                             if isinstance(ydl.params.get("outtmpl"), dict):
                                 ydl.params["outtmpl"]["default"] = task.output_template
-                            task.tracked_files.add(os.path.abspath(planned_fn))
+                            task.track(planned_fn)
                             if not task.filepath:
-                                task.filepath = os.path.abspath(planned_fn)
-                                task.filename = os.path.basename(planned_fn)
+                                task.set_output(planned_fn)
                     except (KeyError, ValueError, TypeError, AttributeError, OSError) as plan_err:
                         logger.debug(f"Planned filename estimation non-fatal warning: {plan_err}")
             except Exception as extract_err:  # noqa: BLE001 - non-fatal pre-extraction failure should not abort download
@@ -548,15 +548,12 @@ def execute_download(
             # Perform actual download
             info = ydl.extract_info(download_url, download=True)
             if info:
-                extracted = info.get("title")
-                if extracted and not is_generic_title(extracted) and is_generic_title(task.title):
-                    task.title = extracted
-                task.thumbnail = info.get("thumbnail") or task.thumbnail
+                apply_info_metadata(task, info)
 
                 # Track files from info dict
                 main_fn = info.get("_filename")
                 if isinstance(main_fn, str):
-                    task.tracked_files.add(os.path.abspath(main_fn))
+                    task.track(main_fn)
                 req_downloads = info.get("requested_downloads")
                 final_fn = None
                 if isinstance(req_downloads, list):
@@ -564,11 +561,11 @@ def execute_download(
                         if isinstance(req, dict):
                             req_fn = req.get("_filename")
                             if isinstance(req_fn, str):
-                                task.tracked_files.add(os.path.abspath(req_fn))
+                                task.track(req_fn)
                             # "filepath" is the output after post-processing (e.g. the MP3).
                             post_fn = req.get("filepath")
                             if isinstance(post_fn, str):
-                                task.tracked_files.add(os.path.abspath(post_fn))
+                                task.track(post_fn)
                                 final_fn = post_fn
 
                 # Paths seen while downloading point into the staging folder, not at the result.
@@ -576,18 +573,15 @@ def execute_download(
                     task.filepath = None
                 # Prefer the post-processed output; otherwise keep the file detected while downloading
                 if final_fn:
-                    task.filepath = os.path.abspath(final_fn)
-                    task.filename = os.path.basename(final_fn)
+                    task.set_output(final_fn)
                 elif not task.filepath and isinstance(main_fn, str):
-                    task.filepath = os.path.abspath(main_fn)
-                    task.filename = os.path.basename(main_fn)
+                    task.set_output(main_fn)
                 elif not task.filepath and isinstance(req_downloads, list) and req_downloads:
                     req = req_downloads[0]
                     if isinstance(req, dict):
                         req_fn = req.get("_filename")
                         if isinstance(req_fn, str):
-                            task.filepath = os.path.abspath(req_fn)
-                            task.filename = os.path.basename(req_fn)
+                            task.set_output(req_fn)
 
                 # yt-dlp only warns when it cannot move the result out of the staging folder
                 # (a file with that name appeared in the download folder meanwhile).
@@ -641,15 +635,9 @@ def execute_download(
                         retry_opts["nocheckcertificate"] = True
                         _run_ydl_resuming(retry_opts)
                     else:
-                        raise ValueError(
-                            f"SSL_ERROR: SSL Certificate Verification Failed for {download_url} ({first_err}). "
-                            "suggested_fix: Try Permissive Mode in Settings or add domain to Providers if trusted."
-                        ) from first_err
+                        raise tls_verification_error(download_url, first_err, strict=False) from first_err
                 elif tls_mode == "strict":
-                    raise ValueError(
-                        f"SSL_ERROR: SSL Certificate Verification Failed in strict mode for {download_url} ({first_err}). "
-                        "suggested_fix: Try Permissive Mode in Settings or add domain to Providers if trusted."
-                    ) from first_err
+                    raise tls_verification_error(download_url, first_err, strict=True) from first_err
                 else:
                     raise
             else:
@@ -670,10 +658,8 @@ def execute_download(
     except Exception as e:  # noqa: BLE001 - top-level thread boundary catches all errors to prevent hung tasks
         is_cancelled = task.cancel_requested or isinstance(e, DownloadCancelledError) or "cancelled by user" in str(e).lower()
         if not is_cancelled and (task.pause_requested or isinstance(e, DownloadPausedError)):
-            release_file_handles(download_dir, task.tracked_files)
-            task.speed = "0 B/s"
-            task.speed_raw = 0
-            task.eta = "--:--"
+            release_file_handles(task.tracked_files)
+            task.reset_transfer_stats()
             is_cancelled = not report_status(task, "pausing", None)
         elif not is_cancelled:
             space_err = find_space_error(e)

@@ -1,6 +1,5 @@
 """Typed HTTP contracts. Captured URLs and headers deliberately remain plain strings."""
 
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -15,12 +14,11 @@ from server.config import (
     MIN_CONCURRENT,
     MIN_CONCURRENT_FRAGMENTS,
     MIN_FREE_SPACE_MB,
+    MediaFormat,
+    Quality,
+    TlsMode,
 )
 from server.utils import is_valid_http_url
-
-# Keep in sync with VALID_QUALITIES and VALID_FORMATS in server/config.py.
-Quality = Literal["best", "1080p", "720p", "480p", "audio"]
-MediaFormat = Literal["mp4", "mkv", "mp3"]
 
 
 class DownloadRequest(BaseModel):
@@ -94,7 +92,7 @@ class SettingsPatch(BaseModel):
     default_quality: Quality = "best"
     default_format: MediaFormat = "mp4"
     providers: list[Provider] = Field(default_factory=list)
-    tls_mode: Literal["auto", "strict", "permissive"] = "auto"
+    tls_mode: TlsMode = "auto"
     concurrent_fragment_downloads: int = Field(
         default=DEFAULT_CONCURRENT_FRAGMENTS,
         ge=MIN_CONCURRENT_FRAGMENTS,

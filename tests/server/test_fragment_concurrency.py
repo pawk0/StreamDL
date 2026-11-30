@@ -152,7 +152,7 @@ def test_load_settings_sanitizes_hand_edited_provider_fragments(isolated_env):
     settings_file.write_text(json.dumps(data), encoding="utf-8")
     providers = load_settings(force_reload=True)["providers"]
     assert [p.get("max_fragments") for p in providers] == [None, MAX_CONCURRENT_FRAGMENTS, None]
-    assert "max_fragments" not in providers[2]
+    assert providers[2]["max_fragments"] is None
 
 
 @pytest.mark.parametrize(("value", "status"), [(None, 200), (1, 200), (MAX_CONCURRENT_FRAGMENTS, 200), (0, 422), (17, 422)])

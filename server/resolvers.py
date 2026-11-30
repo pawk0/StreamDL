@@ -8,8 +8,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any, NamedTuple
 
 from server.config import (
     DOODSTREAM_DOMAINS,
@@ -20,6 +21,7 @@ from server.config import (
 from server.diagnostics import redact_url
 from server.utils import (
     FALLBACK_USER_AGENT,
+    get_header,
     is_domain_or_subdomain,
     is_tls_cert_error,
     is_valid_http_url,
@@ -29,6 +31,16 @@ logger = logging.getLogger("video_dl.resolvers")
 
 DEFAULT_RESOLVER_USER_AGENT = FALLBACK_USER_AGENT
 
+
+
+class ResolvedStream(NamedTuple):
+    """A direct stream URL and the headers to request it with."""
+
+    url: str
+    headers: dict[str, str]
+
+
+# Resolvers may return a plain (url, headers) tuple; the registry hands back a ResolvedStream.
 UrlResolver = Callable[[str, dict[str, str] | None], tuple[str, dict[str, str]] | None]
 UrlMatcher = Callable[[str], bool]
 
@@ -48,8 +60,7 @@ def open_url_with_tls_policy(
     Never monkeypatches process-wide SSL contexts.
     """
     if tls_mode is None:
-        settings = load_settings()
-        tls_mode = str(settings.get("tls_mode", "auto")).lower()
+        tls_mode = load_settings()["tls_mode"]
 
     def _safe_urlopen(r: urllib.request.Request, to: int, ctx: ssl.SSLContext | None) -> Any:
         try:
@@ -84,7 +95,7 @@ def open_url_with_tls_policy(
         raise
 
 
-def is_doodstream_url(url: str | None, settings: dict | None = None) -> bool:
+def is_doodstream_url(url: str | None, settings: Mapping[str, Any] | None = None) -> bool:
     """
     Checks whether the URL is on a Doodstream host: a built-in Doodstream domain, or a
     mirror the user added to the "doodstream" provider in Settings. The built-in list
@@ -98,11 +109,10 @@ def is_doodstream_url(url: str | None, settings: dict | None = None) -> bool:
         return False
     if any(is_domain_or_subdomain(host, d) for d in DOODSTREAM_DOMAINS):
         return True
-    provider_id, _, _ = match_provider(url, settings=settings)
-    return provider_id == "doodstream"
+    return match_provider(url, settings=settings).id == "doodstream"
 
 
-def is_doodstream_embed_url(url: str | None, settings: dict | None = None) -> bool:
+def is_doodstream_embed_url(url: str | None, settings: Mapping[str, Any] | None = None) -> bool:
     """
     Checks whether a URL is a Doodstream page/embed URL requiring stream resolution.
     Direct stream URLs (containing /pass_md5/ or query parameters) do not require resolution.
@@ -112,13 +122,38 @@ def is_doodstream_embed_url(url: str | None, settings: dict | None = None) -> bo
     return "/pass_md5/" not in url and "?" not in url
 
 
+def _forwarded_headers(custom_headers: dict[str, str] | None, own: dict[str, str]) -> dict[str, str]:
+    """The resolver's own headers plus the captured ones, except Referer and Host, which it sets itself."""
+    headers = dict(own)
+    for name, value in (custom_headers or {}).items():
+        if value and name.lower() not in ("referer", "host"):
+            headers[name] = value
+    return headers
+
+
+def _fetch_text(req: urllib.request.Request, what: str, safe_url: str) -> str | None:
+    """A Doodstream response body as text, or None (logged) when the request fails."""
+    try:
+        with open_url_with_tls_policy(req, timeout=12) as resp:
+            return resp.read().decode("utf-8", errors="ignore")
+    except urllib.error.HTTPError as e:
+        logger.warning(f"Doodstream HTTP {e.code} ({e.reason}) fetching {what} for {safe_url}")
+    except urllib.error.URLError as e:
+        logger.warning(f"Doodstream network error fetching {what} for {safe_url}: {e.reason}")
+    except TimeoutError:
+        logger.warning(f"Doodstream timeout fetching {what} for {safe_url}")
+    except OSError as e:
+        logger.warning(f"Doodstream OS/socket error fetching {what} for {safe_url}: {e}")
+    return None
+
+
 def resolve_doodstream(
     url: str,
     custom_headers: dict[str, str] | None = None,
-) -> tuple[str, dict[str, str]] | None:
+) -> ResolvedStream | None:
     """
     Resolves a Doodstream page/embed URL (e.g. /e/xxx or /d/xxx) into the direct streaming media URL.
-    Returns (direct_stream_url, headers_dict) or None if resolution fails.
+    Returns None if resolution fails.
     """
     # Logs name the page URL without its query; the pass_md5 path and stream URL are tokens.
     safe_url = redact_url(url)
@@ -134,39 +169,13 @@ def resolve_doodstream(
         domain = parsed_embed.netloc
         base_domain = f"{scheme}://{domain}"
 
-        # Extract or default User-Agent with case-insensitivity
-        user_agent = DEFAULT_RESOLVER_USER_AGENT
-        if custom_headers:
-            for k, v in custom_headers.items():
-                if k.lower() == "user-agent" and v:
-                    user_agent = v
-                    break
+        user_agent = get_header(custom_headers, "User-Agent") or DEFAULT_RESOLVER_USER_AGENT
 
-        headers: dict[str, str] = {
-            "User-Agent": user_agent,
-            "Referer": embed_url,
-        }
-        if custom_headers:
-            for k, v in custom_headers.items():
-                if k.lower() not in ("referer", "host") and v:
-                    headers[k] = v
+        headers = _forwarded_headers(custom_headers, {"User-Agent": user_agent, "Referer": embed_url})
 
         # 1. Fetch embed page HTML
-        req = urllib.request.Request(embed_url, headers=headers)
-        try:
-            with open_url_with_tls_policy(req, timeout=12) as resp:
-                html = resp.read().decode('utf-8', errors='ignore')
-        except urllib.error.HTTPError as e:
-            logger.warning(f"Doodstream HTTP {e.code} ({e.reason}) fetching embed page for {safe_url}")
-            return None
-        except urllib.error.URLError as e:
-            logger.warning(f"Doodstream network error fetching embed page for {safe_url}: {e.reason}")
-            return None
-        except TimeoutError:
-            logger.warning(f"Doodstream timeout fetching embed page for {safe_url}")
-            return None
-        except OSError as e:
-            logger.warning(f"Doodstream OS/socket error fetching embed page for {safe_url}: {e}")
+        html = _fetch_text(urllib.request.Request(embed_url, headers=headers), "embed page", safe_url)
+        if html is None:
             return None
 
         # 2. Find pass_md5 path: /pass_md5/...
@@ -184,22 +193,10 @@ def resolve_doodstream(
             return None
 
         # 3. Fetch pass_url to get base stream URL prefix
-        pass_req = urllib.request.Request(pass_url, headers=headers)
-        try:
-            with open_url_with_tls_policy(pass_req, timeout=12) as resp:
-                stream_base = resp.read().decode('utf-8', errors='ignore').strip()
-        except urllib.error.HTTPError as e:
-            logger.warning(f"Doodstream HTTP {e.code} ({e.reason}) fetching pass URL for {safe_url}")
+        pass_body = _fetch_text(urllib.request.Request(pass_url, headers=headers), "pass URL", safe_url)
+        if pass_body is None:
             return None
-        except urllib.error.URLError as e:
-            logger.warning(f"Doodstream network error fetching pass URL for {safe_url}: {e.reason}")
-            return None
-        except TimeoutError:
-            logger.warning(f"Doodstream timeout fetching pass URL for {safe_url}")
-            return None
-        except OSError as e:
-            logger.warning(f"Doodstream OS/socket error fetching pass URL for {safe_url}: {e}")
-            return None
+        stream_base = pass_body.strip()
 
         # 4. Validate stream_base scheme (SSRF prevention)
         if not is_valid_http_url(stream_base):
@@ -224,38 +221,26 @@ def resolve_doodstream(
             return None
 
         # 7. Construct stream headers
-        stream_headers: dict[str, str] = {
-            "User-Agent": user_agent,
-            "Referer": f"{base_domain}/",
-        }
-        if custom_headers:
-            for k, v in custom_headers.items():
-                if k.lower() not in ("referer", "host") and v:
-                    stream_headers[k] = v
+        stream_headers = _forwarded_headers(custom_headers, {"User-Agent": user_agent, "Referer": f"{base_domain}/"})
 
         stream_host = urllib.parse.urlsplit(direct_url).hostname
         logger.info(f"Resolved Doodstream embed URL {safe_url} to a direct stream on {stream_host}")
-        return direct_url, stream_headers
+        return ResolvedStream(direct_url, stream_headers)
 
-    except (ValueError, IndexError, UnicodeDecodeError) as e:
+    except (ValueError, IndexError) as e:
         logger.warning(f"Doodstream resolver exception for {safe_url}: {e}")
         return None
 
 
+@dataclass(frozen=True)
 class StreamResolver:
-    """Represents a registered stream resolver with URL matching and resolution logic."""
+    """A registered resolver: the URLs it handles, how it resolves them, and its precedence."""
 
-    def __init__(
-        self,
-        name: str,
-        matcher: UrlMatcher,
-        resolver: UrlResolver,
-        priority: int = 100,
-    ) -> None:
-        self.name = name
-        self.matcher = matcher
-        self.resolver = resolver
-        self.priority = priority
+    name: str
+    matcher: UrlMatcher
+    resolver: UrlResolver
+    # Resolvers with a higher priority are tried first.
+    priority: int = 100
 
     def can_resolve(self, url: str) -> bool:
         try:
@@ -282,6 +267,7 @@ class ResolverRegistry:
         self.register(
             name="doodstream",
             matcher=is_doodstream_embed_url,
+            # Looked up on each call, so replacing resolve_doodstream (e.g. in tests) takes effect.
             resolver=lambda url, headers=None: resolve_doodstream(url, headers),
             priority=100,
         )
@@ -321,7 +307,8 @@ class ResolverRegistry:
 
     def resolve(
         self, url: str, custom_headers: dict[str, str] | None = None
-    ) -> tuple[str, dict[str, str]] | None:
+    ) -> ResolvedStream | None:
+        """The first result of the matching resolvers, in priority order; None if none resolves `url`."""
         with self._lock:
             resolvers = list(self._resolvers)
         for r in resolvers:
@@ -329,7 +316,7 @@ class ResolverRegistry:
                 try:
                     res = r.resolve(url, custom_headers)
                     if res is not None:
-                        return res
+                        return ResolvedStream(*res)
                 except Exception as e:  # noqa: BLE001 - third-party resolver plugins may raise arbitrary exceptions during resolution
                     logger.warning(f"Resolver '{r.name}' error resolving {redact_url(url)}: {e}")
         return None
@@ -363,5 +350,5 @@ def unregister_resolver(name: str) -> bool:
 def resolve_url(
     url: str,
     custom_headers: dict[str, str] | None = None,
-) -> tuple[str, dict[str, str]] | None:
+) -> ResolvedStream | None:
     return default_resolver_registry.resolve(url, custom_headers)

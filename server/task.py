@@ -3,11 +3,17 @@ import os
 import time
 
 from server.config import match_provider
-from server.utils import format_bytes
+from server.utils import format_bytes, get_header
 
 logger = logging.getLogger("video_dl.task")
 
 FINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
+# Final statuses without a finished file; such a task gives up its reserved filename.
+UNSUCCESSFUL_STATUSES = frozenset({"failed", "cancelled"})
+# A worker runs the task, or is stopping or about to restart it.
+ACTIVE_STATUSES = frozenset({"downloading", "processing", "pausing", "resuming"})
+# Tasks that still own (or will own) a worker, a queue slot or a reserved filename.
+LIVE_STATUSES = frozenset({"queued", "paused", *ACTIVE_STATUSES})
 # Statuses a download worker may report; everything else is set by the manager.
 WORKER_STATUSES = frozenset({"downloading", "processing", "pausing", *FINAL_STATUSES})
 
@@ -75,11 +81,10 @@ class DownloadTask:
         self.headers = headers or {}
 
         # Resolve provider
-        referer = self.headers.get("Referer") or self.headers.get("referer")
-        pid, pname, plimit = match_provider(url, referer)
-        self.provider_id = provider_id or pid
-        self.provider_name = provider_name or pname
-        self.provider_limit = provider_limit or plimit
+        match = match_provider(url, get_header(self.headers, "Referer"))
+        self.provider_id = provider_id or match.id
+        self.provider_name = provider_name or match.name
+        self.provider_limit = provider_limit or match.limit
 
         self.status = "queued"  # queued, downloading, processing, pausing, paused, resuming, completed, failed, cancelled
         self.progress = 0.0  # 0.0 to 100.0
@@ -103,6 +108,21 @@ class DownloadTask:
         self.resume_requested = False
         self.output_template: str | None = None
         self.tracked_files: set[str] = set()
+
+    def reset_transfer_stats(self) -> None:
+        """Clear the live speed and ETA readings once no worker is transferring data."""
+        self.speed = "0 B/s"
+        self.speed_raw = 0
+        self.eta = "--:--"
+
+    def track(self, path: str) -> None:
+        """Remember a file the download wrote, so cleanup can find it."""
+        self.tracked_files.add(os.path.abspath(path))
+
+    def set_output(self, path: str) -> None:
+        """Record the file the task's download produces."""
+        self.filepath = os.path.abspath(path)
+        self.filename = os.path.basename(path)
 
     def record_file_size(self) -> None:
         """Store the size of the finished output file, or None when it cannot be read."""

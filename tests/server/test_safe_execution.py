@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from server.app import SAFE_MEDIA_EXTENSIONS, open_with_default_app
+from server.app import SAFE_MEDIA_EXTENSIONS, containment_error, open_with_default_app
 from server.task import DownloadTask
 
 
@@ -15,6 +15,20 @@ def create_mock_task(manager, filepath: str | None = None) -> DownloadTask:
         manager.tasks[task.id] = task
         manager.task_order.append(task.id)
     return task
+
+
+@pytest.mark.parametrize("target, allow_base, expected", [
+    ("downloads/video.mp4", True, None),
+    ("downloads/sub/clip.mkv", False, None),
+    ("downloads", True, None),
+    ("downloads", False, "Access denied: file is outside download directory"),
+    ("other/video.mp4", True, "Access denied: file is outside download directory"),
+    # A sibling folder that merely shares the prefix is outside.
+    ("downloads2/video.mp4", True, "Access denied: file is outside download directory"),
+])
+def test_containment_error(tmp_path, target, allow_base, expected):
+    base = str(tmp_path / "downloads")
+    assert containment_error(base, str(tmp_path / target), "file", allow_base=allow_base) == expected
 
 
 def test_open_file_path_traversal_blocked(client, manager, isolated_env, monkeypatch):

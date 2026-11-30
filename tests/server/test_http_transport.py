@@ -17,11 +17,11 @@ from server.diagnostics import (
 from server.engine import (
     build_ydl_options,
     execute_download,
-    get_cookie_header,
     scope_cookie_header,
 )
 from server.patches import apply_ytdlp_patches
 from server.task import DownloadTask
+from server.utils import get_header
 
 
 @pytest.fixture
@@ -221,11 +221,12 @@ def test_cookie_header_scoped_to_download_host(url, expected):
         pytest.param({"cookie": "a=1"}, "a=1", id="lowercase"),
         pytest.param({"COOKIE": "a=1", "Referer": "x"}, "a=1", id="uppercase"),
         pytest.param({"Cookie": ""}, None, id="empty"),
+        pytest.param({"Cookie": "", "cookie": "b=2"}, "b=2", id="first-non-empty"),
         pytest.param(None, None, id="no-headers"),
     ],
 )
-def test_get_cookie_header(headers, expected):
-    assert get_cookie_header(headers) == expected
+def test_get_header_matches_name_case_insensitively(headers, expected):
+    assert get_header(headers, "Cookie") == expected
 
 
 def test_cookie_header_without_host_is_ignored():

@@ -1,11 +1,17 @@
 """Redacted download diagnostics shared by the engine and compatibility shims."""
 
 import logging
+import os
 import re
 import urllib.parse
 from collections.abc import Mapping
 
 logger = logging.getLogger("video_dl.http")
+
+
+def debug_enabled() -> bool:
+    """Whether VIDEO_DL_DEBUG asks for debug logging and verbose yt-dlp output."""
+    return os.environ.get("VIDEO_DL_DEBUG", "").lower() in {"1", "true", "yes"}
 
 
 def redact_url(url: str) -> str:

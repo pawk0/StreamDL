@@ -1,6 +1,7 @@
 import concurrent.futures
 import http.server
 import json
+import logging
 import os
 import sys
 import threading
@@ -10,7 +11,7 @@ import pytest
 from server.downloader import DuplicateTaskError
 from server.engine import execute_download
 from server.task import DownloadTask
-from server.utils import get_unique_base, sanitize_filename
+from server.utils import get_unique_base, sanitize_filename, title_stem
 
 # These tests cover enqueue-time naming and set task state by hand; no dispatcher may run.
 pytestmark = pytest.mark.manual_dispatch
@@ -103,9 +104,8 @@ def test_same_name_same_url_rejected(manager, client):
         headers={"Content-Type": "application/json"}
     )
     assert res2.status_code == 409
-    data2 = res2.json()
-    assert data2["success"] is False
-    assert "already queued or downloading" in data2["error"]
+    # A fixed message: the captured title and URL are not echoed back.
+    assert res2.json() == {"success": False, "error": "This download is already queued or downloading"}
 
     # Verify direct call to manager.add_task also raises DuplicateTaskError
     with pytest.raises(DuplicateTaskError):
@@ -129,7 +129,36 @@ def test_generic_title_same_url_rejected(manager, client):
         headers={"Content-Type": "application/json"}
     )
     assert res2.status_code == 409
-    assert "already queued or downloading" in res2.json()["error"]
+    assert res2.json()["error"] == "This download is already queued or downloading"
+
+
+def test_invalid_download_request_hides_exception_text(client, manager, monkeypatch, caplog):
+    def reject(**_):
+        raise ValueError("bad input https://example.com/v.mp4?token=secret")
+    monkeypatch.setattr(manager, "add_task", reject)
+
+    with caplog.at_level(logging.WARNING, logger="video_dl.app"):
+        res = client.post("/api/download", json={"url": "https://example.com/v.mp4?token=secret"})
+
+    assert res.status_code == 400
+    assert res.json() == {"success": False, "error": "Invalid download request; see the server log for details"}
+    # The reason is logged for the user, with the URL's query redacted.
+    assert "bad input" in caplog.text
+    assert "secret" not in caplog.text
+
+
+def test_refused_download_log_stays_on_one_line(client, caplog):
+    """A title with line breaks cannot forge extra log lines."""
+    body = {"url": "https://example.com/clip.mp4", "title": "Clip\nINFO forged entry"}
+    assert client.post("/api/download", json=body).status_code == 200
+
+    with caplog.at_level(logging.INFO, logger="video_dl.app"):
+        assert client.post("/api/download", json=body).status_code == 409
+
+    refused = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Refused duplicate download")]
+    assert len(refused) == 1
+    assert "\n" not in refused[0]
+    assert "forged entry" in refused[0]
 
 
 def test_same_name_different_url_disambiguated(manager, client):
@@ -252,6 +281,9 @@ def test_disk_file_preserves_unavailability(isolated_env, manager):
     (["video.final.mp4"], "video", "video"),
     (["video_other.mp4"], "video", "video"),
     (["video.f137.mp4"], "video", "video (1)"),
+    # Format streams cleanup counts as the title's own must also make the name unavailable.
+    (["video.faudio-1.m4a.part"], "video", "video (1)"),
+    (["video.fhls-720p.mp4.part"], "video", "video (1)"),
     (["VID_TEST.mkv"], "vid_test", "vid_test (1)"),
 ])
 def test_get_unique_base_boundaries(tmp_path, existing_names, target_base, expected):
@@ -263,6 +295,20 @@ def test_get_unique_base_boundaries(tmp_path, existing_names, target_base, expec
 
     result = get_unique_base(str(test_dir), target_base)
     assert result == expected
+
+
+@pytest.mark.parametrize("title, expected", [
+    ("My Clip", "My Clip"),
+    ('Clip: "Part 2"?', "Clip Part 2"),
+    (None, None),
+    ("", None),
+    ("master.m3u8", None),
+    # Generic only once sanitized.
+    ("master?", None),
+    ("Fetching info...", None),
+])
+def test_title_stem(title, expected):
+    assert title_stem(title) == expected
 
 
 def test_long_title_truncation_collision(manager):

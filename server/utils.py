@@ -4,6 +4,7 @@ import re
 import ssl
 import urllib.error
 import urllib.parse
+from collections.abc import Mapping
 
 from yt_dlp.utils.networking import std_headers
 
@@ -14,6 +15,10 @@ FALLBACK_USER_AGENT: str = std_headers["User-Agent"]
 # Subfolder of the download folder that holds unfinished files (.part, .ytdl, fragments,
 # .f<format> streams and .temp merge outputs), so the download folder only shows finished files.
 STAGING_DIR_NAME = ".streamdl-incomplete"
+
+# Suffix yt-dlp gives each separately downloaded format stream of an output name, e.g.
+# "name.f137", "name.fhls-720p" or "name.faudio-1". Cleanup and name picking must agree on it.
+FORMAT_STREAM_SUFFIX = r"\.f(?:\d+|ba|bv|hls|dash|audio|video)[a-zA-Z0-9_-]*"
 
 
 def staging_dir(download_dir: str) -> str:
@@ -57,6 +62,15 @@ def sanitize_filename(title: str, max_length: int = 150) -> str:
     return cleaned[:max_length].strip('. ')
 
 
+def get_header(headers: Mapping[str, str] | None, name: str) -> str | None:
+    """The first non-empty value of header `name`, matching the name case-insensitively."""
+    wanted = name.lower()
+    for key, value in (headers or {}).items():
+        if key.lower() == wanted and value:
+            return value
+    return None
+
+
 def is_generic_title(title: str | None) -> bool:
     """Checks whether the given title is generic or an uninformative placeholder."""
     if not title:
@@ -71,6 +85,14 @@ def is_generic_title(title: str | None) -> bool:
         "remote_control", "remote control", "download", "player"
     }
     return t in generic_names or base in generic_names or t.startswith(("index-f", "master-"))
+
+
+def title_stem(title: str | None) -> str | None:
+    """The output filename stem a task title gives, or None when the title is a placeholder."""
+    if not title or is_generic_title(title):
+        return None
+    stem = sanitize_filename(title)
+    return None if is_generic_title(stem) else stem
 
 
 def normalize_url(url: str) -> str:
@@ -128,7 +150,7 @@ def get_unique_base(
             stem = stem.removesuffix(".temp")
             if stem == c_lower:
                 return True
-            if bool(re.search(r"^" + re.escape(c_lower) + r"\.f(\d+|ba|bv|hls|dash|[0-9]+p)[a-zA-Z0-9_-]*$", stem)):
+            if re.fullmatch(re.escape(c_lower) + FORMAT_STREAM_SUFFIX, stem):
                 return True
         return False
 
@@ -175,6 +197,31 @@ def is_domain_or_subdomain(hostname: str | None, domain: str) -> bool:
 _COUNTRY_SECOND_LEVEL_LABELS = frozenset({"ac", "co", "com", "edu", "gov", "net", "or", "org"})
 
 
+def _is_ip_address(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def registrable_domain(hostname: str | None) -> str:
+    """
+    Returns the domain a hostname's site is registered under, e.g. "example.com" for
+    "cdn.example.com" and "example.co.uk" for "www.example.co.uk". IP addresses and
+    single-label hosts are returned as they are; "" for empty input.
+    """
+    if not hostname:
+        return ""
+    host = hostname.lower().strip().rstrip(".")
+    if not host or _is_ip_address(host):
+        return host
+    labels = host.split(".")
+    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in _COUNTRY_SECOND_LEVEL_LABELS:
+        return ".".join(labels[-3:])
+    return ".".join(labels[-2:])
+
+
 def site_label(hostname: str | None) -> str:
     """
     Returns the label that names the site a hostname belongs to, e.g. "example" for
@@ -182,22 +229,26 @@ def site_label(hostname: str | None) -> str:
     owns that site, so "example.com.attacker.net" belongs to "attacker".
     Returns "" for IP addresses and empty input.
     """
-    if not hostname:
+    domain = registrable_domain(hostname)
+    if not domain or _is_ip_address(domain):
         return ""
-    host = hostname.lower().strip().rstrip(".")
-    if not host:
-        return ""
-    try:
-        ipaddress.ip_address(host)
-        return ""
-    except ValueError:
-        pass
-    labels = host.split(".")
-    if len(labels) == 1:
-        return labels[0]
-    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in _COUNTRY_SECOND_LEVEL_LABELS:
-        return labels[-3]
-    return labels[-2]
+    return domain.split(".")[0]
+
+
+# Messages that name a certificate verification failure in any error.
+_CERT_FAILURE_MARKERS = (
+    "certificate verify failed",
+    "certificate_verify_failed",
+    "ssl: certificate",
+    "certificateverifyerror",
+)
+# Certificate problems recognized only in errors already known to come from TLS or a URL fetch.
+_CERT_DETAIL_MARKERS = ("self signed", "self-signed", "expired", "hostname mismatch")
+
+
+def _mentions_any(err: object, markers: tuple[str, ...]) -> bool:
+    text = str(err).lower()
+    return any(marker in text for marker in markers)
 
 
 def is_tls_cert_error(err: BaseException | None) -> bool:
@@ -209,13 +260,9 @@ def is_tls_cert_error(err: BaseException | None) -> bool:
     if isinstance(err, urllib.error.URLError):
         if isinstance(err.reason, BaseException) and is_tls_cert_error(err.reason):
             return True
-        reason_str = str(err.reason).lower()
-        if any(msg in reason_str for msg in ("certificate verify failed", "certificate_verify_failed", "self signed", "self-signed", "expired", "ssl: certificate", "hostname mismatch")):
+        if _mentions_any(err.reason, _CERT_FAILURE_MARKERS + _CERT_DETAIL_MARKERS):
             return True
-    if isinstance(err, ssl.SSLError):
-        err_str = str(err).lower()
-        if any(msg in err_str for msg in ("certificate verify failed", "certificate_verify_failed", "self signed", "self-signed", "expired", "certificateverifyerror", "certificate")):
-            return True
-    err_str = str(err).lower()
-    return any(msg in err_str for msg in ("certificate verify failed", "certificate_verify_failed", "ssl: certificate", "certificateverifyerror"))
+    if isinstance(err, ssl.SSLError) and _mentions_any(err, ("certificate", *_CERT_DETAIL_MARKERS)):
+        return True
+    return _mentions_any(err, _CERT_FAILURE_MARKERS)
 

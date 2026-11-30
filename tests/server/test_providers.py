@@ -59,11 +59,21 @@ def test_referer_matching():
     assert pname == "Doodstream"
 
 
-def test_unrecognized_domain_fallback():
-    pid, pname, limit = match_provider("https://sub.cdn.vidsource.org/stream.m3u8")
-    assert pid == "vidsource.org"
-    assert pname == "vidsource.org"
-    assert limit == 1
+@pytest.mark.parametrize("url, referer, expected", [
+    ("https://sub.cdn.vidsource.org/stream.m3u8", None, "vidsource.org"),
+    # Sites under a country second-level domain are not all lumped into "co.uk".
+    ("https://media.bbc.co.uk/a.m3u8", None, "bbc.co.uk"),
+    ("https://cdn.itv.co.uk/b.m3u8", None, "itv.co.uk"),
+    ("https://192.168.1.100:8443/v.ts", None, "192.168.1.100"),
+    ("https://CDN.Example.COM./v.mp4", None, "example.com"),
+    ("not a url", "https://player.example.org/watch", "example.org"),
+    ("not a url", None, "Direct"),
+])
+def test_unrecognized_domain_fallback(url, referer, expected):
+    match = match_provider(url, referer)
+    assert match.id == expected.lower()
+    assert match.name == expected
+    assert match.limit == 1
 
 
 def test_dynamic_custom_provider():
@@ -73,7 +83,8 @@ def test_dynamic_custom_provider():
         "id": "newhost",
         "name": "NewHost",
         "patterns": ["*rotating-cdn-123.com*"],
-        "max_concurrent": 2
+        "max_concurrent": 2,
+        "max_fragments": None,
     })
     save_settings({"providers": providers})
 
@@ -209,8 +220,8 @@ def test_match_provider_domain_edge_cases(url, provider_config, expected_pid):
     {"download_dir": ""},
 ])
 def test_save_settings_global_invalid_values_skipped(invalid_setting):
-    original = load_settings()
-    saved = save_settings(invalid_setting)
+    original = dict(load_settings())
+    saved = dict(save_settings(invalid_setting))
     for k in invalid_setting:
         assert saved[k] == original[k]
 

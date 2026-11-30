@@ -53,25 +53,36 @@ function isDomainOrSubdomain(hostname, domain) {
 
 const COUNTRY_SECOND_LEVEL_LABELS = new Set(["ac", "co", "com", "edu", "gov", "net", "or", "org"]);
 
+function isIpAddress(host) {
+  return host.includes(":") || /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+}
+
+/**
+ * The domain a hostname's site is registered under (server/utils.py registrable_domain):
+ * "example.com" for "cdn.example.com", "example.co.uk" for "www.example.co.uk".
+ * IP addresses and single-label hosts are returned as they are.
+ */
+function registrableDomain(hostname) {
+  if (!hostname) return "";
+  // URL.hostname keeps the brackets around an IPv6 address; Python's hostname does not.
+  const host = hostname.toLowerCase().trim().replace(/\.+$/, "").replace(/^\[(.*)\]$/, "$1");
+  if (!host || isIpAddress(host)) return host;
+  const labels = host.split(".");
+  const isCountrySecondLevel =
+    labels.length >= 3 &&
+    labels[labels.length - 1].length === 2 &&
+    COUNTRY_SECOND_LEVEL_LABELS.has(labels[labels.length - 2]);
+  return labels.slice(isCountrySecondLevel ? -3 : -2).join(".");
+}
+
 /**
  * The label naming the site a hostname belongs to (server/utils.py site_label):
  * "example" for "cdn.example.com" and "www.example.co.uk"; "" for IP addresses.
  */
 function siteLabel(hostname) {
-  if (!hostname) return "";
-  const host = hostname.toLowerCase().trim().replace(/\.+$/, "");
-  if (!host) return "";
-  if (host.includes(":") || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return "";
-  const labels = host.split(".");
-  if (labels.length === 1) return labels[0];
-  if (
-    labels.length >= 3 &&
-    labels[labels.length - 1].length === 2 &&
-    COUNTRY_SECOND_LEVEL_LABELS.has(labels[labels.length - 2])
-  ) {
-    return labels[labels.length - 3];
-  }
-  return labels[labels.length - 2];
+  const domain = registrableDomain(hostname);
+  if (!domain || isIpAddress(domain)) return "";
+  return domain.split(".")[0];
 }
 
 function isDoodstreamUrl(url) {
@@ -347,13 +358,8 @@ function detectProvider(url, referer = "", configuredProviders = []) {
       }
     }
   }
-  try {
-    const u = new URL(url);
-    const parts = u.hostname.split(".");
-    return parts.length >= 2 ? parts.slice(-2).join(".") : u.hostname;
-  } catch (e) {
-    return "";
-  }
+  // Unconfigured hosts are grouped by site, as server/config.py match_provider does.
+  return registrableDomain(urlHostname(url));
 }
 
 /**
@@ -428,6 +434,7 @@ if (typeof globalThis !== "undefined") {
     DOODSTREAM_DOMAINS,
     doodstreamRequestFilters,
     isDomainOrSubdomain,
+    registrableDomain,
     siteLabel,
     matchPattern,
     detectProvider,
@@ -451,6 +458,7 @@ if (typeof module !== "undefined" && module.exports) {
     DOODSTREAM_DOMAINS,
     doodstreamRequestFilters,
     isDomainOrSubdomain,
+    registrableDomain,
     siteLabel,
     matchPattern,
     detectProvider,

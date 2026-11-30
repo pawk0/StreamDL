@@ -232,7 +232,8 @@ def test_queue_endpoint_returns_providers_and_rematches(client, manager):
         "id": "elliotintel",
         "name": "ElliotIntel",
         "patterns": ["*r66nv9ed.com*"],
-        "max_concurrent": 2
+        "max_concurrent": 2,
+        "max_fragments": None,
     })
     res_post = client.post(
         "/api/settings",
@@ -283,7 +284,7 @@ def test_open_folder_not_found(client, monkeypatch):
     assert res_missing.json()["success"] is False
 
 
-def test_open_folder_error(client, monkeypatch, tmp_path):
+def test_open_folder_error(client, monkeypatch, tmp_path, caplog):
     download_dir = tmp_path / "open_folder_err"
     download_dir.mkdir(parents=True, exist_ok=True)
     save_settings({"download_dir": str(download_dir)})
@@ -293,12 +294,18 @@ def test_open_folder_error(client, monkeypatch, tmp_path):
     monkeypatch.setattr("os.startfile", raise_err, raising=False)
     monkeypatch.setattr("subprocess.Popen", lambda *args, **kwargs: (_ for _ in ()).throw(OSError("Permission denied")))
 
-    res_err = client.post("/api/open-folder")
+    with caplog.at_level(logging.WARNING, logger="video_dl.app"):
+        res_err = client.post("/api/open-folder")
     assert res_err.status_code == 500
-    assert res_err.json()["success"] is False
+    assert res_err.json() == {
+        "success": False,
+        "error": "Could not open the folder; see the server log for details",
+    }
+    # The OS message is logged for the user to read, but never sent in the response.
+    assert "Permission denied" in caplog.text
 
 
-def test_open_file_endpoints(client, manager, monkeypatch, tmp_path, isolated_env):
+def test_open_file_endpoints(client, manager, monkeypatch, tmp_path, isolated_env, caplog):
     opened = []
     monkeypatch.setattr("os.startfile", lambda p: opened.append(p), raising=False)
     monkeypatch.setattr("subprocess.Popen", lambda args, **kwargs: opened.append(args[1]))
@@ -337,9 +344,14 @@ def test_open_file_endpoints(client, manager, monkeypatch, tmp_path, isolated_en
     monkeypatch.setattr("os.startfile", raise_err, raising=False)
     monkeypatch.setattr("subprocess.Popen", lambda *args, **kwargs: (_ for _ in ()).throw(OSError("Cannot open file")))
 
-    res_err = client.post(f"/api/open-file/{task_ok.id}")
+    with caplog.at_level(logging.WARNING, logger="video_dl.app"):
+        res_err = client.post(f"/api/open-file/{task_ok.id}")
     assert res_err.status_code == 500
-    assert res_err.json()["success"] is False
+    assert res_err.json() == {
+        "success": False,
+        "error": "Could not open the file; see the server log for details",
+    }
+    assert "Cannot open file" in caplog.text
 
 
 

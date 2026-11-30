@@ -2,7 +2,6 @@
 
 import json
 import re
-import typing
 from pathlib import Path
 
 import pytest
@@ -12,13 +11,13 @@ from server.config import (
     MAX_CONCURRENT,
     VALID_FORMATS,
     VALID_QUALITIES,
+    VALID_TLS_MODES,
     clear_settings_cache,
     load_settings,
     match_provider,
     resolve_provider_limit,
     save_settings,
 )
-from server.models import MediaFormat, Quality
 from tests.waiting import run_dispatch_pass, wait_until
 
 TEMPLATE = Path(__file__).resolve().parents[2] / "server" / "templates" / "index.html"
@@ -50,7 +49,7 @@ def with_download_dir(isolated_env, **fields) -> dict:
 )
 def test_load_repairs_hand_edited_values(isolated_env, key, raw, expected):
     write_settings(isolated_env, with_download_dir(isolated_env, **{key: raw}))
-    assert load_settings()[key] == expected
+    assert dict(load_settings())[key] == expected
 
 
 @pytest.mark.parametrize("download_dir", ["", "   ", 42, None])
@@ -177,8 +176,8 @@ def test_dispatcher_applies_global_default_to_provider_without_limit(manager):
     [{"default_quality": "4k"}, {"default_format": "exe"}, {"max_concurrent": True}],
 )
 def test_save_skips_invalid_direct_values(isolated_env, patch):
-    before = load_settings()
-    after = save_settings(patch)
+    before = dict(load_settings())
+    after = dict(save_settings(patch))
     key = next(iter(patch))
     assert after[key] == before[key]
 
@@ -211,9 +210,18 @@ def test_download_uses_default_quality_and_format(client, isolated_env):
     assert explicit.json()["task"]["format"] == "mp4"
 
 
-def test_model_literals_match_config_choices():
-    assert typing.get_args(Quality) == VALID_QUALITIES
-    assert typing.get_args(MediaFormat) == VALID_FORMATS
+@pytest.mark.parametrize(("select_id", "choices"), [
+    ("select-quality", VALID_QUALITIES),
+    ("setting-quality", VALID_QUALITIES),
+    ("select-format", VALID_FORMATS),
+    ("setting-format", VALID_FORMATS),
+    ("setting-tls-mode", VALID_TLS_MODES),
+])
+def test_dashboard_choices_match_server(select_id, choices):
+    html = TEMPLATE.read_text(encoding="utf-8")
+    select = re.search(rf'<select id="{select_id}">(.*?)</select>', html, re.DOTALL)
+    assert select, select_id
+    assert tuple(re.findall(r'<option value="([^"]+)"', select.group(1))) == choices
 
 
 @pytest.mark.parametrize("input_id", ["setting-concurrency", "setting-provider-concurrency"])
