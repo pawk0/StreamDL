@@ -143,7 +143,8 @@ def test_stream_registration_refreshes_signed_urls(extension_page, initial_path,
     result = extension_page.evaluate("""async ([initialPath, nextPath]) => {
         const tabId = window.__nextStreamTestTab = (window.__nextStreamTestTab || 100) + 1;
         const base = "https://cdn.example.com/video/";
-        registerStream(tabId, base + initialPath, "", "", "https://player.example.com/", "Video", {"User-Agent": "Captured"});
+        registerStream(tabId, base + initialPath, {
+            referer: "https://player.example.com/", title: "Video", headers: {"User-Agent": "Captured"}});
         registerStream(tabId, base + nextPath);
         return await window.__getStreams(tabId);
     }""", [initial_path, next_path])
@@ -286,6 +287,27 @@ def test_captured_language_reaches_download_api(extension_page):
         "Referer": "https://player.example.com/",
         "Origin": "https://player.example.com",
         "Cookie": "session=original",
+    }
+
+
+def test_download_request_fills_missing_headers(extension_page):
+    """The popup and context menu send only what they have; the background fills in the rest."""
+    payloads = []
+
+    def capture_download(route):
+        payloads.append(route.request.post_data_json)
+        route.fulfill(status=200, content_type="application/json", body='{"success": true}')
+
+    extension_page.route("**/api/download", capture_download)
+    user_agent = extension_page.evaluate("""async () => {
+        await sendDownloadRequest({url: "https://site.example.com/watch?v=1", referer: "https://site.example.com/watch?v=1"});
+        return navigator.userAgent;
+    }""")
+    extension_page.unroute("**/api/download")
+    assert payloads[0]["headers"] == {
+        "Referer": "https://site.example.com/watch?v=1",
+        "Origin": "https://site.example.com",
+        "User-Agent": user_agent,
     }
 
 

@@ -1,5 +1,14 @@
-import { apiError } from './ui.js';
-import { showToast } from './ui.js';
+import { apiError, showToast } from './ui.js';
+
+// Task card buttons and the endpoint each posts to; `ok` is the toast on success.
+const TASK_ACTIONS = [
+  { selector: '.btn-clear-task', action: 'clear', ok: 'Task cleared', fail: 'Failed to clear task' },
+  { selector: '.btn-pause', action: 'pause', ok: 'Pause requested', fail: 'Failed to pause download' },
+  { selector: '.btn-resume', action: 'resume', ok: 'Resume requested', fail: 'Failed to resume download' },
+  { selector: '.btn-retry', action: 'retry', ok: 'Download re-queued', fail: 'Failed to retry download' },
+  { selector: '.btn-cancel', action: 'cancel', ok: 'Download cancelled', fail: 'Failed to cancel task' },
+  { selector: '.btn-open-file', action: 'open-file', fail: 'Could not open file', refresh: false },
+];
 
 export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilter }) {
   const formDownload = document.getElementById('form-download');
@@ -31,84 +40,37 @@ export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilt
     default_format: formDownload.dataset.defaultFormat,
   });
 
+  // POSTs an action, then toasts `ok` and refreshes the queue, or toasts the server's
+  // error (else `fail`). Resolves to whether the server reported success.
+  async function postAction(url, { ok, fail, refresh = true }) {
+    let res;
+    let body = null;
+    try {
+      res = await fetch(url, { method: 'POST' });
+      body = await res.json().catch(() => null);
+    } catch (err) {
+      showToast(fail, 'error');
+      return false;
+    }
+    if (!res.ok || !body || !body.success) {
+      showToast(apiError(body, fail), 'error');
+      return false;
+    }
+    if (ok) showToast(ok, 'info');
+    if (refresh) fetchQueue();
+    return true;
+  }
+
   // Delegated event listener for task cards (clear, pause/resume, retry, cancel, open file, map provider)
   tasksContainer.addEventListener('click', async (e) => {
-    const clearBtn = e.target.closest('.btn-clear-task');
-    if (clearBtn) {
-      clearBtn.disabled = true;
+    for (const { selector, action, ...messages } of TASK_ACTIONS) {
+      const btn = e.target.closest(selector);
+      if (!btn) continue;
+      btn.disabled = true;
       try {
-        const res = await fetch(`/api/clear/${encodeURIComponent(clearBtn.dataset.id)}`, { method: 'POST' });
-        const json = await res.json();
-        if (!res.ok || !json.success) throw new Error(apiError(json, 'Failed to clear task'));
-        showToast('Task cleared', 'info');
-        fetchQueue();
-      } catch (err) {
-        showToast(err.message || 'Failed to clear task', 'error');
+        await postAction(`/api/${action}/${encodeURIComponent(btn.dataset.id)}`, messages);
       } finally {
-        clearBtn.disabled = false;
-      }
-      return;
-    }
-    const controlBtn = e.target.closest('.btn-pause, .btn-resume');
-    if (controlBtn) {
-      const action = controlBtn.classList.contains('btn-pause') ? 'pause' : 'resume';
-      controlBtn.disabled = true;
-      try {
-        const res = await fetch(`/api/${action}/${encodeURIComponent(controlBtn.dataset.id)}`, { method: 'POST' });
-        const json = await res.json();
-        if (!res.ok || !json.success) throw new Error(apiError(json, `Failed to ${action} download`));
-        showToast(action === 'pause' ? 'Pause requested' : 'Resume requested', 'info');
-        fetchQueue();
-      } catch (err) {
-        showToast(err.message || `Failed to ${action} download`, 'error');
-      } finally {
-        controlBtn.disabled = false;
-      }
-      return;
-    }
-    const retryBtn = e.target.closest('.btn-retry');
-    if (retryBtn) {
-      retryBtn.disabled = true;
-      try {
-        const res = await fetch(`/api/retry/${encodeURIComponent(retryBtn.dataset.id)}`, { method: 'POST' });
-        const json = await res.json();
-        if (!res.ok || !json.success) throw new Error(apiError(json, 'Failed to retry download'));
-        showToast('Download re-queued', 'info');
-        fetchQueue();
-      } catch (err) {
-        showToast(err.message || 'Failed to retry download', 'error');
-      } finally {
-        retryBtn.disabled = false;
-      }
-      return;
-    }
-    const cancelBtn = e.target.closest('.btn-cancel');
-    if (cancelBtn) {
-      const id = cancelBtn.dataset.id;
-      try {
-        const res = await fetch(`/api/cancel/${id}`, { method: 'POST' });
-        const json = await res.json();
-        if (json.success) {
-          showToast('Download cancelled', 'info');
-          fetchQueue();
-        }
-      } catch (err) {
-        showToast('Failed to cancel task', 'error');
-      }
-      return;
-    }
-
-    const openFileBtn = e.target.closest('.btn-open-file');
-    if (openFileBtn) {
-      const id = openFileBtn.dataset.id;
-      try {
-        const res = await fetch(`/api/open-file/${id}`, { method: 'POST' });
-        const json = await res.json();
-        if (!json.success) {
-          showToast(apiError(json, 'Could not open file'), 'error');
-        }
-      } catch (err) {
-        showToast('Failed to open file', 'error');
+        btn.disabled = false;
       }
       return;
     }
@@ -153,32 +115,13 @@ export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilt
   });
 
   // Open Downloads Folder Button
-  btnOpenFolder.addEventListener('click', async () => {
-    try {
-      const res = await fetch('/api/open-folder', { method: 'POST' });
-      const data = await res.json();
-      if (data.success) {
-        showToast('Opened downloads folder', 'info');
-      } else {
-        showToast(apiError(data, 'Could not open folder'), 'error');
-      }
-    } catch (e) {
-      showToast('Error communicating with server', 'error');
-    }
+  btnOpenFolder.addEventListener('click', () => {
+    postAction('/api/open-folder', { ok: 'Opened downloads folder', fail: 'Could not open folder', refresh: false });
   });
 
   // Clear Finished Button
-  btnClearCompleted.addEventListener('click', async () => {
-    try {
-      const res = await fetch('/api/clear', { method: 'POST' });
-      const data = await res.json();
-      if (data.success) {
-        showToast('Cleared finished tasks', 'info');
-        fetchQueue();
-      }
-    } catch (e) {
-      showToast('Error clearing tasks', 'error');
-    }
+  btnClearCompleted.addEventListener('click', () => {
+    postAction('/api/clear', { ok: 'Cleared finished tasks', fail: 'Error clearing tasks' });
   });
 
   // Filter Tabs

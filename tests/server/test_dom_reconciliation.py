@@ -5,6 +5,8 @@ import pytest
 from jinja2 import Environment, FileSystemLoader
 from playwright.sync_api import sync_playwright
 
+from server.app import FORM_LIMITS
+
 INDEX_HTML_PATH = Path(__file__).resolve().parent.parent.parent / "server" / "templates" / "index.html"
 APP_JS_PATH = Path(__file__).resolve().parent.parent.parent / "server" / "static" / "js" / "app.js"
 BASE_TEST_URL = "http://localhost:17921"
@@ -578,7 +580,7 @@ def test_dashboard_download_form_uses_saved_default_quality_and_format(browser_c
     page.route("**/*", lambda route: route.abort())
     rendered = Environment(loader=FileSystemLoader(INDEX_HTML_PATH.parent), autoescape=True).get_template(
         INDEX_HTML_PATH.name
-    ).render(settings=settings)
+    ).render(settings=settings, limits=FORM_LIMITS)
     page.route(f"{BASE_TEST_URL}/", lambda route: route.fulfill(content_type="text/html", body=rendered))
     page.route(f"{BASE_TEST_URL}/static/js/*.js", lambda route: route.fulfill(
         content_type="application/javascript",
@@ -769,5 +771,116 @@ def test_failed_tab_shows_only_failed_tasks(browser_context):
         page.locator('.tab-btn[data-filter="completed"]').click()
         expect(page.locator(".task-item")).to_have_count(1)
         expect(page.locator('.task-item[data-id="done"]')).to_be_visible()
+    finally:
+        page.close()
+
+
+def open_rendered_dashboard(browser_context, tasks, settings=None):
+    """Serves the template rendered as the server does, with mock queue and settings APIs."""
+    page = browser_context.new_page()
+    page.add_init_script("""
+        window.EventSource = class {
+            constructor(url) { this.url = url; }
+            addEventListener(name, callback) {
+                if (name === 'queue') fetch('/api/queue').then(r => r.json()).then(data => callback({ data: JSON.stringify({ providers: [], ...data }) }));
+            }
+            close() {}
+        };
+        window.setInterval = () => 0;
+    """)
+    settings = settings if settings is not None else {"providers": [], "max_concurrent": 3, "download_dir": "d"}
+
+    def settings_response(route):
+        if route.request.method == "POST":
+            settings.update(route.request.post_data_json)
+        route.fulfill(json={"success": True, "settings": settings})
+
+    rendered = Environment(loader=FileSystemLoader(INDEX_HTML_PATH.parent), autoescape=True).get_template(
+        INDEX_HTML_PATH.name
+    ).render(settings=settings, limits=FORM_LIMITS)
+    page.route("**/*", lambda route: route.abort())
+    page.route(f"{BASE_TEST_URL}/", lambda route: route.fulfill(content_type="text/html", body=rendered))
+    page.route(f"{BASE_TEST_URL}/static/js/*.js", lambda route: route.fulfill(
+        content_type="application/javascript",
+        body=(APP_JS_PATH.parent / route.request.url.rsplit("/", 1)[-1]).read_text(encoding="utf-8")))
+    page.route(f"{BASE_TEST_URL}/api/queue", lambda route: route.fulfill(json={"tasks": tasks, "providers": settings["providers"]}))
+    page.route(f"{BASE_TEST_URL}/api/settings", settings_response)
+    return page
+
+
+@pytest.mark.parametrize(
+    ("button", "status", "action"),
+    [
+        (".btn-cancel", "downloading", "cancel"),
+        (".btn-open-file", "completed", "open-file"),
+        (".btn-retry", "failed", "retry"),
+    ],
+    ids=["cancel", "open-file", "retry"],
+)
+def test_task_action_encodes_id_and_shows_server_failure(browser_context, button, status, action):
+    from playwright.sync_api import expect
+
+    task = {"id": "odd/id?x", "title": "Odd", "url": "https://example.com/v.mp4", "status": status,
+            "quality": "best", "format": "mp4", "progress": 0, "filepath": "v.mp4", "error_message": "boom"}
+    page = open_rendered_dashboard(browser_context, [task])
+    requests = []
+
+    def refuse(route):
+        requests.append(route.request.url)
+        route.fulfill(status=409, json={"success": False, "error": "Task cannot do that now"})
+
+    page.route(f"{BASE_TEST_URL}/api/{action}/*", refuse)
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.locator(f'.task-item[data-id="odd/id?x"] {button}').click()
+        expect(page.locator("#toast-container .toast.error")).to_have_text("Task cannot do that now")
+        assert requests == [f"{BASE_TEST_URL}/api/{action}/odd%2Fid%3Fx"]
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize(("entered", "saved"), [("15", 10), ("0", 1), ("4", 4), ("", None)])
+def test_new_provider_limit_clamped_to_rendered_bounds(browser_context, entered, saved):
+    from playwright.sync_api import expect
+
+    task = {"id": "t", "title": "T", "url": "https://example.com/v.mp4", "status": "queued",
+            "provider_id": "example.com", "provider": "example.com"}
+    settings = {"providers": [], "max_concurrent": 3, "download_dir": "d"}
+    page = open_rendered_dashboard(browser_context, [task], settings)
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.locator(".btn-map-provider").click()
+        page.locator("#input-new-provider-name").fill("My Site!")
+        page.locator("#input-new-provider-limit").fill(entered)
+        page.locator("#btn-submit-new-provider").click()
+        expect(page.locator("#modal-map-provider")).not_to_have_class("modal-backdrop open")
+        assert settings["providers"] == [
+            {"id": "mysite", "name": "My Site!", "patterns": ["*example.com*"], "max_concurrent": saved}
+        ]
+    finally:
+        page.close()
+
+
+def test_settings_form_saves_provider_id_and_clamped_reserve(browser_context):
+    from playwright.sync_api import expect
+
+    settings = {"providers": [{"id": "mysite", "name": "My Site!", "patterns": ["*example.com*"]}],
+                "max_concurrent": 3, "download_dir": "d", "min_free_space_mb": 500}
+    page = open_rendered_dashboard(browser_context, [], settings)
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.locator("#btn-open-settings").click()
+        limit = page.locator(".provider-limit-input")
+        expect(limit).to_have_attribute("max", str(FORM_LIMITS["concurrent"]["max"]))
+        expect(page.locator(".provider-fragments-input")).to_have_attribute("max", str(FORM_LIMITS["fragments"]["max"]))
+        limit.fill("3")
+        # The form's own validation would block an out-of-range submit, so bypass it.
+        page.locator("#setting-min-free-space").fill("-5")
+        page.evaluate("document.getElementById('form-settings').noValidate = true")
+        page.locator('#form-settings button[type="submit"]').click()
+        expect(page.locator("#modal-settings")).not_to_have_class("modal-backdrop open")
+        assert settings["providers"] == [{"id": "mysite", "name": "My Site!", "patterns": ["*example.com*"],
+                                          "max_concurrent": 3, "max_fragments": None}]
+        assert settings["min_free_space_mb"] == FORM_LIMITS["free_space_mb"]["min"]
     finally:
         page.close()

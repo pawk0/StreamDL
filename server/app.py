@@ -21,6 +21,12 @@ from starlette.types import Scope
 from server.config import (
     ALLOWED_HOSTS,
     DEFAULT_ALLOWED_ORIGIN_PATTERNS,
+    MAX_CONCURRENT,
+    MAX_CONCURRENT_FRAGMENTS,
+    MAX_FREE_SPACE_MB,
+    MIN_CONCURRENT,
+    MIN_CONCURRENT_FRAGMENTS,
+    MIN_FREE_SPACE_MB,
     SERVER_PORT,
     Settings,
     SettingsSaveError,
@@ -143,10 +149,18 @@ SAFE_MEDIA_EXTENSIONS = frozenset(
 )
 
 
+# Bounds rendered into the dashboard's settings inputs, so its scripts never hard-code them.
+FORM_LIMITS = {
+    "concurrent": {"min": MIN_CONCURRENT, "max": MAX_CONCURRENT},
+    "fragments": {"min": MIN_CONCURRENT_FRAGMENTS, "max": MAX_CONCURRENT_FRAGMENTS},
+    "free_space_mb": {"min": MIN_FREE_SPACE_MB, "max": MAX_FREE_SPACE_MB},
+}
+
+
 @router.get("/")
 def index(request: Request):
     settings = load_settings()
-    return templates.TemplateResponse(request, "index.html", {"settings": settings})
+    return templates.TemplateResponse(request, "index.html", {"settings": settings, "limits": FORM_LIMITS})
 
 
 @router.get("/api/status", response_model=StatusResponse)

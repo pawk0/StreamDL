@@ -201,6 +201,36 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   }
 
+  // Queues a download through the background worker, which fills in Referer, Origin and
+  // User-Agent. Resolves once the outcome is shown.
+  async function queueDownload({ url, referer, headers }) {
+    try {
+      if (!(await checkServer())) {
+        showBanner("Local server is offline! Start run_server.bat", "error");
+        return;
+      }
+      const payload = {
+        url,
+        title: (inputVideoTitle ? inputVideoTitle.value.trim() : "") || (activeTab ? activeTab.title : undefined),
+        referer,
+        headers: { ...(headers || {}) },
+        provider: detectProvider(url, referer, configuredProviders),
+        quality: selectQuality.value,
+        format: selectFormat.value,
+      };
+      const res = await new Promise((resolve) => {
+        chrome.runtime.sendMessage({ action: "SEND_DOWNLOAD", payload }, resolve);
+      });
+      if (res && res.success) {
+        showBanner(`Queued: ${res.task.title || "Video"} (${res.task.status})`, "success");
+      } else {
+        showBanner(res?.error || "Failed to queue download", "error");
+      }
+    } catch (err) {
+      showBanner(err.message, "error");
+    }
+  }
+
   // Download Stream Action
   btnDownloadStream.addEventListener("click", async () => {
     if (!currentStreamUrl) return;
@@ -210,105 +240,22 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     btnDownloadStream.disabled = true;
     btnDownloadStreamLabel.textContent = "Queuing...";
-
     try {
-      const isOnline = await checkServer();
-      if (!isOnline) {
-        showBanner("Local server is offline! Start run_server.bat", "error");
-        btnDownloadStream.disabled = false;
-        btnDownloadStreamLabel.textContent = "Download Stream";
-        return;
-      }
-
-      const chosenTitle = (inputVideoTitle ? inputVideoTitle.value.trim() : "") || (activeTab ? activeTab.title : undefined);
-      const streamReferer = selectedStream?.referer || (activeTab ? activeTab.url : undefined);
-
-      const capturedHeaders = { ...(selectedStream?.headers || {}) };
-      if (streamReferer && !capturedHeaders["Referer"] && !capturedHeaders["referer"]) {
-        capturedHeaders["Referer"] = streamReferer;
-      }
-      if (!capturedHeaders["User-Agent"] && !capturedHeaders["user-agent"] && typeof navigator !== "undefined" && navigator.userAgent) {
-        capturedHeaders["User-Agent"] = navigator.userAgent;
-      }
-      const refForOrigin = capturedHeaders["Referer"] || capturedHeaders["referer"];
-      if (refForOrigin && !capturedHeaders["Origin"] && !capturedHeaders["origin"]) {
-        const derivedOrigin = deriveOriginFromReferer(refForOrigin);
-        if (derivedOrigin) {
-          capturedHeaders["Origin"] = derivedOrigin;
-        }
-      }
-
-      const payload = {
+      await queueDownload({
         url: streamUrl,
-        title: chosenTitle,
-        referer: streamReferer,
-        headers: capturedHeaders,
-        provider: detectProvider(streamUrl, streamReferer, configuredProviders),
-        quality: selectQuality.value,
-        format: selectFormat.value,
-      };
-
-      chrome.runtime.sendMessage({ action: "SEND_DOWNLOAD", payload }, (res) => {
-        btnDownloadStream.disabled = false;
-        btnDownloadStreamLabel.textContent = "Download Stream";
-
-        if (res && res.success) {
-          showBanner(`Queued: ${res.task.title || "Video"} (${res.task.status})`, "success");
-        } else {
-          showBanner(res?.error || "Failed to queue download", "error");
-        }
+        referer: selectedStream?.referer || (activeTab ? activeTab.url : undefined),
+        headers: selectedStream?.headers,
       });
-    } catch (err) {
+    } finally {
       btnDownloadStream.disabled = false;
       btnDownloadStreamLabel.textContent = "Download Stream";
-      showBanner(err.message, "error");
     }
   });
 
   // Download Page URL Action (Direct yt-dlp page extractor)
-  btnDownloadPage.addEventListener("click", async () => {
+  btnDownloadPage.addEventListener("click", () => {
     if (!activeTab || !activeTab.url) return;
-
-    try {
-      const isOnline = await checkServer();
-      if (!isOnline) {
-        showBanner("Local server is offline! Start run_server.bat", "error");
-        return;
-      }
-
-      const chosenTitle = (inputVideoTitle ? inputVideoTitle.value.trim() : "") || (activeTab ? activeTab.title : undefined);
-      const headers = {};
-      if (activeTab.url) {
-        headers["Referer"] = activeTab.url;
-        const derivedOrigin = deriveOriginFromReferer(activeTab.url);
-        if (derivedOrigin) {
-          headers["Origin"] = derivedOrigin;
-        }
-      }
-      if (typeof navigator !== "undefined" && navigator.userAgent) {
-        headers["User-Agent"] = navigator.userAgent;
-      }
-
-      const payload = {
-        url: activeTab.url,
-        title: chosenTitle,
-        referer: activeTab.url,
-        headers: headers,
-        provider: detectProvider(activeTab.url, activeTab.url, configuredProviders),
-        quality: selectQuality.value,
-        format: selectFormat.value,
-      };
-
-      chrome.runtime.sendMessage({ action: "SEND_DOWNLOAD", payload }, (res) => {
-        if (res && res.success) {
-          showBanner(`Queued page: ${res.task.title || "Video"}`, "success");
-        } else {
-          showBanner(res?.error || "Failed to queue page URL", "error");
-        }
-      });
-    } catch (err) {
-      showBanner(err.message, "error");
-    }
+    queueDownload({ url: activeTab.url, referer: activeTab.url });
   });
 
   // Link to Web UI Dashboard
