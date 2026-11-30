@@ -812,6 +812,46 @@ def open_rendered_dashboard(browser_context, tasks, settings=None):
     return page
 
 
+CSS_PATH = APP_JS_PATH.parent.parent / "css" / "style.css"
+
+
+@pytest.mark.parametrize("width", [360, 390])
+def test_phone_width_has_no_sideways_scroll_or_split_readings(browser_context, width):
+    tasks = [
+        {"id": "dl", "title": "Downloading", "url": "https://example.com/a.m3u8", "status": "downloading",
+         "quality": "1080p", "format": "mp4", "progress": 42, "downloaded_str": "168 MB", "total_str": "400 MB",
+         "speed": "3.1 MB/s", "eta": "01:15"},
+        {"id": "q", "title": "Queued", "url": "https://example.com/b.m3u8", "status": "queued",
+         "quality": "1080p", "format": "mp4", "progress": 0, "estimated_bytes": 432013312,
+         "estimated_str": "412 MB", "estimate_kind": "bitrate"},
+        {"id": "done", "title": "Done", "url": "https://example.com/c.mp4", "status": "completed",
+         "quality": "best", "format": "mp4", "progress": 100, "filename": "c.mp4", "file_size_str": "1.2 GB"},
+    ]
+    page = open_rendered_dashboard(browser_context, tasks)
+    page.route(f"{BASE_TEST_URL}/static/css/*.css", lambda route: route.fulfill(
+        content_type="text/css", body=CSS_PATH.read_text(encoding="utf-8")))
+    page.set_viewport_size({"width": width, "height": 800})
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.wait_for_selector(".task-size-estimate")
+        assert page.evaluate("document.documentElement.scrollWidth") == width
+        # The header actions share one line under the brand.
+        centers = page.evaluate("""[...document.querySelectorAll('.nav-actions > *')]
+            .map(e => { const r = e.getBoundingClientRect(); return (r.top + r.bottom) / 2; })""")
+        assert max(centers) - min(centers) < 2
+        # Short readings move to the next line whole instead of breaking inside.
+        split = page.evaluate("""() => [...document.querySelectorAll('.task-metrics > span')]
+            .filter(e => e.textContent.trim().length < 20 && e.getClientRects().length > 1)
+            .map(e => e.textContent.trim())""")
+        assert split == []
+        single_line = page.evaluate("""() => [...document.querySelectorAll('.task-metrics > span')]
+            .filter(e => e.textContent.trim().length < 20)
+            .every(e => e.getBoundingClientRect().height < 1.5 * parseFloat(getComputedStyle(e).lineHeight))""")
+        assert single_line
+    finally:
+        page.close()
+
+
 @pytest.mark.parametrize(
     ("button", "status", "action"),
     [
