@@ -5,6 +5,7 @@ const TASK_ACTIONS = [
   { selector: '.btn-clear-task', action: 'clear', ok: 'Task cleared', fail: 'Failed to clear task' },
   { selector: '.btn-pause', action: 'pause', ok: 'Pause requested', fail: 'Failed to pause download' },
   { selector: '.btn-resume', action: 'resume', ok: 'Resume requested', fail: 'Failed to resume download' },
+  { selector: '.btn-start', action: 'start', ok: 'Download started', fail: 'Failed to start download' },
   { selector: '.btn-retry', action: 'retry', ok: 'Download re-queued', fail: 'Failed to retry download' },
   { selector: '.btn-cancel', action: 'cancel', ok: 'Download cancelled', fail: 'Failed to cancel task' },
   { selector: '.btn-open-file', action: 'open-file', fail: 'Could not open file', refresh: false },

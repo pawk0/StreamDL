@@ -388,11 +388,12 @@ def test_pause_resume_dashboard_controls(browser_context):
     def control(route):
         action = route.request.url.split("/")[-2]
         actions.append((action, route.request.method))
-        task["status"] = "paused" if action == "pause" else "downloading"
+        task["status"] = {"pause": "paused", "resume": "queued", "start": "downloading"}[action]
         route.fulfill(content_type="application/json", body=json.dumps({"success": True}))
 
     page.route(f"{BASE_TEST_URL}/api/pause/*", control)
     page.route(f"{BASE_TEST_URL}/api/resume/*", control)
+    page.route(f"{BASE_TEST_URL}/api/start/*", control)
     try:
         page.goto(f"{BASE_TEST_URL}/")
         page.get_by_role("button", name="Pause download", exact=True).click()
@@ -401,9 +402,12 @@ def test_pause_resume_dashboard_controls(browser_context):
         page.locator('[data-filter="active"]').click()
         expect(page.get_by_role("button", name="Resume download", exact=True)).to_be_visible()
         page.get_by_role("button", name="Resume download", exact=True).click()
+        expect(page.locator(".badge-queued")).to_have_text("Queued #1")
+        page.get_by_role("button", name="Start download now", exact=True).click()
         expect(page.locator(".badge-downloading")).to_have_text("Downloading")
         expect(page.get_by_role("button", name="Pause download", exact=True)).to_be_visible()
-        assert actions == [("pause", "POST"), ("resume", "POST")]
+        expect(page.get_by_role("button", name="Start download now", exact=True)).to_have_count(0)
+        assert actions == [("pause", "POST"), ("resume", "POST"), ("start", "POST")]
     finally:
         page.close()
 

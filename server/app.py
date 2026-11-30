@@ -268,6 +268,18 @@ def resume_task(task_id: str, manager: Manager):
 
 
 @router.post(
+    "/api/start/{task_id}",
+    response_model=ActionResponse,
+    response_model_exclude_unset=True,
+    responses=error_responses(409),
+)
+def start_task(task_id: str, manager: Manager):
+    if manager.start_task(task_id):
+        return {"success": True, "task": manager.get_task(task_id)}
+    return error_response("Task not found or not queued", 409)
+
+
+@router.post(
     "/api/retry/{task_id}",
     response_model=ActionResponse,
     response_model_exclude_unset=True,

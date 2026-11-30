@@ -227,6 +227,10 @@ export function createTasksView() {
         actionButtons = `<button class="btn btn-secondary btn-sm btn-resume" data-id="${escapeHtml(task.id)}" aria-label="Resume download">Resume</button>` + actionButtons;
       }
 
+      if (task.status === 'queued') {
+        actionButtons = `<button class="btn btn-secondary btn-sm btn-start" data-id="${escapeHtml(task.id)}" title="Start now, ignoring concurrency limits" aria-label="Start download now">Start now</button>` + actionButtons;
+      }
+
       if (task.status === 'failed') {
         actionButtons += `<button class="btn btn-secondary btn-sm btn-retry" data-id="${escapeHtml(task.id)}" title="Retry download" aria-label="Retry download">Retry</button>`;
       }
@@ -249,7 +253,7 @@ export function createTasksView() {
       } else if (task.status === 'pausing') {
         metricsHtml = `<span>Stopping download safely...</span>`;
       } else if (task.status === 'resuming') {
-        metricsHtml = `<span>Resuming as soon as the previous worker stops...</span>`;
+        metricsHtml = `<span>Returning to the queue once the previous worker stops...</span>`;
       } else if (task.status === 'queued') {
         metricsHtml = `<span>Waiting in queue for next available slot...</span>`;
       } else if (task.status === 'completed') {

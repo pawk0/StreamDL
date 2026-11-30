@@ -178,6 +178,11 @@ class DownloadManager:
             return True
 
     def resume_task(self, task_id: str) -> bool:
+        """Return a paused task to the queue at its original position.
+
+        A resumed task waits for a free global and provider slot like any queued task;
+        start_task is the explicit way to run one past those limits.
+        """
         with self._lock:
             task = self.tasks.get(task_id)
             if self._stop_dispatcher or not task or not task.pause_requested or task.resume_requested or task.cancel_requested:
@@ -186,12 +191,26 @@ class DownloadManager:
                 return False
             thread = self._active_threads.get(task_id)
             if thread and thread.is_alive():
-                # Restart directly after the old worker releases its file handles.
+                # Re-queue only after the old worker releases its file handles.
                 task.resume_requested = True
                 task.status = "resuming"
-            else:
-                self._start_task_locked(task)
-            return True
+                return True
+            self._requeue_locked(task)
+        self._wake.set()
+        return True
+
+    def start_task(self, task_id: str) -> bool:
+        """Start a queued task now, bypassing the global and per-provider limits."""
+        with self._lock:
+            task = self.tasks.get(task_id)
+            if self._stop_dispatcher or not task or task.status != "queued" or task.cancel_requested:
+                return False
+            thread = self._active_threads.get(task_id)
+            if thread and thread.is_alive():
+                return False
+            self._start_task_locked(task)
+        logger.info("Task %s force-started past queue limits", task_id)
+        return True
 
     def retry_task(self, task_id: str) -> bool:
         """Re-queue a failed task in place.
@@ -237,8 +256,15 @@ class DownloadManager:
         logger.info("Task %s re-queued for retry", task_id)
         return True
 
+    def _requeue_locked(self, task: DownloadTask) -> None:
+        """Put a paused task back in the queue; the dispatcher applies the limits."""
+        task.pause_requested = False
+        task.resume_requested = False
+        task.status = "queued"
+        task.reset_transfer_stats()
+
     def _start_task_locked(self, task: DownloadTask) -> None:
-        """Start under the manager lock; explicit resumes bypass queue limits."""
+        """Start a worker under the manager lock; limits are the caller's responsibility."""
         task.pause_requested = False
         task.resume_requested = False
         task.status = "downloading"
@@ -440,7 +466,8 @@ class DownloadManager:
         elif task.pause_requested and task.status not in FINAL_STATUSES:
             task.status = "paused"
             if task.resume_requested and not self._stop_dispatcher:
-                self._start_task_locked(task)
+                # The worker's exit wakes the dispatcher, which starts it when a slot allows.
+                self._requeue_locked(task)
         elif task.status not in FINAL_STATUSES:
             # Only an engine bug gets here; never leave a task "downloading" with no worker.
             task.status = "failed"
