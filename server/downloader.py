@@ -9,8 +9,8 @@ from typing import Any, Literal
 
 from server.cleanup import cleanup_task_files
 from server.config import load_settings, match_provider, resolve_provider_limit
-from server.diagnostics import redact_url
-from server.engine import execute_download
+from server.diagnostics import redact_message, redact_url
+from server.engine import execute_download, probe_download_size
 from server.task import (
     FINAL_STATUSES,
     LIVE_STATUSES,
@@ -46,6 +46,10 @@ QueueMove = Literal["top", "up", "down", "bottom"]
 # How long cancel_task waits for an active worker to unwind and clean up before returning.
 CANCEL_WAIT_SECONDS = 1.5
 
+# Queued tasks whose download size is looked up at once; one per provider at a time, so
+# the lookups never add more than one request stream to a provider's own limit.
+SIZE_PROBE_LIMIT = 2
+
 
 class DownloadManager:
     """
@@ -59,6 +63,9 @@ class DownloadManager:
       - A task has a running worker exactly while it is in self._active_threads.
       - A task's files are deleted only while no worker runs it. A task cancelled or
         cleared mid-run is cleaned up by its own worker thread once the engine returns.
+      - Size probes only read metadata: they never change a task's status or files, and
+        hand their result to DownloadTask.offer_estimate, which ranks every source. The
+        dispatcher starts them, so a manager that was never started makes no requests.
     """
 
     def __init__(self):
@@ -66,6 +73,8 @@ class DownloadManager:
         self.tasks: dict[str, DownloadTask] = {}
         self.task_order: list[str] = []
         self._active_threads: dict[str, threading.Thread] = {}
+        # Size lookups for queued tasks (see SIZE_PROBE_LIMIT).
+        self._probe_threads: dict[str, threading.Thread] = {}
         self._reserved_names: dict[str, str] = {}
         # Finished tasks cleared while their worker was still unwinding; it cleans them up on exit.
         self._cleanup_on_exit: set[str] = set()
@@ -131,6 +140,7 @@ class DownloadManager:
         provider_name: str | None = None,
         provider_limit: int | None = None,
         page_url: str | None = None,
+        size_hint: int | None = None,
     ) -> DownloadTask:
         task_id = str(uuid.uuid4())[:8]
 
@@ -165,6 +175,9 @@ class DownloadManager:
                 provider_limit=provider_limit,
                 page_url=page_url,
             )
+            if size_hint:
+                task.size_hint = size_hint
+                task.offer_estimate(size_hint, "hint")
             self.tasks[task_id] = task
             self.task_order.append(task_id)
         self._wake.set()
@@ -447,42 +460,90 @@ class DownloadManager:
             with self._lock:
                 if self._stop_dispatcher:
                     break
-                # Clean up finished threads
-                finished_tids = [tid for tid, th in self._active_threads.items() if not th.is_alive()]
-                for tid in finished_tids:
-                    del self._active_threads[tid]
+                self._dispatch_locked(settings, max_concurrent)
+                # After dispatching, so tasks that just started are not looked up twice.
+                self._start_size_probes_locked()
 
-                active_count = len(self._active_threads)
-                if active_count >= max_concurrent:
-                    continue
+    def _dispatch_locked(self, settings: Mapping[str, Any], max_concurrent: int) -> None:
+        """Start queued tasks in order while the global and per-provider limits allow."""
+        # Clean up finished threads
+        finished_tids = [tid for tid, th in self._active_threads.items() if not th.is_alive()]
+        for tid in finished_tids:
+            del self._active_threads[tid]
 
-                # Calculate active count per provider
-                provider_counts: dict[str, int] = {}
-                for tid in self._active_threads:
-                    t = self.tasks.get(tid)
-                    if t:
-                        provider_counts[t.provider_id] = provider_counts.get(t.provider_id, 0) + 1
+        active_count = len(self._active_threads)
+        if active_count >= max_concurrent:
+            return
 
-                slots_available = max_concurrent - active_count
-                if slots_available > 0:
-                    for tid in self.task_order:
-                        task = self.tasks.get(tid)
-                        if task and task.status == "queued" and not task.cancel_requested:
-                            p_active = provider_counts.get(task.provider_id, 0)
-                            # Dynamically resolve latest limit for this provider from settings
-                            p_limit = resolve_provider_limit(task.provider_id, settings)
-                            task.provider_limit = p_limit
+        # Calculate active count per provider
+        provider_counts: dict[str, int] = {}
+        for tid in self._active_threads:
+            t = self.tasks.get(tid)
+            if t:
+                provider_counts[t.provider_id] = provider_counts.get(t.provider_id, 0) + 1
 
-                            # If this provider has hit its concurrency limit, skip this task for now
-                            if p_active >= p_limit:
-                                continue
+        slots_available = max_concurrent - active_count
+        if slots_available > 0:
+            for tid in self.task_order:
+                task = self.tasks.get(tid)
+                if task and task.status == "queued" and not task.cancel_requested:
+                    p_active = provider_counts.get(task.provider_id, 0)
+                    # Dynamically resolve latest limit for this provider from settings
+                    p_limit = resolve_provider_limit(task.provider_id, settings)
+                    task.provider_limit = p_limit
 
-                            # Start task in background thread
-                            self._start_task_locked(task)
-                            provider_counts[task.provider_id] = p_active + 1
-                            slots_available -= 1
-                            if slots_available <= 0:
-                                break
+                    # If this provider has hit its concurrency limit, skip this task for now
+                    if p_active >= p_limit:
+                        continue
+
+                    # Start task in background thread
+                    self._start_task_locked(task)
+                    provider_counts[task.provider_id] = p_active + 1
+                    slots_available -= 1
+                    if slots_available <= 0:
+                        break
+
+    def _start_size_probes_locked(self) -> None:
+        """Look up the download size of queued tasks, in queue order, within SIZE_PROBE_LIMIT.
+
+        Each task is looked up once; a failed lookup leaves its size unknown rather than
+        sending the provider more requests. The worker's own extraction refreshes it.
+        """
+        if self._stop_dispatcher:
+            return
+        busy_providers = {
+            task.provider_id for tid in self._probe_threads if (task := self.tasks.get(tid))
+        }
+        for tid in self.task_order:
+            if len(self._probe_threads) >= SIZE_PROBE_LIMIT:
+                return
+            task = self.tasks.get(tid)
+            if (
+                not task or task.status != "queued" or task.cancel_requested or task.size_checked
+                or tid in self._probe_threads or task.provider_id in busy_providers
+            ):
+                continue
+            thread = threading.Thread(target=self._run_size_probe, args=(task,), daemon=True)
+            self._probe_threads[tid] = thread
+            busy_providers.add(task.provider_id)
+            thread.start()
+
+    def _run_size_probe(self, task: DownloadTask) -> None:
+        """Size probe thread body; _start_size_probes_locked registered the thread first."""
+        estimate = None
+        try:
+            estimate = probe_download_size(task)
+        except Exception as err:  # noqa: BLE001 - a failed lookup only leaves the size unknown
+            logger.info("Task %s size lookup failed: %s", task.id, redact_message(str(err)))
+        finally:
+            # Before size_checked, so the task never reads as checked without its size.
+            if estimate is not None:
+                task.offer_estimate(estimate.download, estimate.kind)
+            with self._lock:
+                self._probe_threads.pop(task.id, None)
+                task.size_checked = True
+            # A probe slot was freed; let the dispatcher start the next lookup.
+            self._wake.set()
 
     def _claim_name(self, task: DownloadTask, download_dir: str, stem: str) -> str:
         """Pick the worker's output stem against other tasks' reservations and the disk, and reserve it.

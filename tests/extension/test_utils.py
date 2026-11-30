@@ -5,7 +5,7 @@ import pytest
 from playwright.sync_api import sync_playwright
 
 from server.config import DEFAULT_PROVIDERS, DOODSTREAM_DOMAINS, match_provider
-from server.utils import url_origin
+from server.utils import format_bytes, url_origin
 
 EXTENSION_DIR = Path(__file__).resolve().parent.parent.parent / "extension"
 UTILS_JS = (EXTENSION_DIR / "utils.js").read_text(encoding="utf-8")
@@ -327,6 +327,40 @@ def test_fill_request_headers(browser_page, captured, referer, expected):
     assert result == expected
 
 
+@pytest.mark.parametrize(
+    ("status", "headers", "expected"),
+    [
+        # Players fetch in ranges: the total after "/" is the file's length.
+        (206, {"Content-Range": "bytes 0-1048575/734003200", "Content-Length": "1048576"}, 734003200),
+        (206, {"content-range": "bytes 1048576-2097151/734003200"}, 734003200),
+        (206, {"Content-Range": "bytes 0-1048575/*"}, None),
+        (416, {"Content-Range": "bytes */734003200"}, 734003200),
+        (200, {"Content-Length": "734003200", "Content-Type": "video/mp4"}, 734003200),
+        (200, {"Content-Length": "734003200", "Content-Encoding": "identity"}, 734003200),
+        # A compressed body or a partial response does not give the file's length.
+        (200, {"Content-Length": "1000", "Content-Encoding": "gzip"}, None),
+        (206, {"Content-Length": "1048576"}, None),
+        # A manifest's length is the playlist's, not the video's.
+        (200, {"Content-Length": "2048", "Content-Type": "application/vnd.apple.mpegurl"}, None),
+        (206, {"Content-Range": "bytes 0-99/2048", "Content-Type": "application/dash+xml"}, None),
+        (200, {"Content-Length": "0"}, None),
+        (200, {"Content-Length": "-5"}, None),
+        (200, {"Content-Length": "12abc"}, None),
+        (200, {"Content-Length": "99999999999999999999"}, None),
+        (200, {}, None),
+    ],
+    ids=["range", "range-lowercase", "range-unknown-total", "unsatisfiable-range", "full-body", "identity",
+         "gzip", "partial-without-range", "hls-manifest", "dash-manifest", "zero", "negative", "garbage",
+         "unsafe-integer", "no-headers"],
+)
+def test_media_size_from_headers(browser_page, status, headers, expected):
+    response_headers = [{"name": name, "value": value} for name, value in headers.items()]
+    result = browser_page.evaluate(
+        "([status, headers]) => StreamDLUtils.mediaSizeFromHeaders(status, headers)", [status, response_headers],
+    )
+    assert result == expected
+
+
 LULUSTREAM_PROVIDER = {"id": "lulustream", "name": "LuluStream", "patterns": ["*cdn-tnmr.org*", "*lulustream.com*"]}
 
 
@@ -528,3 +562,26 @@ def test_format_stream_label(browser_page):
     assert "1080p.m3u8" in label2
     assert "example.com" in label2
 
+
+
+@pytest.mark.parametrize(
+    "size", [1, 1023, 1024, 1536, 734003200, 1024 ** 3 - 1, 5 * 1024 ** 4, 3 * 1024 ** 5, 2048.5],
+)
+def test_format_bytes_matches_server(browser_page, size):
+    assert browser_page.evaluate("s => StreamDLUtils.formatBytes(s)", size) == format_bytes(size)
+
+
+@pytest.mark.parametrize("size", [None, 0, -1, "734003200", True])
+def test_format_bytes_rejects_non_sizes(browser_page, size):
+    assert browser_page.evaluate("s => StreamDLUtils.formatBytes(s)", size) is None
+
+
+@pytest.mark.parametrize(
+    ("size", "suffix"),
+    [(734003200, " · 700.0 MB"), (None, ""), (0, ""), ("big", "")],
+    ids=["measured", "missing", "zero", "not-a-number"],
+)
+def test_format_stream_label_shows_captured_size(browser_page, size, suffix):
+    stream = {"url": "https://cdn.example.com/v/clip.mp4", "isMaster": True, "referer": "", "size": size}
+    label = browser_page.evaluate("s => StreamDLUtils.formatStreamLabel(s, [])", stream)
+    assert label == f"⭐ [Master] clip.mp4 (example.com){suffix}"

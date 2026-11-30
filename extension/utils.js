@@ -286,6 +286,34 @@ function analyzeStreamUrl(url, typeHint = "", contentType = "") {
   return { type, isMaster, isVariant, filename };
 }
 
+// A positive whole byte count from a header value, or null.
+function positiveByteCount(value) {
+  if (!/^\d+$/.test(value)) return null;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+/**
+ * Total length of a media file from a response: the total in Content-Range
+ * ("bytes 0-1023/734003200"), as players fetch in ranges, else Content-Length of a
+ * plain uncompressed 200 response. Null for manifests (their length is the playlist's)
+ * and when the response does not tell.
+ */
+function mediaSizeFromHeaders(statusCode, responseHeaders) {
+  const header = (name) => {
+    const found = (responseHeaders || []).find((h) => h && typeof h.name === "string" && h.name.toLowerCase() === name);
+    return found ? String(found.value || "").trim() : "";
+  };
+  const contentType = header("content-type").toLowerCase();
+  if (contentType.includes("mpegurl") || contentType.includes("dash+xml")) return null;
+  const range = /^bytes\s+(?:\d+-\d+|\*)\/(\d+)$/i.exec(header("content-range"));
+  if (range) return positiveByteCount(range[1]);
+  if (statusCode !== 200) return null;
+  const encoding = header("content-encoding").toLowerCase();
+  if (encoding && encoding !== "identity") return null;
+  return positiveByteCount(header("content-length"));
+}
+
 /**
  * Extracts captured request context, including the browser's actual language preference.
  */
@@ -419,7 +447,21 @@ function cleanVideoTitle(rawTitle) {
 }
 
 /**
- * Formats a display label for stream selector dropdowns.
+ * Formats a byte count like the server's format_bytes (server/utils.py): 1024-based,
+ * one decimal. Null for anything that is not a positive number.
+ */
+function formatBytes(bytes) {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return null;
+  let value = bytes;
+  for (const unit of ["B", "KB", "MB", "GB", "TB"]) {
+    if (value < 1024) return `${value.toFixed(1)} ${unit}`;
+    value /= 1024;
+  }
+  return `${value.toFixed(1)} PB`;
+}
+
+/**
+ * Formats a display label for stream selector dropdowns, with the size the browser saw.
  */
 function formatStreamLabel(stream, configuredProviders = []) {
   if (!stream || !stream.url) return "Unknown stream";
@@ -428,7 +470,8 @@ function formatStreamLabel(stream, configuredProviders = []) {
     const fn = extractFilename(stream.url);
     const provider = detectProvider(stream.url, stream.referer, configuredProviders);
     const prefix = stream.isMaster ? "⭐ [Master] " : "";
-    return `${prefix}${fn} (${provider || u.hostname})`;
+    const size = formatBytes(stream.size);
+    return `${prefix}${fn} (${provider || u.hostname})${size ? ` · ${size}` : ""}`;
   } catch (e) {
     return stream.url.substring(0, 45) + "...";
   }
@@ -459,6 +502,7 @@ if (typeof globalThis !== "undefined") {
     getStreamKey,
     analyzeStreamUrl,
     extractHeaders,
+    mediaSizeFromHeaders,
     isHttpUrl,
     deriveOriginFromReferer,
     fillRequestHeaders,
@@ -471,6 +515,7 @@ if (typeof globalThis !== "undefined") {
     detectProvider,
     extractFilename,
     cleanVideoTitle,
+    formatBytes,
     formatStreamLabel,
   };
 }
@@ -485,6 +530,7 @@ if (typeof module !== "undefined" && module.exports) {
     getStreamKey,
     analyzeStreamUrl,
     extractHeaders,
+    mediaSizeFromHeaders,
     isHttpUrl,
     deriveOriginFromReferer,
     fillRequestHeaders,
@@ -497,6 +543,7 @@ if (typeof module !== "undefined" && module.exports) {
     detectProvider,
     extractFilename,
     cleanVideoTitle,
+    formatBytes,
     formatStreamLabel,
   };
 }

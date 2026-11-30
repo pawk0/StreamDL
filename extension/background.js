@@ -134,6 +134,16 @@ function registerStream(tabId, url, { typeHint = "", contentType = "", referer =
   updateBadge(tabId, tabStreams.length);
 }
 
+// Remembers the total length a response showed for a known stream URL. Manifests are
+// skipped: their length is the playlist's, not the video's.
+function recordStreamSize(tabId, url, size) {
+  if (!size) return;
+  const stream = (streamsByTab.get(tabId) || []).find((s) => s.url === url);
+  if (!stream || /^(HLS|DASH)\b/.test(stream.type) || stream.size === size) return;
+  stream.size = size;
+  persistTab(tabId);
+}
+
 function onStreamRequest(details) {
   if (details.tabId < 0) return;
   whenReady(() =>
@@ -173,6 +183,7 @@ chrome.webRequest.onHeadersReceived.addListener(
     const headers = details.responseHeaders || [];
     const ctHeader = headers.find((h) => h.name.toLowerCase() === "content-type");
     const contentType = ctHeader ? ctHeader.value.toLowerCase() : "";
+    const size = mediaSizeFromHeaders(details.statusCode, headers);
 
     if (
       contentType.startsWith("video/") ||
@@ -180,14 +191,18 @@ chrome.webRequest.onHeadersReceived.addListener(
       contentType.includes("application/x-mpegurl") ||
       contentType.includes("application/dash+xml")
     ) {
-      whenReady(() =>
+      whenReady(() => {
         registerStream(details.tabId, details.url, {
           typeHint: details.type,
           contentType,
           referer: requestSource(details),
           refreshUrl: false,
-        })
-      );
+        });
+        recordStreamSize(details.tabId, details.url, size);
+      });
+    } else if (size) {
+      // e.g. a media request answered as application/octet-stream.
+      whenReady(() => recordStreamSize(details.tabId, details.url, size));
     }
   },
   {
@@ -356,7 +371,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 // Send download command to the local StreamDL server. The popup and the context menu both
 // come through here, so this is the one place request headers are filled in.
 // quality/format left undefined are dropped by JSON.stringify, so the server applies its defaults.
-async function sendDownloadRequest({ url, title, referer, page_url: pageUrl, headers: customHeaders, provider, quality, format }) {
+async function sendDownloadRequest({ url, title, referer, page_url: pageUrl, headers: customHeaders, provider, quality, format, size_hint: sizeHint }) {
   const serverUrl = await getServerUrl();
   // The worker's navigator.userAgent is the browser's real one, as in the popup.
   const userAgent = typeof navigator !== "undefined" ? navigator.userAgent : "";
@@ -375,7 +390,9 @@ async function sendDownloadRequest({ url, title, referer, page_url: pageUrl, hea
         headers,
         provider,
         // The tab the stream was found on, shown on the dashboard. Only http(s) pages are sent.
-        page_url: isHttpUrl(pageUrl) ? pageUrl : undefined
+        page_url: isHttpUrl(pageUrl) ? pageUrl : undefined,
+        // Total length the browser saw for this URL; the server only displays it.
+        size_hint: sizeHint
       })
     });
   } catch (netErr) {

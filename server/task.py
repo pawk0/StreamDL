@@ -1,9 +1,11 @@
 import logging
+import threading
 import time
 from pathlib import Path
 from typing import Any
 
 from server.config import match_provider
+from server.diskspace import EstimateKind, replaces_estimate
 from server.utils import format_bytes, get_header
 
 logger = logging.getLogger("video_dl.task")
@@ -102,6 +104,16 @@ class DownloadTask:
         self.filename: str | None = None
         # Size of the finished file on disk; set once the download completes.
         self.file_size: int | None = None
+        # Bytes the download is expected to transfer, and how that was found (see
+        # offer_estimate). Display only: the disk-space check never trusts a hint.
+        # The lock keeps the pair consistent between the threads that offer estimates.
+        self._estimate_lock = threading.Lock()
+        self.estimated_bytes: int | None = None
+        self.estimate_kind: EstimateKind | None = None
+        # Total length the browser saw for this task's URL, sent by the extension.
+        self.size_hint: int | None = None
+        # True once a size lookup has finished, whether or not it found a size.
+        self.size_checked = False
         self.thumbnail: str | None = None
 
         self.created_at = time.time()
@@ -112,6 +124,22 @@ class DownloadTask:
         self.resume_requested = False
         self.output_template: str | None = None
         self.tracked_files: set[str] = set()
+
+    def offer_estimate(self, size: int | float | None, kind: EstimateKind) -> bool:
+        """Adopt a size estimate unless the current one ranks better; True if it was adopted.
+
+        Every source goes through here (the extension hint, the queue-time lookup and the
+        worker), so a rough estimate never replaces a better one, and of two of the same
+        rank the later wins. Safe to call from any thread.
+        """
+        if isinstance(size, bool) or not isinstance(size, (int, float)) or size <= 0:
+            return False
+        with self._estimate_lock:
+            if not replaces_estimate(self.estimate_kind, kind):
+                return False
+            self.estimated_bytes = int(size)
+            self.estimate_kind = kind
+            return True
 
     def reset_transfer_stats(self) -> None:
         """Clear the live speed and ETA readings once no worker is transferring data."""
@@ -137,6 +165,8 @@ class DownloadTask:
             self.file_size = None
 
     def to_dict(self) -> dict[str, Any]:
+        with self._estimate_lock:
+            estimated_bytes, estimate_kind = self.estimated_bytes, self.estimate_kind
         return {
             "id": self.id,
             "url": self.url,
@@ -161,6 +191,10 @@ class DownloadTask:
             "filepath": self.filepath,
             "file_size": self.file_size,
             "file_size_str": format_bytes(self.file_size) if self.file_size else None,
+            "estimated_bytes": estimated_bytes,
+            "estimated_str": format_bytes(estimated_bytes) if estimated_bytes else None,
+            "estimate_kind": estimate_kind,
+            "size_checked": self.size_checked,
             "thumbnail": self.thumbnail,
             "created_at": self.created_at,
             "started_at": self.started_at,

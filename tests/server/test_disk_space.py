@@ -52,9 +52,10 @@ def fake_disk(monkeypatch, free, total=100 * GIB, device=1):
     ("info", "expected"),
     [
         ({"filesize": 1000}, SpaceEstimate(1000)),
-        ({"filesize_approx": 2000.7}, SpaceEstimate(2000)),
+        ({"filesize": 1000, "filesize_approx": 2000}, SpaceEstimate(1000)),
+        ({"filesize_approx": 2000.7}, SpaceEstimate(2000, kind="approx")),
         # tbr is kbit/s: 800 kbit/s for 10 s is 1 MB.
-        ({"tbr": 800, "duration": 10}, SpaceEstimate(1_000_000)),
+        ({"tbr": 800, "duration": 10}, SpaceEstimate(1_000_000, kind="bitrate")),
         ({"filesize": 1000, "protocol": "m3u8_native"}, SpaceEstimate(1000, 1000)),
         (
             {"requested_formats": [{"filesize": 700}, {"filesize": 300}]},
@@ -62,12 +63,17 @@ def fake_disk(monkeypatch, free, total=100 * GIB, device=1):
         ),
         (
             {"duration": 10, "requested_formats": [{"tbr": 800}]},
-            SpaceEstimate(1_000_000),
+            SpaceEstimate(1_000_000, kind="bitrate"),
+        ),
+        # A sum is only as good as its roughest part.
+        (
+            {"requested_formats": [{"filesize": 700}, {"filesize_approx": 300}]},
+            SpaceEstimate(1000, 1000, kind="approx"),
         ),
         # A part of unknown size falls back to the top-level estimate.
         (
             {"filesize_approx": 5000, "requested_formats": [{"filesize": 700}, {}]},
-            SpaceEstimate(5000),
+            SpaceEstimate(5000, kind="approx"),
         ),
         ({"title": "no size"}, None),
         ({"filesize": 0, "filesize_approx": None}, None),
@@ -89,6 +95,7 @@ def test_estimate_required_space(info, expected):
         ({"filesize": 5_000_000}, SpaceEstimate(5_000_000, 5_000_000)),
         # HLS audio is remuxed and then converted: both copies are counted.
         ({"filesize": 1_000_000, "duration": 10, "protocol": "m3u8"}, SpaceEstimate(1_000_000, 1_240_000)),
+        ({"filesize_approx": 5_000_000}, SpaceEstimate(5_000_000, 5_000_000, kind="approx")),
         ({"title": "no size", "duration": 100}, None),
     ],
 )
@@ -409,6 +416,8 @@ def test_download_proceeds_when_it_fits(sized_ydl, monkeypatch, tmp_path):
     assert task.status == "completed", task.error_message
     assert sized_ydl.downloads == 1
     assert task.file_size == 3 * 1024
+    # The worker's own pre-extraction records the size it estimated.
+    assert (task.estimated_bytes, task.size_checked) == (3 * 1024, True)
     assert not diskspace.SPACE_LEDGER._claims
 
 

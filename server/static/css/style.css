@@ -754,6 +754,11 @@ a.task-url-text:focus-visible {
   font-family: 'JetBrains Mono', monospace;
 }
 
+/* A queued task whose source does not report its size. */
+.task-size-unknown {
+  opacity: 0.7;
+}
+
 .task-error-text {
   color: var(--color-rose);
   font-size: 0.78rem;
