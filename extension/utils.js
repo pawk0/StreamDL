@@ -16,6 +16,7 @@ const DOODSTREAM_DOMAINS = [
   "dood.watch",
   "dood.wf",
   "dood.ws",
+  "playmogo.com",
   "cloudatacdn.com",
 ];
 
