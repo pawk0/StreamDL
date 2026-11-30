@@ -202,15 +202,15 @@ def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> l
     deleted = []
     try:
         entries = [(download_dir, fn, False) for fn in os.listdir(download_dir)]
-    except OSError as e:
-        logger.error(f"Failed to list download directory {download_dir}: {e}")
+    except OSError:
+        logger.exception(f"Failed to list download directory {download_dir}")
         return []
     try:
         entries += [(staging, fn, True) for fn in os.listdir(staging)]
     except FileNotFoundError:
         pass
-    except OSError as e:
-        logger.error(f"Failed to list staging directory {staging}: {e}")
+    except OSError:
+        logger.exception(f"Failed to list staging directory {staging}")
 
     for directory, fn, staged in entries:
         fp = os.path.join(directory, fn)

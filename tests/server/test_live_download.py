@@ -36,7 +36,7 @@ def test_hls_stream_download(manager, tmp_path):
         if t["status"] == "completed":
             completed = True
             break
-        elif t["status"] == "failed":
+        if t["status"] == "failed":
             pytest.fail(f"Download failed: {t.get('error_message')}")
 
     assert completed is True, "Download did not complete within timeout"

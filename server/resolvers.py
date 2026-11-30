@@ -125,9 +125,9 @@ def is_doodstream_embed_url(url: str | None, settings: Mapping[str, Any] | None 
 def _forwarded_headers(custom_headers: dict[str, str] | None, own: dict[str, str]) -> dict[str, str]:
     """The resolver's own headers plus the captured ones, except Referer and Host, which it sets itself."""
     headers = dict(own)
-    for name, value in (custom_headers or {}).items():
-        if value and name.lower() not in ("referer", "host"):
-            headers[name] = value
+    headers.update(
+        {name: value for name, value in (custom_headers or {}).items() if value and name.lower() not in ("referer", "host")}
+    )
     return headers
 
 

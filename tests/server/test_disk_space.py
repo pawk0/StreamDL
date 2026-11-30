@@ -256,7 +256,7 @@ def test_ensure_reserve(monkeypatch, tmp_path):
     fake_disk(monkeypatch, free=100 * MIB)
     ensure_reserve(str(tmp_path), 0)
     ensure_reserve(str(tmp_path), 100 * MIB)
-    with pytest.raises(InsufficientDiskSpaceError, match="below the 500.0 MB reserve"):
+    with pytest.raises(InsufficientDiskSpaceError, match=r"below the 500\.0 MB reserve"):
         ensure_reserve(str(tmp_path), 500 * MIB)
 
 

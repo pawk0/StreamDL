@@ -154,10 +154,7 @@ def build_ydl_options(
     clean_base = title_stem(task.title)
 
     # Relative to paths["home"]: an absolute template would make yt-dlp ignore the staging folder.
-    if clean_base:
-        out_template = f"{clean_base}.%(ext)s"
-    else:
-        out_template = "%(title).150s.%(ext)s"
+    out_template = f"{clean_base}.%(ext)s" if clean_base else "%(title).150s.%(ext)s"
 
     if tls_mode is None or concurrent_fragments is None:
         settings = load_settings()
@@ -772,7 +769,7 @@ def execute_download(
         download_dir=download_dir,
         progress_hook=tracker.on_progress,
         postprocessor_hook=tracker.on_postprocess,
-        custom_headers=download_headers if download_headers else None,
+        custom_headers=download_headers or None,
         tls_mode=settings["tls_mode"],
         concurrent_fragments=resolve_fragment_limit(settings, task.provider_id),
     )

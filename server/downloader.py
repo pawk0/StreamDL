@@ -1,3 +1,4 @@
+import contextlib
 import logging
 import os
 import threading
@@ -287,10 +288,9 @@ class DownloadManager:
         """
         if self._active_threads:
             return
-        try:
+        # Missing, or still holds partial files that a resume or retry needs.
+        with contextlib.suppress(OSError):
             os.rmdir(staging_dir(load_settings()["download_dir"]))
-        except OSError:
-            pass  # Missing, or still holds partial files that a resume or retry needs.
 
     def _remove_finished_task_locked(self, task_id: str) -> DownloadTask | None:
         """Drop a finished task; return it if its files still need cleanup outside the lock.

@@ -76,12 +76,11 @@ class MockYoutubeDL:
                 "thumbnail": "https://example.com/thumb.jpg",
                 "_filename": "C:\\downloads\\mock_video.mp4" if os.name == "nt" else "/downloads/mock_video.mp4",
             }
-        else:
-            return {
-                "id": "123",
-                "title": "Mock Video Title",
-                "thumbnail": "https://example.com/thumb.jpg",
-            }
+        return {
+            "id": "123",
+            "title": "Mock Video Title",
+            "thumbnail": "https://example.com/thumb.jpg",
+        }
 
 
 @pytest.fixture(autouse=True)

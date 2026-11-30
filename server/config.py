@@ -1,3 +1,4 @@
+import contextlib
 import copy
 import json
 import logging
@@ -342,14 +343,14 @@ def load_settings(force_reload: bool = False) -> Settings:
         stored: dict[str, Any] = {}
         if file_exists:
             try:
-                with open(settings_file, "r", encoding="utf-8") as f:
+                with open(settings_file, encoding="utf-8") as f:
                     data = json.load(f)
                 if isinstance(data, dict):
                     stored = data
                 else:
                     logger.error(f"Error loading settings: {settings_file} must contain a JSON object")
-            except (OSError, json.JSONDecodeError) as e:
-                logger.error(f"Error loading settings: {e}")
+            except (OSError, json.JSONDecodeError):
+                logger.exception("Error loading settings")
 
         settings = _settings_from_stored(stored)
 
@@ -420,11 +421,9 @@ def save_settings(new_settings: Mapping[str, Any]) -> Settings:
                 json.dump(settings, f, indent=2)
             os.replace(temp_file, settings_file)
         except OSError as e:
-            logger.error(f"Error saving settings: {e}")
-            try:
+            logger.exception("Error saving settings")
+            with contextlib.suppress(OSError):
                 temp_file.unlink(missing_ok=True)
-            except OSError:
-                pass
             # Leave the cache alone: callers must not see values that never reached disk.
             raise SettingsSaveError(f"Could not save settings: {e}") from e
 

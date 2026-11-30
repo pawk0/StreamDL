@@ -205,9 +205,11 @@ def test_non_transfer_error_is_not_rerun(chunking_server, ydl_runs, tmp_path):
 def _download_error_caused_by(cause: Exception) -> DownloadError:
     try:
         raise cause
-    except Exception as e:  # noqa: BLE001 - re-wraps whichever cause the test case passes in
-        assert e.__traceback__ is not None
-        return DownloadError("ERROR: download failed", (type(e), e, e.__traceback__))
+    except Exception as e:  # re-wraps whichever cause the test case passes in
+        tb = e.__traceback__
+        if tb is None:
+            raise AssertionError("a raised exception always carries a traceback") from e
+        return DownloadError("ERROR: download failed", (type(e), e, tb))
 
 
 @pytest.mark.parametrize(
