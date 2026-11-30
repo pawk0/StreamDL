@@ -2,6 +2,7 @@ import gc
 import io
 import logging
 import re
+import stat
 import time
 from collections.abc import Iterable
 from pathlib import Path
@@ -133,12 +134,13 @@ def remove_file_with_retry(
     """
     for attempt in range(max_retries):
         try:
-            path = Path(filepath)
-            if path.exists():
-                path.unlink()
-                logger.info("Removed temporary file: %s", filepath)
+            # unlink() removes a symlink itself, even one whose target is gone.
+            Path(filepath).unlink()
+            logger.info("Removed temporary file: %s", filepath)
             return True
-        except (OSError, PermissionError) as e:
+        except FileNotFoundError:
+            return True
+        except OSError as e:
             if attempt < max_retries - 1:
                 time.sleep(delay)
                 release_file_handles([filepath], scan_heap=scan_heap)
@@ -219,17 +221,19 @@ def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> l
         logger.exception("Failed to list staging directory %s", staging)
 
     for fp, folder_abs, staged in entries:
-        if not fp.is_file():
+        # lstat() reads the entry itself, so a symlink is judged by the link (including one
+        # whose target is gone), not by the file it points to.
+        try:
+            st = fp.lstat()
+        except OSError:
+            continue
+        if not (stat.S_ISREG(st.st_mode) or (stat.S_ISLNK(st.st_mode) and not fp.is_dir())):
             continue
 
         should_remove = False
         fp_lower = _lower(folder_abs / fp.name)
         fn_lower = fp_lower.name
-
-        try:
-            mtime = fp.stat().st_mtime
-        except OSError:
-            mtime = 0
+        mtime = st.st_mtime
 
         # Check if the file strictly belongs to this task
         if _is_task_file(fp_lower, tracked_lower):

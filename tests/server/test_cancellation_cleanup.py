@@ -677,3 +677,25 @@ def test_cleanup_removes_a_tracked_symlink_not_its_target(tmp_path):
     assert [Path(p).name for p in deleted] == ["Clip.mp4.part"]
     assert not link.is_symlink()
     assert user_file.read_bytes() == b"user file"
+
+
+def test_cleanup_removes_a_tracked_dangling_symlink(tmp_path):
+    """A tracked symlink whose target is gone is still the task's file, so it is removed."""
+    link = tmp_path / "Clip.mp4.part"
+    try:
+        link.symlink_to(tmp_path / "gone.mp4")
+    except OSError:
+        pytest.skip("creating symlinks is not permitted here")
+    task = DownloadTask(task_id="dangling", url="https://example.com/clip", title="Clip")
+    task.filename = "Clip.mp4"
+    task.started_at = time.time() - 10
+    task.track(str(link))
+
+    deleted = cleanup_task_files(task, str(tmp_path))
+
+    assert [Path(p).name for p in deleted] == ["Clip.mp4.part"]
+    assert not link.is_symlink()
+
+
+def test_remove_file_with_retry_treats_a_missing_file_as_removed(tmp_path):
+    assert remove_file_with_retry(tmp_path / "missing.part") is True

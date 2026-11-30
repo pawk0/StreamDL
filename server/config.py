@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, TypedDict, get_args
 
-from server.utils import is_domain_or_subdomain, registrable_domain, site_label
+from server.utils import effective_download_dir, is_domain_or_subdomain, registrable_domain, site_label
 
 logger = logging.getLogger("video_dl.config")
 
@@ -295,6 +295,7 @@ def _settings_from_stored(stored: Mapping[str, Any]) -> Settings:
     download_dir = stored.get("download_dir")
     if not isinstance(download_dir, str) or not download_dir.strip():
         download_dir = DEFAULT_DOWNLOAD_DIR
+    download_dir = effective_download_dir(download_dir)
 
     providers = stored.get("providers", DEFAULT_PROVIDERS)
     # A missing or malformed list gets the defaults; an explicitly empty list stays empty.
@@ -376,6 +377,7 @@ def save_settings(new_settings: Mapping[str, Any]) -> Settings:
         if "download_dir" in new_settings:
             folder = str(new_settings["download_dir"]).strip()
             if folder:
+                folder = effective_download_dir(folder)
                 try:
                     Path(folder).mkdir(parents=True, exist_ok=True)
                 except OSError as e:
@@ -419,6 +421,9 @@ def save_settings(new_settings: Mapping[str, Any]) -> Settings:
             settings_file.parent.mkdir(parents=True, exist_ok=True)
             with temp_file.open("w", encoding="utf-8") as f:
                 json.dump(settings, f, indent=2)
+                # Reach the disk before the rename, so a power cut cannot leave an empty file.
+                f.flush()
+                os.fsync(f.fileno())
             temp_file.replace(settings_file)
         except OSError as e:
             logger.exception("Error saving settings")
