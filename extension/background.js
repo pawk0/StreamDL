@@ -9,6 +9,7 @@ if (typeof importScripts === "function") {
 // or writes it must run through whenReady() so it never sees a half-loaded map.
 const streamsByTab = new Map();
 const STREAM_KEY_PREFIX = "tabStreams:";
+const MAX_STREAMS_PER_TAB = 20;
 const sessionStore =
   typeof chrome !== "undefined" && chrome.storage && chrome.storage.session ? chrome.storage.session : null;
 
@@ -119,8 +120,13 @@ function registerStream(tabId, url, { typeHint = "", contentType = "", referer =
     }
   }
 
-  if (tabStreams.length > 20) {
-    tabStreams = tabStreams.slice(0, 20);
+  // Evict the oldest sighting, never the one just added.
+  while (tabStreams.length > MAX_STREAMS_PER_TAB) {
+    let oldest = 0;
+    tabStreams.forEach((s, i) => {
+      if (s.timestamp < tabStreams[oldest].timestamp) oldest = i;
+    });
+    tabStreams.splice(oldest, 1);
   }
 
   streamsByTab.set(tabId, tabStreams);
@@ -247,16 +253,28 @@ function updateBadge(tabId, count) {
   }
 }
 
+function clearTab(tabId) {
+  whenReady(() => forgetTab(tabId));
+  updateBadge(tabId, 0);
+}
+
+// Each tab's last page URL without its fragment, so in-page anchor jumps keep the
+// list. In memory only: after a worker restart the first URL change clears, which
+// is the safe side for a list meant to show the current page.
+const pageByTab = new Map();
+const pageKey = (url) => url.split("#", 1)[0];
+
 // Clean up streams when tab is closed or navigated
 chrome.tabs.onRemoved.addListener((tabId) => {
+  pageByTab.delete(tabId);
   whenReady(() => forgetTab(tabId));
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.status === "loading") {
-    whenReady(() => forgetTab(tabId));
-    updateBadge(tabId, 0);
-  }
+  // Single-page apps (history.pushState) report only a new url, without a loading status.
+  const pageChanged = changeInfo.url !== undefined && pageByTab.get(tabId) !== pageKey(changeInfo.url);
+  if (changeInfo.url !== undefined) pageByTab.set(tabId, pageKey(changeInfo.url));
+  if (changeInfo.status === "loading" || pageChanged) clearTab(tabId);
 });
 
 // Setup Context Menu
@@ -300,13 +318,18 @@ function isExtensionPage(sender) {
 
 // Handle messages from Popup or Content Script
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if ((message.action === "GET_TAB_STREAMS" || message.action === "SEND_DOWNLOAD") && !isExtensionPage(sender)) {
+  const privileged = ["GET_TAB_STREAMS", "CLEAR_TAB_STREAMS", "SEND_DOWNLOAD"];
+  if (privileged.includes(message.action) && !isExtensionPage(sender)) {
     sendResponse({ success: false, error: "Rejected message from outside the extension popup." });
     return false;
   }
   if (message.action === "GET_TAB_STREAMS") {
     const tabId = message.tabId;
     whenReady(() => sendResponse({ streams: streamsByTab.get(tabId) || [] }));
+    return true;
+  } else if (message.action === "CLEAR_TAB_STREAMS") {
+    clearTab(message.tabId);
+    whenReady(() => sendResponse({ success: true }));
     return true;
   } else if (message.action === "SEND_DOWNLOAD") {
     sendDownloadRequest(message.payload)

@@ -30,6 +30,7 @@ MOCK_CHROME_JS = """
 (() => {
     const config = %s;
     window.__sentDownloads = [];
+    window.__clearedTabs = [];
     window.chrome = {
         runtime: {
             lastError: null,
@@ -39,6 +40,9 @@ MOCK_CHROME_JS = """
                 } else if (message.action === "SEND_DOWNLOAD") {
                     window.__sentDownloads.push(message.payload);
                     cb({ success: true, task: { title: "Video", status: "queued" } });
+                } else if (message.action === "CLEAR_TAB_STREAMS") {
+                    window.__clearedTabs.push(message.tabId);
+                    cb({ success: true });
                 }
             }
         },
@@ -126,5 +130,20 @@ def test_page_download_leaves_header_filling_to_background(browser):
         assert payload["referer"] == "https://site.example.com/watch"
         assert payload["headers"] == {}
         assert page.text_content("#message-banner") == "Queued: Video (queued)"
+    finally:
+        page.close()
+
+
+def test_clear_button_forgets_tab_streams(browser):
+    page = open_popup(browser, [])
+    try:
+        page.click("#btn-clear-streams")
+        page.wait_for_function("window.__clearedTabs.length === 1")
+
+        assert page.evaluate("window.__clearedTabs") == [1]
+        assert page.text_content("#stream-filename") == "No stream"
+        assert page.is_hidden("#group-other-streams")
+        assert page.is_disabled("#btn-download-stream")
+        assert page.is_disabled("#btn-clear-streams")
     finally:
         page.close()
