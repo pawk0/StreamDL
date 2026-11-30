@@ -8,7 +8,6 @@ import time
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import override
 
 import pytest
 
@@ -25,7 +24,6 @@ needs_ffmpeg = pytest.mark.skipif(
 @contextmanager
 def serve_directory(directory: Path) -> Generator[str]:
     class QuietHandler(http.server.SimpleHTTPRequestHandler):
-        @override
         def log_message(self, format, *args):
             pass
 

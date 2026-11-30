@@ -1,7 +1,7 @@
 import logging
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, cast, override
+from typing import Any, cast
 
 import pytest
 from yt_dlp import YoutubeDL
@@ -42,7 +42,6 @@ def media_server():
             self.end_headers()
             self.wfile.write(b"#EXTM3U\n")
 
-        @override
         def log_message(self, format, *args):
             pass
 

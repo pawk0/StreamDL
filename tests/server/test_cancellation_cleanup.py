@@ -7,7 +7,6 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import override
 
 import pytest
 from yt_dlp.postprocessor.ffmpeg import FFmpegExtractAudioPP, FFmpegPostProcessorError
@@ -114,7 +113,6 @@ def test_mock_ytdlp_cancellation_cleans_up_disk_files(manager, tmp_path, monkeyp
     save_settings({"download_dir": download_dir})
 
     class CancellingMockYDL(MockYoutubeDL):
-        @override
         def extract_info(self, url, download=True):
             if download:
                 # Simulate yt-dlp creating temporary partial and fragment files on disk
@@ -184,7 +182,6 @@ def test_clearing_failed_task_removes_all_its_files(manager, tmp_path, monkeypat
     (download_dir / "Unrelated.mp4.part").write_bytes(b"other task")
 
     class FailingMockYDL(MockYoutubeDL):
-        @override
         def extract_info(self, url, download=True):
             if download:
                 for name in leftovers:
@@ -226,7 +223,6 @@ def test_half_written_audio_conversion_is_cleaned_up(manager, tmp_path, monkeypa
 
     class ConvertingMockYDL(MockYoutubeDL):
         # Mirrors yt-dlp: ffmpeg writes Tone.mp3 in place and leaves it behind if it fails.
-        @override
         def extract_info(self, url, download=True):
             if download:
                 source.write_bytes(b"complete audio")
@@ -279,7 +275,6 @@ def test_real_ytdlp_audio_conversion_output_is_tracked(manager, tmp_path, monkey
         monkeypatch.setattr(FFmpegExtractAudioPP, "run_ffmpeg", half_written_conversion)
 
     class QuietHandler(http.server.SimpleHTTPRequestHandler):
-        @override
         def log_message(self, format, *args):
             pass
 
@@ -338,7 +333,6 @@ def test_real_ytdlp_hls_cancellation_cleans_up_and_unlocks(manager, tmp_path):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=str(server_dir), **kwargs)
 
-        @override
         def do_GET(self):
             # Hold every segment after the first until the cancel is requested, so the cancel
             # always lands mid-stream however fast the loopback is.
@@ -346,7 +340,6 @@ def test_real_ytdlp_hls_cancellation_cleans_up_and_unlocks(manager, tmp_path):
                 cancel_seen.wait(5)
             super().do_GET()
 
-        @override
         def log_message(self, format, *args):
             pass
 

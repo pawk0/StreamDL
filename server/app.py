@@ -1,12 +1,11 @@
 import logging
 import os
-import socket
 import subprocess
 import sys
 from collections import Counter
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, Any, override
+from typing import Annotated
 
 import uvicorn
 from fastapi import APIRouter, Depends, FastAPI, Request
@@ -65,7 +64,6 @@ class RevalidatingStaticFiles(StaticFiles):
     server first, so unchanged files cost only an ETag round trip (304).
     """
 
-    @override
     def file_response(
         self,
         full_path: os.PathLike[str] | str,
@@ -82,7 +80,7 @@ def error_response(message: str, status_code: int) -> JSONResponse:
     return JSONResponse({"success": False, "error": message}, status_code=status_code)
 
 
-def error_responses(*status_codes: int) -> dict[int | str, dict[str, Any]]:
+def error_responses(*status_codes: int) -> dict[int | str, dict]:
     """OpenAPI `responses` entry documenting DomainError bodies for these status codes."""
     return {code: {"model": DomainError} for code in status_codes}
 
@@ -424,11 +422,11 @@ def create_app(manager: DownloadManager | None = None) -> FastAPI:
     return application
 
 
-def download_disk_summary(settings: Settings) -> dict[str, Any] | None:
+def download_disk_summary(settings: Settings) -> dict | None:
     return disk_summary(settings["download_dir"], min_free_space_bytes(settings))
 
 
-def queue_summary(settings: Settings, tasks: list[dict[str, Any]]) -> dict[str, Any]:
+def queue_summary(settings: Settings, tasks: list[dict]) -> dict:
     """Counters, limits and free space shared by /api/status and the queue snapshot."""
     statuses = Counter(t["status"] for t in tasks)
     return {
@@ -441,7 +439,7 @@ def queue_summary(settings: Settings, tasks: list[dict[str, Any]]) -> dict[str, 
     }
 
 
-def get_queue_for_manager(manager: DownloadManager) -> dict[str, Any]:
+def get_queue_for_manager(manager: DownloadManager) -> dict:
     settings = load_settings()
     tasks = manager.get_all_tasks()
     return QueueResponse.model_validate(
@@ -459,8 +457,7 @@ app = create_app()
 
 
 class StreamDLServer(uvicorn.Server):
-    @override
-    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+    async def shutdown(self, sockets=None):
         # End SSE responses before Uvicorn waits for active requests to drain.
         application = self.config.app
         publisher = getattr(application.state, "publisher", None) if isinstance(application, FastAPI) else None

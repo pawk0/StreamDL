@@ -1,5 +1,5 @@
 import os
-from typing import Any, ClassVar, override
+from typing import Any, ClassVar
 
 import pytest
 
@@ -265,7 +265,6 @@ def test_mock_ytdlp_completed_download_records_file_size(manager, monkeypatch, i
     final_file.write_bytes(b"\0" * 2048)
 
     class SizedYDL(MockYoutubeDL):
-        @override
         def extract_info(self, url, download=True):
             info = super().extract_info(url, download)
             if download:
@@ -365,7 +364,6 @@ def test_mock_ytdlp_custom_headers(manager, monkeypatch):
 @pytest.mark.manual_dispatch
 def test_mock_ytdlp_hls_fragments_progress(manager, monkeypatch):
     class FragmentMockYDL(MockYoutubeDL):
-        @override
         def extract_info(self, url, download=True):
             if download:
                 for hook in self.opts.get("progress_hooks", []):
@@ -396,7 +394,6 @@ def test_mock_ytdlp_hls_fragments_progress(manager, monkeypatch):
 @pytest.mark.manual_dispatch
 def test_mock_ytdlp_download_error(manager, monkeypatch):
     class FailingMockYDL(MockYoutubeDL):
-        @override
         def extract_info(self, url, download=True):
             raise RuntimeError("HTTP Error 404: Not Found")
 
@@ -414,7 +411,6 @@ def test_mock_ytdlp_download_error(manager, monkeypatch):
 @pytest.mark.manual_dispatch
 def test_mock_ytdlp_cancellation_during_download(manager, monkeypatch):
     class CancelOnProgressYDL(MockYoutubeDL):
-        @override
         def extract_info(self, url, download=True):
             if download:
                 task.cancel_requested = True
@@ -434,7 +430,6 @@ def test_mock_ytdlp_cancellation_during_download(manager, monkeypatch):
 @pytest.mark.manual_dispatch
 def test_mock_ytdlp_requested_downloads_filename_detection(manager, monkeypatch):
     class RequestedDownloadsYDL(MockYoutubeDL):
-        @override
         def extract_info(self, url, download=True):
             if download:
                 return {
@@ -513,7 +508,6 @@ def test_resolve_doodstream_no_match(monkeypatch):
 @pytest.mark.manual_dispatch
 def test_mock_ytdlp_cancellation_pre_download(manager, monkeypatch):
     class CancelPreDownloadYDL(MockYoutubeDL):
-        @override
         def extract_info(self, url, download=True):
             if not download:
                 task.cancel_requested = True
@@ -531,7 +525,6 @@ def test_mock_ytdlp_cancellation_pre_download(manager, monkeypatch):
 @pytest.mark.manual_dispatch
 def test_mock_ytdlp_postprocessor_cancellation(manager, monkeypatch):
     class CancelPostProcYDL(MockYoutubeDL):
-        @override
         def extract_info(self, url, download=True):
             if download:
                 task.cancel_requested = True
@@ -550,7 +543,6 @@ def test_mock_ytdlp_postprocessor_cancellation(manager, monkeypatch):
 @pytest.mark.manual_dispatch
 def test_mock_ytdlp_generic_title_fallback(manager, monkeypatch):
     class GenericTitleYDL(MockYoutubeDL):
-        @override
         def extract_info(self, url, download=True):
             return {"title": "master", "_filename": "generic_output.mp4"}
 
@@ -570,7 +562,6 @@ def test_cancel_nonexistent_task(manager):
 @pytest.mark.manual_dispatch
 def test_mock_ytdlp_percent_str_exception(manager, monkeypatch):
     class MalformedPercentYDL(MockYoutubeDL):
-        @override
         def extract_info(self, url, download=True):
             if download:
                 for hook in self.opts.get("progress_hooks", []):

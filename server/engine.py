@@ -445,17 +445,17 @@ def _settle_output(task: DownloadTask, info: Mapping[str, Any], staging: str) ->
         task.track(main_fn)
     req_downloads = info.get("requested_downloads")
     final_fn = None
-    downloads: list[object] = req_downloads if isinstance(req_downloads, list) else []
-    for req in downloads:
-        if isinstance(req, dict):
-            req_fn = req.get("_filename")
-            if isinstance(req_fn, str):
-                task.track(req_fn)
-            # "filepath" is the output after post-processing (e.g. the MP3).
-            post_fn = req.get("filepath")
-            if isinstance(post_fn, str):
-                task.track(post_fn)
-                final_fn = post_fn
+    if isinstance(req_downloads, list):
+        for req in req_downloads:
+            if isinstance(req, dict):
+                req_fn = req.get("_filename")
+                if isinstance(req_fn, str):
+                    task.track(req_fn)
+                # "filepath" is the output after post-processing (e.g. the MP3).
+                post_fn = req.get("filepath")
+                if isinstance(post_fn, str):
+                    task.track(post_fn)
+                    final_fn = post_fn
 
     # Paths seen while downloading point into the staging folder, not at the result.
     if task.filepath and _is_staged(task.filepath, staging):
@@ -465,8 +465,8 @@ def _settle_output(task: DownloadTask, info: Mapping[str, Any], staging: str) ->
         task.set_output(final_fn)
     elif not task.filepath and isinstance(main_fn, str):
         task.set_output(main_fn)
-    elif not task.filepath and downloads:
-        req = downloads[0]
+    elif not task.filepath and isinstance(req_downloads, list) and req_downloads:
+        req = req_downloads[0]
         if isinstance(req, dict):
             req_fn = req.get("_filename")
             if isinstance(req_fn, str):

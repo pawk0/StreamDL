@@ -1,7 +1,6 @@
 import re
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import override
 
 
 class ButtonAttrParser(HTMLParser):
@@ -9,7 +8,6 @@ class ButtonAttrParser(HTMLParser):
         super().__init__()
         self.buttons: list[dict[str, str]] = []
 
-    @override
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]):
         if tag == "button":
             attr_dict = {k: v for k, v in attrs if v is not None}

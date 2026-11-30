@@ -129,7 +129,7 @@ def remove_file_with_retry(
                 path.unlink()
                 logger.info("Removed temporary file: %s", filepath)
             return True
-        except OSError as e:
+        except (OSError, PermissionError) as e:
             if attempt < max_retries - 1:
                 time.sleep(delay)
                 release_file_handles([filepath], scan_heap=scan_heap)

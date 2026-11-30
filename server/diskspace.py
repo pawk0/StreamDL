@@ -11,7 +11,7 @@ import logging
 import shutil
 import threading
 import time
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -102,7 +102,7 @@ def clear_disk_cache() -> None:
         _cache.clear()
 
 
-def disk_summary(path: str | None, min_free_bytes: int) -> dict[str, Any] | None:
+def disk_summary(path: str | None, min_free_bytes: int) -> dict | None:
     """Dashboard view of the download folder's free space, or None when it cannot be read."""
     usage = cached_probe_disk(path) if path else None
     if usage is None:
@@ -127,7 +127,7 @@ def _number(value: Any) -> float | None:
     return float(value)
 
 
-def _format_size(fmt: Mapping[str, Any], duration: float | None) -> int | None:
+def _format_size(fmt: dict, duration: float | None) -> int | None:
     """A format's size: exact, then approximate, then bitrate x duration."""
     size = _number(fmt.get("filesize")) or _number(fmt.get("filesize_approx"))
     if size:
@@ -140,7 +140,7 @@ def _format_size(fmt: Mapping[str, Any], duration: float | None) -> int | None:
     return None
 
 
-def _writes_copy(fmt: Mapping[str, Any]) -> bool:
+def _writes_copy(fmt: dict) -> bool:
     # HLS output is remuxed by ffmpeg (FixupM3u8), which writes a full second copy.
     return str(fmt.get("protocol") or "").startswith("m3u8")
 
@@ -169,8 +169,7 @@ def _estimate_download(info: Any) -> SpaceEstimate | None:
     duration = _number(info.get("duration"))
     parts = info.get("requested_formats")
     if isinstance(parts, list) and parts:
-        items: list[object] = parts
-        formats = [p for p in items if isinstance(p, dict)]
+        formats = [p for p in parts if isinstance(p, dict)]
         sizes = [_format_size(p, duration) for p in formats]
         if formats and all(s is not None for s in sizes):
             total = sum(s for s in sizes if s is not None)

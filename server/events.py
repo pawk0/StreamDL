@@ -4,21 +4,16 @@ import asyncio
 import logging
 from collections.abc import Callable
 from contextlib import suppress
-from typing import Any
 
 from fastapi.sse import ServerSentEvent
 
 logger = logging.getLogger("video_dl.events")
 
-# A queue snapshot as sent to the popup; None tells a subscriber the stream has ended.
-Snapshot = dict[str, Any]
-SubscriberQueue = asyncio.Queue[Snapshot | None]
-
 
 class QueuePublisher:
     def __init__(
         self,
-        snapshot: Callable[[], Snapshot],
+        snapshot: Callable[[], dict],
         interval: float = 0.25,
         heartbeat: float = 15.0,
     ):
@@ -26,13 +21,13 @@ class QueuePublisher:
         self.interval = interval
         self.heartbeat = heartbeat
         self._lock = asyncio.Lock()
-        self._subscribers: set[SubscriberQueue] = set()
-        self._task: asyncio.Task[None] | None = None
-        self._last: Snapshot | None = None
+        self._subscribers: set[asyncio.Queue] = set()
+        self._task: asyncio.Task | None = None
+        self._last: dict | None = None
         self._stopped = False
 
-    async def subscribe(self) -> SubscriberQueue:
-        queue: SubscriberQueue = asyncio.Queue(maxsize=1)
+    async def subscribe(self) -> asyncio.Queue:
+        queue: asyncio.Queue = asyncio.Queue(maxsize=1)
         async with self._lock:
             if self._stopped:
                 queue.put_nowait(None)
@@ -51,7 +46,7 @@ class QueuePublisher:
                 self._task = asyncio.create_task(self._publish())
         return queue
 
-    async def unsubscribe(self, queue: SubscriberQueue) -> None:
+    async def unsubscribe(self, queue: asyncio.Queue) -> None:
         task = None
         async with self._lock:
             self._subscribers.discard(queue)

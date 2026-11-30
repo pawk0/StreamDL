@@ -2,7 +2,7 @@ import json
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import ClassVar, override
+from typing import ClassVar
 
 import pytest
 
@@ -195,7 +195,6 @@ def _serve_hls(segments, delay):
             for offset in range(0, len(body), 16384):
                 self.wfile.write(body[offset:offset + 16384])
 
-        @override
         def log_message(self, format, *args):
             pass
 
