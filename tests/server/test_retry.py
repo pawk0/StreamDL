@@ -7,7 +7,7 @@ from server.task import DownloadTask
 from tests.waiting import wait_until
 
 
-def test_retry_requeues_failed_task_in_place(client, manager, monkeypatch, isolated_env):
+def test_retry_requeues_failed_task_with_same_output(client, manager, monkeypatch, isolated_env):
     partial = isolated_env["download_dir"] / "Retry Me.mp4.part"
     runs = []
 
@@ -49,7 +49,7 @@ def test_retry_requeues_failed_task_in_place(client, manager, monkeypatch, isola
 
 
 @pytest.mark.manual_dispatch
-def test_retry_waits_for_a_free_slot(manager):
+def test_retry_waits_for_a_free_slot_at_the_end_of_the_queue(manager):
     task = DownloadTask("failed", "https://example.com/a.mp4", title="My Clip")
     task.status = "failed"
     task.error_message = "boom"
@@ -57,8 +57,10 @@ def test_retry_waits_for_a_free_slot(manager):
     task.file_size = 1024
     manager.tasks[task.id] = task
     manager.task_order.append(task.id)
+    later = manager.add_task("https://example.com/b.mp4")
 
     assert manager.retry_task(task.id)
+    assert manager.task_order == [later.id, task.id]
     assert task.to_dict()["status"] == "queued"
     assert task.completed_at is None
     assert task.file_size is None

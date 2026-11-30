@@ -178,10 +178,10 @@ class DownloadManager:
             return True
 
     def resume_task(self, task_id: str) -> bool:
-        """Return a paused task to the queue at its original position.
+        """Return a paused task to the end of the queue.
 
         A resumed task waits for a free global and provider slot like any queued task;
-        start_task is the explicit way to run one past those limits.
+        move_task or start_task let the user run it sooner.
         """
         with self._lock:
             task = self.tasks.get(task_id)
@@ -213,7 +213,7 @@ class DownloadManager:
         return True
 
     def retry_task(self, task_id: str) -> bool:
-        """Re-queue a failed task in place.
+        """Re-queue a failed task at the end of the queue.
 
         The task keeps its output template and tracked files, so the retry writes to the
         same filename and yt-dlp can continue from any partial file the failed run left.
@@ -242,6 +242,7 @@ class DownloadManager:
                     )
                 self._reserved_names[task_id] = reserved
 
+            self._append_to_queue_locked(task)
             task.status = "queued"
             task.error_message = None
             task.cancel_requested = False
@@ -256,8 +257,14 @@ class DownloadManager:
         logger.info("Task %s re-queued for retry", task_id)
         return True
 
+    def _append_to_queue_locked(self, task: DownloadTask) -> None:
+        """Move a task to the end of the dispatch order, behind every task already waiting."""
+        self.task_order.remove(task.id)
+        self.task_order.append(task.id)
+
     def _requeue_locked(self, task: DownloadTask) -> None:
-        """Put a paused task back in the queue; the dispatcher applies the limits."""
+        """Put a paused task back at the end of the queue; the dispatcher applies the limits."""
+        self._append_to_queue_locked(task)
         task.pause_requested = False
         task.resume_requested = False
         task.status = "queued"
