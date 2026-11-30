@@ -14,6 +14,7 @@ MOCK_CHROME_JS = """sessionSeed => {
     window.__sessionStorage = JSON.parse(JSON.stringify(sessionSeed || {}));
     window.__messageListeners = [];
     window.__contextMenus = [];
+    window.__menuClickListeners = [];
     window.__requestListeners = [];
     window.__responseListeners = [];
     window.__sendHeadersListeners = [];
@@ -74,7 +75,7 @@ MOCK_CHROME_JS = """sessionSeed => {
         },
         contextMenus: {
             create: (menu) => window.__contextMenus.push(menu),
-            onClicked: { addListener: () => {} }
+            onClicked: { addListener: cb => window.__menuClickListeners.push(cb) }
         },
         action: {
             setBadgeText: () => {},
@@ -143,7 +144,8 @@ def test_stream_registration_refreshes_signed_urls(extension_page, initial_path,
     result = extension_page.evaluate("""async ([initialPath, nextPath]) => {
         const tabId = window.__nextStreamTestTab = (window.__nextStreamTestTab || 100) + 1;
         const base = "https://cdn.example.com/video/";
-        registerStream(tabId, base + initialPath, "", "", "https://player.example.com/", "Video", {"User-Agent": "Captured"});
+        registerStream(tabId, base + initialPath, {
+            referer: "https://player.example.com/", title: "Video", headers: {"User-Agent": "Captured"}});
         registerStream(tabId, base + nextPath);
         return await window.__getStreams(tabId);
     }""", [initial_path, next_path])
@@ -204,6 +206,33 @@ def test_streams_survive_background_restart(fresh_worker):
     assert [s["url"] for s in restored] == ["https://cdn.example.com/video/master.m3u8?t=abc"]
     assert restored[0]["headers"] == {"User-Agent": "CapturedUA", "Cookie": "session=1"}
     assert restored[0]["referer"] == "https://player.example.com"
+
+
+@pytest.mark.parametrize(
+    ("source", "expected_referer"),
+    [
+        ({"initiator": "https://player.example.com"}, "https://player.example.com"),
+        ({"initiator": "null", "documentUrl": "https://page.example.com/watch"}, "https://page.example.com/watch"),
+        ({"initiator": "null", "originUrl": "https://o.example.com/x", "documentUrl": "https://d.example.com/"},
+         "https://o.example.com/x"),
+        ({"originUrl": "about:blank", "documentUrl": "https://page.example.com/"}, "https://page.example.com/"),
+        ({"initiator": "null"}, ""),
+        ({"originUrl": "file:///home/user/v.html", "documentUrl": "file:///home/user/v.html"}, ""),
+        ({"originUrl": "data:text/html,<video></video>"}, ""),
+        ({}, ""),
+    ],
+    ids=["chrome-initiator", "null-initiator-document", "null-initiator-origin-url", "about-blank-origin-url",
+         "null-initiator-only", "file-page", "data-page", "no-source"],
+)
+def test_request_source_skips_opaque_pages(extension_page, source, expected_referer):
+    streams = extension_page.evaluate("""async source => {
+        const tabId = window.__nextStreamTestTab = (window.__nextStreamTestTab || 100) + 1;
+        const url = "https://cdn.example.com/video/master.m3u8";
+        window.__requestListeners[0]({tabId, url, type: "media", ...source});
+        return await window.__getStreams(tabId);
+    }""", source)
+    assert len(streams) == 1
+    assert streams[0]["referer"] == expected_referer
 
 
 def test_event_during_restore_keeps_both_streams(fresh_worker):
@@ -286,6 +315,27 @@ def test_captured_language_reaches_download_api(extension_page):
         "Referer": "https://player.example.com/",
         "Origin": "https://player.example.com",
         "Cookie": "session=original",
+    }
+
+
+def test_download_request_fills_missing_headers(extension_page):
+    """The popup and context menu send only what they have; the background fills in the rest."""
+    payloads = []
+
+    def capture_download(route):
+        payloads.append(route.request.post_data_json)
+        route.fulfill(status=200, content_type="application/json", body='{"success": true}')
+
+    extension_page.route("**/api/download", capture_download)
+    user_agent = extension_page.evaluate("""async () => {
+        await sendDownloadRequest({url: "https://site.example.com/watch?v=1", referer: "https://site.example.com/watch?v=1"});
+        return navigator.userAgent;
+    }""")
+    extension_page.unroute("**/api/download")
+    assert payloads[0]["headers"] == {
+        "Referer": "https://site.example.com/watch?v=1",
+        "Origin": "https://site.example.com",
+        "User-Agent": user_agent,
     }
 
 
@@ -445,6 +495,57 @@ def test_content_scripts_can_still_register_dom_media(fresh_worker):
         return await window.__getStreams(9);
     }""", CONTENT_SCRIPT_SENDER)
     assert [s["url"] for s in streams] == ["https://cdn.example.com/v.mp4"]
+
+
+@pytest.mark.parametrize(
+    ("frame_referer", "tab_url", "expected_referer"),
+    [
+        ("https://player.example.com/embed", "https://site.example.com/watch", "https://player.example.com/embed"),
+        ("about:blank", "https://site.example.com/watch", "https://site.example.com/watch"),
+        ("data:text/html,<video></video>", "https://site.example.com/watch", "https://site.example.com/watch"),
+        (None, "https://site.example.com/watch", "https://site.example.com/watch"),
+        ("file:///home/user/v.html", "file:///home/user/v.html", ""),
+    ],
+    ids=["http-frame", "about-blank-frame", "data-frame", "no-frame-url", "file-page"],
+)
+def test_dom_media_referer_is_http_only(fresh_worker, frame_referer, tab_url, expected_referer):
+    streams = fresh_worker().evaluate("""async ([referer, tabUrl]) => {
+        const message = {action: "REGISTER_DOM_MEDIA", url: "https://cdn.example.com/v.mp4"};
+        if (referer !== null) message.referer = referer;
+        window.__messageListeners[0](message, {id: "streamdl-test", url: tabUrl, tab: {id: 9, url: tabUrl}}, () => {});
+        return await window.__getStreams(9);
+    }""", [frame_referer, tab_url])
+    assert len(streams) == 1
+    assert streams[0]["referer"] == expected_referer
+
+
+@pytest.mark.parametrize(
+    ("tab_url", "expected_referer"),
+    [
+        ("https://site.example.com/watch", {"Referer": "https://site.example.com/watch", "Origin": "https://site.example.com"}),
+        ("file:///home/user/v.html", {}),
+        ("chrome://newtab/", {}),
+    ],
+    ids=["http-tab", "file-tab", "chrome-tab"],
+)
+def test_context_menu_download_sends_http_referer_only(fresh_worker, tab_url, expected_referer):
+    page = fresh_worker()
+    payloads = []
+
+    def capture_download(route):
+        payloads.append(route.request.post_data_json)
+        route.fulfill(status=200, content_type="application/json", body='{"success": true}')
+
+    page.route("**/api/download", capture_download)
+    page.evaluate("""async tabUrl => {
+        await window.__menuClickListeners[0](
+            {menuItemId: "streamdl-download", srcUrl: "https://cdn.example.com/v.mp4", pageUrl: tabUrl},
+            {id: 9, url: tabUrl, title: "Video"});
+    }""", tab_url)
+    assert len(payloads) == 1
+    headers = payloads[0]["headers"]
+    assert {k: v for k, v in headers.items() if k in ("Referer", "Origin")} == expected_referer
+    assert headers["User-Agent"]
 
 
 def test_header_capture_limited_to_stream_request_types(extension_page):

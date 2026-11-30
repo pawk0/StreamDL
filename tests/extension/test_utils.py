@@ -5,6 +5,7 @@ import pytest
 from playwright.sync_api import sync_playwright
 
 from server.config import DEFAULT_PROVIDERS, DOODSTREAM_DOMAINS, match_provider
+from server.utils import url_origin
 
 EXTENSION_DIR = Path(__file__).resolve().parent.parent.parent / "extension"
 UTILS_JS = (EXTENSION_DIR / "utils.js").read_text(encoding="utf-8")
@@ -258,21 +259,72 @@ def test_extract_headers_preserves_browser_language(browser_page, name, value):
     assert result == {"Accept-Language": value}
 
 
-@pytest.mark.parametrize(
-    ("referer", "expected_origin"),
-    [
-        ("https://player.example.com:8443/embed/video?id=1", "https://player.example.com:8443"),
-        ("http://localhost:3000/test", "http://localhost:3000"),
-        ("not-a-valid-url", ""),
-        ("", ""),
-        (None, ""),
-    ],
-)
+REFERER_ORIGINS = [
+    ("https://player.example.com:8443/embed/video?id=1", "https://player.example.com:8443"),
+    ("http://localhost:3000/test", "http://localhost:3000"),
+    ("https://user:secret@player.example.com:8443/embed", "https://player.example.com:8443"),
+    ("http://user@player.example.com:80/embed", "http://player.example.com"),
+    ("https://cdn.example.com:443/v", "https://cdn.example.com"),
+    ("HTTPS://Player.EXAMPLE.com/Embed", "https://player.example.com"),
+    ("http://[::1]:8080/embed", "http://[::1]:8080"),
+    ("https://[2001:db8::1]/embed", "https://[2001:db8::1]"),
+    ("file:///C:/videos/page.html", ""),
+    ("about:blank", ""),
+    ("data:text/html,<video></video>", ""),
+    ("chrome-extension://abcdefghijklmnop/popup.html", ""),
+    ("null", ""),
+    ("not-a-valid-url", ""),
+    ("https://player.example.com:99999/", ""),
+    ("", ""),
+    (None, ""),
+]
+
+
+@pytest.mark.parametrize(("referer", "expected_origin"), REFERER_ORIGINS)
 def test_derive_origin_from_referer(browser_page, referer: str | None, expected_origin: str):
     res = browser_page.evaluate(
         "(ref) => StreamDLUtils.deriveOriginFromReferer(ref)", referer
     )
     assert res == expected_origin
+
+
+@pytest.mark.parametrize("referer", [referer for referer, _ in REFERER_ORIGINS])
+def test_derive_origin_matches_server_url_origin(browser_page, referer: str | None):
+    res = browser_page.evaluate(
+        "(ref) => StreamDLUtils.deriveOriginFromReferer(ref)", referer
+    )
+    assert res == (url_origin(referer) or "")
+
+
+@pytest.mark.parametrize(
+    ("captured", "referer", "expected"),
+    [
+        ({}, "https://p.example.com/embed?id=1",
+         {"Referer": "https://p.example.com/embed?id=1", "Origin": "https://p.example.com", "User-Agent": "UA"}),
+        ({"referer": "https://a.example.com/x"}, "https://b.example.com/y",
+         {"referer": "https://a.example.com/x", "Origin": "https://a.example.com", "User-Agent": "UA"}),
+        ({"Origin": "https://o.example.com", "user-agent": "Captured"}, "https://p.example.com/",
+         {"Origin": "https://o.example.com", "user-agent": "Captured", "Referer": "https://p.example.com/"}),
+        ({}, "", {"User-Agent": "UA"}),
+        (None, "not a url", {"User-Agent": "UA"}),
+        ({}, "file:///home/user/page.html", {"User-Agent": "UA"}),
+        ({}, "about:blank", {"User-Agent": "UA"}),
+        ({}, "chrome://newtab/", {"User-Agent": "UA"}),
+        ({"Referer": "about:blank"}, "", {"Referer": "about:blank", "User-Agent": "UA"}),
+        ({"referer": "null"}, "https://p.example.com/", {"referer": "null", "User-Agent": "UA"}),
+        ({}, "https://user:pw@P.Example.com:443/embed",
+         {"Referer": "https://user:pw@P.Example.com:443/embed", "Origin": "https://p.example.com", "User-Agent": "UA"}),
+    ],
+    ids=["fills-all", "keeps-captured-referer", "keeps-captured-origin-and-ua", "no-referer", "bad-referer",
+         "file-referer", "about-blank-tab", "chrome-tab", "captured-about-blank-referer", "captured-null-referer",
+         "credentials-and-default-port"],
+)
+def test_fill_request_headers(browser_page, captured, referer, expected):
+    result = browser_page.evaluate(
+        "([captured, referer]) => StreamDLUtils.fillRequestHeaders(captured, {referer, userAgent: 'UA'})",
+        [captured, referer],
+    )
+    assert result == expected
 
 
 LULUSTREAM_PROVIDER = {"id": "lulustream", "name": "LuluStream", "patterns": ["*cdn-tnmr.org*", "*lulustream.com*"]}

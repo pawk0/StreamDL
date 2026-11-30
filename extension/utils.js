@@ -16,6 +16,7 @@ const DOODSTREAM_DOMAINS = [
   "dood.watch",
   "dood.wf",
   "dood.ws",
+  "playmogo.com",
   "cloudatacdn.com",
 ];
 
@@ -310,16 +311,44 @@ function extractHeaders(requestHeaders) {
 }
 
 /**
- * Generically derives the Origin header from a Referer URL.
+ * Whether a string parses as an http or https URL.
+ */
+function isHttpUrl(url) {
+  if (!url || typeof url !== "string") return false;
+  try {
+    const { protocol } = new URL(url);
+    return protocol === "http:" || protocol === "https:";
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * The Origin a browser sends for a request from a Referer URL, like the server's url_origin:
+ * lowercase scheme and host, no credentials or default port. "" for anything but http(s),
+ * whose URL.origin would be "null" (about:, data:) or "file://", never a sent Origin.
  */
 function deriveOriginFromReferer(referer) {
-  if (!referer || typeof referer !== "string") return "";
-  try {
-    const u = new URL(referer);
-    return u.origin;
-  } catch (e) {
-    return "";
-  }
+  return isHttpUrl(referer) ? new URL(referer).origin : "";
+}
+
+/**
+ * Headers for a download request: the captured ones, plus Referer, an Origin derived from
+ * the Referer, and User-Agent wherever the capture lacks them (in any letter case).
+ * A Referer is only added when it is http(s): a tab or frame on file:, data:, about: or
+ * chrome: gets none, as the browser itself sends none from such pages.
+ */
+function fillRequestHeaders(captured, { referer = "", userAgent = "" } = {}) {
+  const headers = { ...(captured || {}) };
+  const keyOf = (name) => Object.keys(headers).find((key) => key.toLowerCase() === name.toLowerCase());
+  const fill = (name, value) => {
+    if (value && !keyOf(name)) headers[name] = value;
+  };
+  fill("Referer", isHttpUrl(referer) ? referer : "");
+  const refererKey = keyOf("Referer");
+  fill("Origin", refererKey ? deriveOriginFromReferer(headers[refererKey]) : "");
+  fill("User-Agent", userAgent);
+  return headers;
 }
 
 /**
@@ -430,7 +459,9 @@ if (typeof globalThis !== "undefined") {
     getStreamKey,
     analyzeStreamUrl,
     extractHeaders,
+    isHttpUrl,
     deriveOriginFromReferer,
+    fillRequestHeaders,
     DOODSTREAM_DOMAINS,
     doodstreamRequestFilters,
     isDomainOrSubdomain,
@@ -454,7 +485,9 @@ if (typeof module !== "undefined" && module.exports) {
     getStreamKey,
     analyzeStreamUrl,
     extractHeaders,
+    isHttpUrl,
     deriveOriginFromReferer,
+    fillRequestHeaders,
     DOODSTREAM_DOMAINS,
     doodstreamRequestFilters,
     isDomainOrSubdomain,

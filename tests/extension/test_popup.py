@@ -114,3 +114,17 @@ def test_popup_preselects_server_default_quality_and_format(browser):
         assert payload["format"] == "mkv"
     finally:
         page.close()
+
+
+def test_page_download_leaves_header_filling_to_background(browser):
+    page = open_popup(browser, [])
+    try:
+        page.click("#btn-download-page")
+        page.wait_for_function("window.__sentDownloads.length === 1")
+        payload = page.evaluate("window.__sentDownloads[0]")
+        assert payload["url"] == "https://site.example.com/watch"
+        assert payload["referer"] == "https://site.example.com/watch"
+        assert payload["headers"] == {}
+        assert page.text_content("#message-banner") == "Queued: Video (queued)"
+    finally:
+        page.close()

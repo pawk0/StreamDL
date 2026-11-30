@@ -52,7 +52,29 @@ function mergeHeaders(stream, headers) {
   return changed;
 }
 
-function registerStream(tabId, url, typeHint = "", contentType = "", referer = "", pageTitle = "", headers = {}, refreshUrl = true) {
+// The http(s) page that made a webRequest: Chrome reports initiator, Firefox originUrl/documentUrl.
+// Opaque sources (an initiator of "null", file:, data:, about:) give "": browsers send no such Referer.
+function requestSource(details) {
+  return [details.initiator, details.originUrl, details.documentUrl].find(isHttpUrl) || "";
+}
+
+// A stored stream entry; fields missing from the new sighting are kept from `existing`.
+function buildStream(url, streamInfo, { referer, title, headers }, existing = {}) {
+  return {
+    url,
+    type: streamInfo.type,
+    isMaster: streamInfo.isMaster,
+    filename: streamInfo.filename,
+    referer: referer || existing.referer || "",
+    headers: { ...(existing.headers || {}), ...(headers || {}) },
+    title: title || existing.title || "",
+    timestamp: Date.now(),
+  };
+}
+
+// refreshUrl: whether this sighting may replace a stored signed URL for the same
+// resource. Only request starts may; delayed responses and DOM discoveries must not.
+function registerStream(tabId, url, { typeHint = "", contentType = "", referer = "", title = "", headers = {}, refreshUrl = true } = {}) {
   if (tabId < 0 || !url || !url.startsWith("http")) return;
 
   const streamInfo = analyzeStreamUrl(url, typeHint, contentType);
@@ -83,30 +105,12 @@ function registerStream(tabId, url, typeHint = "", contentType = "", referer = "
     // Only request starts can refresh a signed URL; delayed responses or DOM
     // discoveries must not restore an older token for the same resource.
     if ((sameResource && refreshUrl) || (streamInfo.isMaster && !existing.isMaster)) {
-      tabStreams[existingIndex] = {
-        url: url,
-        type: streamInfo.type,
-        isMaster: streamInfo.isMaster,
-        filename: streamInfo.filename,
-        referer: referer || existing.referer || "",
-        headers: { ...(existing.headers || {}), ...(headers || {}) },
-        title: pageTitle || existing.title || "",
-        timestamp: Date.now(),
-      };
+      tabStreams[existingIndex] = buildStream(url, streamInfo, { referer, title, headers }, existing);
     } else {
       return;
     }
   } else {
-    const streamObj = {
-      url: url,
-      type: streamInfo.type,
-      isMaster: streamInfo.isMaster,
-      filename: streamInfo.filename,
-      referer: referer,
-      headers: headers || {},
-      title: pageTitle,
-      timestamp: Date.now(),
-    };
+    const streamObj = buildStream(url, streamInfo, { referer, title, headers });
 
     if (streamInfo.isMaster) {
       tabStreams.unshift(streamObj);
@@ -124,20 +128,16 @@ function registerStream(tabId, url, typeHint = "", contentType = "", referer = "
   updateBadge(tabId, tabStreams.length);
 }
 
+function onStreamRequest(details) {
+  if (details.tabId < 0) return;
+  whenReady(() =>
+    registerStream(details.tabId, details.url, { typeHint: details.type, referer: requestSource(details) })
+  );
+}
+
 // 1. Intercept all requests marked as media type (catches Doodstream, HTML5 players, MSE)
 chrome.webRequest.onBeforeRequest.addListener(
-  (details) => {
-    if (details.tabId < 0) return;
-    whenReady(() =>
-      registerStream(
-        details.tabId,
-        details.url,
-        details.type,
-        "",
-        details.initiator || details.originUrl || details.documentUrl || ""
-      )
-    );
-  },
+  onStreamRequest,
   {
     urls: ["<all_urls>"],
     types: ["media"]
@@ -146,18 +146,7 @@ chrome.webRequest.onBeforeRequest.addListener(
 
 // 2. Intercept requests to known streaming patterns and Doodstream domains
 chrome.webRequest.onBeforeRequest.addListener(
-  (details) => {
-    if (details.tabId < 0) return;
-    whenReady(() =>
-      registerStream(
-        details.tabId,
-        details.url,
-        details.type,
-        "",
-        details.initiator || details.originUrl || details.documentUrl || ""
-      )
-    );
-  },
+  onStreamRequest,
   {
     urls: [
       "*://*/*.m3u8*",
@@ -186,16 +175,12 @@ chrome.webRequest.onHeadersReceived.addListener(
       contentType.includes("application/dash+xml")
     ) {
       whenReady(() =>
-        registerStream(
-          details.tabId,
-          details.url,
-          details.type,
+        registerStream(details.tabId, details.url, {
+          typeHint: details.type,
           contentType,
-          details.initiator || details.originUrl || details.documentUrl || "",
-          "",
-          {},
-          false
-        )
+          referer: requestSource(details),
+          refreshUrl: false,
+        })
       );
     }
   },
@@ -332,36 +317,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const tabId = sender.tab ? sender.tab.id : null;
     if (tabId) {
       whenReady(() =>
-        registerStream(
-          tabId,
-          message.url,
-          "media",
-          "",
-          message.referer || (sender.tab ? sender.tab.url : ""),
-          message.title || "",
-          {},
-          false
-        )
+        registerStream(tabId, message.url, {
+          typeHint: "media",
+          // A frame on about:blank, data: or file: falls back to its tab's http(s) URL, or none.
+          referer: [message.referer, sender.tab.url].find(isHttpUrl) || "",
+          title: message.title || "",
+          refreshUrl: false,
+        })
       );
     }
   }
 });
 
-// Send download command to the local StreamDL server
+// Send download command to the local StreamDL server. The popup and the context menu both
+// come through here, so this is the one place request headers are filled in.
 // quality/format left undefined are dropped by JSON.stringify, so the server applies its defaults.
 async function sendDownloadRequest({ url, title, referer, headers: customHeaders, provider, quality, format }) {
   const serverUrl = await getServerUrl();
-  const headers = { ...(customHeaders || {}) };
-  if (referer && !headers["Referer"] && !headers["referer"]) {
-    headers["Referer"] = referer;
-  }
-  const refVal = headers["Referer"] || headers["referer"];
-  if (refVal && !headers["Origin"] && !headers["origin"]) {
-    const derivedOrigin = deriveOriginFromReferer(refVal);
-    if (derivedOrigin) {
-      headers["Origin"] = derivedOrigin;
-    }
-  }
+  // The worker's navigator.userAgent is the browser's real one, as in the popup.
+  const userAgent = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  const headers = fillRequestHeaders(customHeaders, { referer, userAgent });
 
   let res;
   try {

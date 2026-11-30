@@ -6,6 +6,7 @@ from yt_dlp import YoutubeDL
 from server.config import match_provider, save_settings
 from server.engine import build_ydl_options
 from server.task import DownloadTask
+from server.utils import url_origin
 
 # A provider the user adds in Settings; only providers with their own code ship as defaults.
 LULUSTREAM_PROVIDER = {
@@ -126,6 +127,44 @@ def test_build_ydl_options_origin_derivation_from_referer():
     headers = opts["http_headers"]
     assert headers["Referer"] == "https://embedplayer.org/video/12345?autoplay=1"
     assert headers["Origin"] == "https://embedplayer.org"
+
+
+@pytest.mark.parametrize(("url", "expected"), [
+    ("https://embedplayer.org/video/1?a=1#t", "https://embedplayer.org"),
+    ("https://user:pw@a.example.com:8443/x", "https://a.example.com:8443"),
+    ("https://user@a.example.com/x", "https://a.example.com"),
+    ("HTTPS://A.Example.COM/x", "https://a.example.com"),
+    ("https://a.example.com:443/x", "https://a.example.com"),
+    ("http://a.example.com:80/x", "http://a.example.com"),
+    ("http://a.example.com:443/x", "http://a.example.com:443"),
+    ("http://[::1]:8080/x", "http://[::1]:8080"),
+    ("https://a.example.com:99999/x", None),
+    ("chrome-extension://abcdef/popup.html", None),
+    ("file:///C:/video.html", None),
+    ("about:blank", None),
+    ("not a url", None),
+    ("", None),
+    (None, None),
+], ids=["path-query-fragment", "credentials-and-port", "user-only", "uppercase", "https-default-port",
+        "http-default-port", "other-scheme-default-port", "ipv6", "bad-port", "extension", "file",
+        "about-blank", "not-a-url", "empty", "none"])
+def test_url_origin(url, expected):
+    assert url_origin(url) == expected
+
+
+def test_build_ydl_options_derived_origin_omits_credentials():
+    referer = "https://user:secret@player.example.com/embed/1"
+    opts = build_ydl_options(
+        task=DownloadTask(task_id="creds", url="https://cdn.example.com/v.m3u8"),
+        download_dir="C:\\Downloads",
+        progress_hook=lambda d: None,
+        postprocessor_hook=lambda d: None,
+        custom_headers={"Referer": referer},
+    )
+
+    headers = opts["http_headers"]
+    assert headers["Referer"] == referer
+    assert headers["Origin"] == "https://player.example.com"
 
 
 def test_build_ydl_options_case_insensitive_and_custom_origin():

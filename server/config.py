@@ -107,6 +107,7 @@ DOODSTREAM_DOMAINS: tuple[str, ...] = (
     "dood.watch",
     "dood.wf",
     "dood.ws",
+    "playmogo.com",
     "cloudatacdn.com",
 )
 

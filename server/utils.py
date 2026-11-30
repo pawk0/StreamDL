@@ -179,6 +179,33 @@ def is_valid_http_url(url: str | None) -> bool:
         return False
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def url_origin(url: str | None) -> str | None:
+    """
+    The Origin a browser forms for an http(s) URL: lowercase scheme and host, the port only
+    when it isn't the scheme's default, and never the URL's user name or password.
+    None for anything else.
+    """
+    if not url or not isinstance(url, str):
+        return None
+    try:
+        parts = urllib.parse.urlsplit(url.strip())
+        scheme = parts.scheme.lower()
+        host = parts.hostname
+        port = parts.port
+    except ValueError:
+        return None
+    if scheme not in _DEFAULT_PORTS or not host:
+        return None
+    if ":" in host:
+        host = f"[{host}]"
+    if port is not None and port != _DEFAULT_PORTS[scheme]:
+        host = f"{host}:{port}"
+    return f"{scheme}://{host}"
+
+
 def is_domain_or_subdomain(hostname: str | None, domain: str) -> bool:
     """
     Checks if a hostname exactly matches a domain or is a valid subdomain of it.

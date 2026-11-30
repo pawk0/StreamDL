@@ -33,28 +33,16 @@
     });
   }
 
-  // Intercept media play and load events
-  window.addEventListener(
-    "play",
-    (e) => {
-      if (e.target && (e.target.tagName === "VIDEO" || e.target.tagName === "AUDIO")) {
-        if (e.target.currentSrc) registerMedia(e.target.currentSrc);
-        if (e.target.src) registerMedia(e.target.src);
-      }
-    },
-    true
-  );
+  function onMediaEvent(e) {
+    if (e.target && (e.target.tagName === "VIDEO" || e.target.tagName === "AUDIO")) {
+      if (e.target.currentSrc) registerMedia(e.target.currentSrc);
+      if (e.target.src) registerMedia(e.target.src);
+    }
+  }
 
-  window.addEventListener(
-    "loadeddata",
-    (e) => {
-      if (e.target && (e.target.tagName === "VIDEO" || e.target.tagName === "AUDIO")) {
-        if (e.target.currentSrc) registerMedia(e.target.currentSrc);
-        if (e.target.src) registerMedia(e.target.src);
-      }
-    },
-    true
-  );
+  // Intercept media play and load events; media events do not bubble, so capture them.
+  window.addEventListener("play", onMediaEvent, true);
+  window.addEventListener("loadeddata", onMediaEvent, true);
 
   // Initial check and observe DOM changes
   if (document.readyState === "loading") {

@@ -1,5 +1,4 @@
-import { apiError } from './ui.js';
-import { escapeHtml, showToast } from './ui.js';
+import { apiError, clampedInt, escapeHtml, providerId, showToast } from './ui.js';
 
 export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
   // Settings Modal Elements
@@ -22,6 +21,12 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
   const settingTlsMode = document.getElementById('setting-tls-mode');
   const settingMinFreeSpace = document.getElementById('setting-min-free-space');
 
+  function copyBounds(source, target) {
+    if (!source) return;
+    target.min = source.min;
+    target.max = source.max;
+  }
+
   function buildProviderCard(p = {}) {
     const card = document.createElement('div');
     card.className = 'provider-card';
@@ -38,12 +43,12 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
         </div>
         <div class="provider-field limit-field">
           <span class="provider-field-label">Max Limit</span>
-          <input type="number" class="provider-limit-input" min="1" max="10" value="${limit}"
+          <input type="number" class="provider-limit-input" value="${limit}"
             placeholder="${escapeHtml(defaultLimit)}" title="Simultaneous downloads for this provider. Leave blank to use the global per-provider default.">
         </div>
         <div class="provider-field limit-field">
           <span class="provider-field-label">Fragments</span>
-          <input type="number" class="provider-fragments-input" min="1" max="16" value="${fragments}"
+          <input type="number" class="provider-fragments-input" value="${fragments}"
             placeholder="${escapeHtml(defaultFragments)}" title="Parallel fragments per download. Leave blank to use the global setting.">
         </div>
         <div class="provider-field action-field">
@@ -58,6 +63,9 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
         <input type="text" class="provider-patterns-input" placeholder="${p.name ? 'e.g. *dood.to*, *cloudatacdn.com*' : 'e.g. *domain.com*, *keyword*'}" value="${escapeHtml(patternsStr)}">
       </div>
     `;
+    // A provider's limits share the bounds of the global sliders they override.
+    copyBounds(settingProviderConcurrency, card.querySelector('.provider-limit-input'));
+    copyBounds(settingFragmentConcurrency, card.querySelector('.provider-fragments-input'));
     card.querySelector('.btn-remove-provider').onclick = () => card.remove();
     return card;
   }
@@ -151,17 +159,15 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
     providerCards.forEach(card => {
       const name = card.querySelector('.provider-name-input').value.trim();
       const patternsRaw = card.querySelector('.provider-patterns-input').value.trim();
-      const limit = parseInt(card.querySelector('.provider-limit-input').value, 10);
       const fragmentsInput = card.querySelector('.provider-fragments-input');
-      const fragments = fragmentsInput ? parseInt(fragmentsInput.value, 10) : NaN;
       if (name) {
         const patterns = patternsRaw.split(',').map(x => x.trim()).filter(Boolean);
         providers.push({
-          id: name.toLowerCase().replace(/[^a-z0-9_-]/g, ''),
+          id: providerId(name),
           name: name,
           patterns: patterns,
-          max_concurrent: Number.isNaN(limit) ? null : Math.min(10, Math.max(1, limit)),
-          max_fragments: Number.isNaN(fragments) ? null : Math.min(16, Math.max(1, fragments))
+          max_concurrent: clampedInt(card.querySelector('.provider-limit-input')),
+          max_fragments: fragmentsInput ? clampedInt(fragmentsInput) : null
         });
       }
     });
@@ -177,8 +183,8 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
       tls_mode: settingTlsMode ? settingTlsMode.value : 'auto'
     };
     if (settingMinFreeSpace) {
-      const reserve = parseInt(settingMinFreeSpace.value, 10);
-      if (!Number.isNaN(reserve)) updated.min_free_space_mb = Math.min(1048576, Math.max(0, reserve));
+      const reserve = clampedInt(settingMinFreeSpace);
+      if (reserve !== null) updated.min_free_space_mb = reserve;
     }
 
     try {

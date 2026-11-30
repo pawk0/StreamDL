@@ -52,3 +52,22 @@ export function apiError(body, fallback) {
   }
   return fallback;
 }
+
+// A provider's ID, derived from its display name. The settings form and the quick
+// mapping modal must agree, or a re-saved provider would become a new one.
+export function providerId(name) {
+  return String(name || '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+}
+
+// A number input's value as an integer clamped to the min/max the server rendered into
+// it (server/config.py owns the bounds); null when blank or not a number.
+export function clampedInt(input) {
+  const value = parseInt(input.value, 10);
+  if (Number.isNaN(value)) return null;
+  const min = parseInt(input.min, 10);
+  const max = parseInt(input.max, 10);
+  let clamped = value;
+  if (!Number.isNaN(min)) clamped = Math.max(min, clamped);
+  if (!Number.isNaN(max)) clamped = Math.min(max, clamped);
+  return clamped;
+}
