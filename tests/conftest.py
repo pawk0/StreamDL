@@ -9,7 +9,7 @@ if sys.path and sys.path[0] != _root_dir:
         sys.path.remove(_root_dir)
     sys.path.insert(0, _root_dir)
 
-from tests.fixtures import client, isolated_env, manager
+from tests.fixtures import client, isolated_env, manager  # noqa: E402 - must import after the sys.path fix above
 
 __all__ = ["client", "isolated_env", "manager"]
 

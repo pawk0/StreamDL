@@ -74,7 +74,7 @@ def test_is_generic_title_remote_control():
 class MockMediaServer:
     def __init__(self, port=0):
         class Handler(http.server.BaseHTTPRequestHandler):
-            def do_HEAD(handler_self):
+            def do_HEAD(handler_self):  # noqa: N805 - handler_self keeps the enclosing MockMediaServer's self in scope
                 if handler_self.path.startswith("/redirect"):
                     handler_self.send_response(302)
                     handler_self.send_header(
@@ -92,7 +92,7 @@ class MockMediaServer:
                     handler_self.send_header("Content-Length", "256")
                     handler_self.end_headers()
 
-            def do_GET(handler_self):
+            def do_GET(handler_self):  # noqa: N805 - handler_self keeps the enclosing MockMediaServer's self in scope
                 if handler_self.path.startswith("/redirect"):
                     handler_self.send_response(302)
                     handler_self.send_header(
@@ -112,7 +112,7 @@ class MockMediaServer:
                     handler_self.end_headers()
                     handler_self.wfile.write(b"M" * 256)
 
-            def log_message(handler_self, format, *args):
+            def log_message(handler_self, format, *args):  # noqa: N805 - handler_self keeps the enclosing MockMediaServer's self in scope
                 pass
 
         self.httpd = http.server.HTTPServer(("127.0.0.1", port), Handler)
