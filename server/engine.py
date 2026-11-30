@@ -25,6 +25,7 @@ from server.config import (
 from server.diagnostics import (
     YtdlpLogger,
     console_safe,
+    debug_enabled,
     redact_message,
     redact_url,
     summarize_headers,
@@ -185,9 +186,8 @@ def build_ydl_options(
         "file_access_retries": 3,
         "retry_sleep_functions": {"http": retry_backoff, "fragment": retry_backoff},
     }
-    verbose = os.environ.get("VIDEO_DL_DEBUG", "").lower() in {"1", "true", "yes"}
     ydl_opts["logger"] = YtdlpLogger(task.id)
-    ydl_opts["verbose"] = verbose
+    ydl_opts["verbose"] = debug_enabled()
     # Keep UI progress hooks active while avoiding a console line for each update.
     ydl_opts["noprogress"] = True
 
@@ -658,7 +658,7 @@ def execute_download(
     except Exception as e:  # noqa: BLE001 - top-level thread boundary catches all errors to prevent hung tasks
         is_cancelled = task.cancel_requested or isinstance(e, DownloadCancelledError) or "cancelled by user" in str(e).lower()
         if not is_cancelled and (task.pause_requested or isinstance(e, DownloadPausedError)):
-            release_file_handles(download_dir, task.tracked_files)
+            release_file_handles(task.tracked_files)
             task.reset_transfer_stats()
             is_cancelled = not report_status(task, "pausing", None)
         elif not is_cancelled:

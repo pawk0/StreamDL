@@ -94,7 +94,7 @@ def test_release_file_handles_allows_locked_file_deletion(tmp_path):
             os.remove(locked_file)
 
     # Calling release_file_handles should close the handle and collect gc
-    closed = release_file_handles(download_dir, [locked_file])
+    closed = release_file_handles([locked_file])
     assert closed >= 1 or f.closed
 
     # Now deletion must succeed
@@ -516,8 +516,8 @@ def test_cleanup_nonexistent_directory(tmp_path):
 
 
 def test_release_file_handles_empty():
-    assert release_file_handles("dummy_dir", task_filepaths=[]) == 0
-    assert release_file_handles("dummy_dir", task_filepaths=None) == 0
+    assert release_file_handles(task_filepaths=[]) == 0
+    assert release_file_handles(task_filepaths=None) == 0
 
 
 def test_cleanup_with_tracked_files(tmp_path):

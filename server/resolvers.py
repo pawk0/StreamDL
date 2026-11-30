@@ -112,6 +112,31 @@ def is_doodstream_embed_url(url: str | None, settings: Mapping[str, Any] | None 
     return "/pass_md5/" not in url and "?" not in url
 
 
+def _forwarded_headers(custom_headers: dict[str, str] | None, own: dict[str, str]) -> dict[str, str]:
+    """The resolver's own headers plus the captured ones, except Referer and Host, which it sets itself."""
+    headers = dict(own)
+    for name, value in (custom_headers or {}).items():
+        if value and name.lower() not in ("referer", "host"):
+            headers[name] = value
+    return headers
+
+
+def _fetch_text(req: urllib.request.Request, what: str, safe_url: str) -> str | None:
+    """A Doodstream response body as text, or None (logged) when the request fails."""
+    try:
+        with open_url_with_tls_policy(req, timeout=12) as resp:
+            return resp.read().decode("utf-8", errors="ignore")
+    except urllib.error.HTTPError as e:
+        logger.warning(f"Doodstream HTTP {e.code} ({e.reason}) fetching {what} for {safe_url}")
+    except urllib.error.URLError as e:
+        logger.warning(f"Doodstream network error fetching {what} for {safe_url}: {e.reason}")
+    except TimeoutError:
+        logger.warning(f"Doodstream timeout fetching {what} for {safe_url}")
+    except OSError as e:
+        logger.warning(f"Doodstream OS/socket error fetching {what} for {safe_url}: {e}")
+    return None
+
+
 def resolve_doodstream(
     url: str,
     custom_headers: dict[str, str] | None = None,
@@ -136,31 +161,11 @@ def resolve_doodstream(
 
         user_agent = get_header(custom_headers, "User-Agent") or DEFAULT_RESOLVER_USER_AGENT
 
-        headers: dict[str, str] = {
-            "User-Agent": user_agent,
-            "Referer": embed_url,
-        }
-        if custom_headers:
-            for k, v in custom_headers.items():
-                if k.lower() not in ("referer", "host") and v:
-                    headers[k] = v
+        headers = _forwarded_headers(custom_headers, {"User-Agent": user_agent, "Referer": embed_url})
 
         # 1. Fetch embed page HTML
-        req = urllib.request.Request(embed_url, headers=headers)
-        try:
-            with open_url_with_tls_policy(req, timeout=12) as resp:
-                html = resp.read().decode('utf-8', errors='ignore')
-        except urllib.error.HTTPError as e:
-            logger.warning(f"Doodstream HTTP {e.code} ({e.reason}) fetching embed page for {safe_url}")
-            return None
-        except urllib.error.URLError as e:
-            logger.warning(f"Doodstream network error fetching embed page for {safe_url}: {e.reason}")
-            return None
-        except TimeoutError:
-            logger.warning(f"Doodstream timeout fetching embed page for {safe_url}")
-            return None
-        except OSError as e:
-            logger.warning(f"Doodstream OS/socket error fetching embed page for {safe_url}: {e}")
+        html = _fetch_text(urllib.request.Request(embed_url, headers=headers), "embed page", safe_url)
+        if html is None:
             return None
 
         # 2. Find pass_md5 path: /pass_md5/...
@@ -178,22 +183,10 @@ def resolve_doodstream(
             return None
 
         # 3. Fetch pass_url to get base stream URL prefix
-        pass_req = urllib.request.Request(pass_url, headers=headers)
-        try:
-            with open_url_with_tls_policy(pass_req, timeout=12) as resp:
-                stream_base = resp.read().decode('utf-8', errors='ignore').strip()
-        except urllib.error.HTTPError as e:
-            logger.warning(f"Doodstream HTTP {e.code} ({e.reason}) fetching pass URL for {safe_url}")
+        pass_body = _fetch_text(urllib.request.Request(pass_url, headers=headers), "pass URL", safe_url)
+        if pass_body is None:
             return None
-        except urllib.error.URLError as e:
-            logger.warning(f"Doodstream network error fetching pass URL for {safe_url}: {e.reason}")
-            return None
-        except TimeoutError:
-            logger.warning(f"Doodstream timeout fetching pass URL for {safe_url}")
-            return None
-        except OSError as e:
-            logger.warning(f"Doodstream OS/socket error fetching pass URL for {safe_url}: {e}")
-            return None
+        stream_base = pass_body.strip()
 
         # 4. Validate stream_base scheme (SSRF prevention)
         if not is_valid_http_url(stream_base):
@@ -218,20 +211,13 @@ def resolve_doodstream(
             return None
 
         # 7. Construct stream headers
-        stream_headers: dict[str, str] = {
-            "User-Agent": user_agent,
-            "Referer": f"{base_domain}/",
-        }
-        if custom_headers:
-            for k, v in custom_headers.items():
-                if k.lower() not in ("referer", "host") and v:
-                    stream_headers[k] = v
+        stream_headers = _forwarded_headers(custom_headers, {"User-Agent": user_agent, "Referer": f"{base_domain}/"})
 
         stream_host = urllib.parse.urlsplit(direct_url).hostname
         logger.info(f"Resolved Doodstream embed URL {safe_url} to a direct stream on {stream_host}")
         return direct_url, stream_headers
 
-    except (ValueError, IndexError, UnicodeDecodeError) as e:
+    except (ValueError, IndexError) as e:
         logger.warning(f"Doodstream resolver exception for {safe_url}: {e}")
         return None
 

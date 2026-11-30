@@ -146,12 +146,15 @@ def _coerce_int(value: object) -> int | None:
         return None
 
 
+def _clamp_int(value: object, low: int, high: int, default: int) -> int:
+    """`value` as an int clamped to low..high; `default` when it is not a number."""
+    number = _coerce_int(value)
+    return default if number is None else max(low, min(high, number))
+
+
 def clamp_concurrency(value: object, default: int) -> int:
     """Coerce a stored slot limit into MIN_CONCURRENT..MAX_CONCURRENT, falling back to `default`."""
-    count = _coerce_int(value)
-    if count is None:
-        return default
-    return max(MIN_CONCURRENT, min(MAX_CONCURRENT, count))
+    return _clamp_int(value, MIN_CONCURRENT, MAX_CONCURRENT, default)
 
 
 def clamp_provider_concurrency(value: object) -> int | None:
@@ -169,10 +172,7 @@ DEFAULT_CONCURRENT_FRAGMENTS = 1
 
 def clamp_concurrent_fragments(value: object) -> int:
     """Coerce a stored value to a fragment thread count, falling back to the default."""
-    count = _coerce_int(value)
-    if count is None:
-        return DEFAULT_CONCURRENT_FRAGMENTS
-    return max(MIN_CONCURRENT_FRAGMENTS, min(MAX_CONCURRENT_FRAGMENTS, count))
+    return _clamp_int(value, MIN_CONCURRENT_FRAGMENTS, MAX_CONCURRENT_FRAGMENTS, DEFAULT_CONCURRENT_FRAGMENTS)
 
 
 # Free space (MB) every download must leave in the download folder; 0 disables the reserve
@@ -184,10 +184,7 @@ DEFAULT_MIN_FREE_SPACE_MB = 500
 
 def clamp_min_free_space_mb(value: object) -> int:
     """Coerce a stored free-space reserve to whole megabytes, falling back to the default."""
-    mb = _coerce_int(value)
-    if mb is None:
-        return DEFAULT_MIN_FREE_SPACE_MB
-    return max(MIN_FREE_SPACE_MB, min(MAX_FREE_SPACE_MB, mb))
+    return _clamp_int(value, MIN_FREE_SPACE_MB, MAX_FREE_SPACE_MB, DEFAULT_MIN_FREE_SPACE_MB)
 
 
 def min_free_space_bytes(settings: Settings) -> int:
@@ -197,8 +194,6 @@ def min_free_space_bytes(settings: Settings) -> int:
 
 def clamp_provider_fragments(value: object) -> int | None:
     """Coerce a provider's optional `max_fragments`; None means "inherit the global setting"."""
-    if value is None or isinstance(value, bool) or (isinstance(value, str) and not value.strip()):
-        return None
     if _coerce_int(value) is None:
         return None
     return clamp_concurrent_fragments(value)

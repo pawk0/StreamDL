@@ -235,6 +235,22 @@ def site_label(hostname: str | None) -> str:
     return domain.split(".")[0]
 
 
+# Messages that name a certificate verification failure in any error.
+_CERT_FAILURE_MARKERS = (
+    "certificate verify failed",
+    "certificate_verify_failed",
+    "ssl: certificate",
+    "certificateverifyerror",
+)
+# Certificate problems recognized only in errors already known to come from TLS or a URL fetch.
+_CERT_DETAIL_MARKERS = ("self signed", "self-signed", "expired", "hostname mismatch")
+
+
+def _mentions_any(err: object, markers: tuple[str, ...]) -> bool:
+    text = str(err).lower()
+    return any(marker in text for marker in markers)
+
+
 def is_tls_cert_error(err: BaseException | None) -> bool:
     """Checks whether an exception represents an SSL/TLS certificate verification failure."""
     if err is None:
@@ -244,13 +260,9 @@ def is_tls_cert_error(err: BaseException | None) -> bool:
     if isinstance(err, urllib.error.URLError):
         if isinstance(err.reason, BaseException) and is_tls_cert_error(err.reason):
             return True
-        reason_str = str(err.reason).lower()
-        if any(msg in reason_str for msg in ("certificate verify failed", "certificate_verify_failed", "self signed", "self-signed", "expired", "ssl: certificate", "hostname mismatch")):
+        if _mentions_any(err.reason, _CERT_FAILURE_MARKERS + _CERT_DETAIL_MARKERS):
             return True
-    if isinstance(err, ssl.SSLError):
-        err_str = str(err).lower()
-        if any(msg in err_str for msg in ("certificate verify failed", "certificate_verify_failed", "self signed", "self-signed", "expired", "certificateverifyerror", "certificate")):
-            return True
-    err_str = str(err).lower()
-    return any(msg in err_str for msg in ("certificate verify failed", "certificate_verify_failed", "ssl: certificate", "certificateverifyerror"))
+    if isinstance(err, ssl.SSLError) and _mentions_any(err, ("certificate", *_CERT_DETAIL_MARKERS)):
+        return True
+    return _mentions_any(err, _CERT_FAILURE_MARKERS)
 

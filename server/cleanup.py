@@ -57,7 +57,6 @@ def _is_task_file(candidate_abs: str, targets: set) -> bool:
 
 
 def release_file_handles(
-    download_dir: str,
     task_filepaths: Iterable[str] | None = None,
     scan_heap: bool = True,
 ) -> int:
@@ -137,7 +136,7 @@ def remove_file_with_retry(
         except (OSError, PermissionError) as e:
             if attempt < max_retries - 1:
                 time.sleep(delay)
-                release_file_handles(os.path.dirname(filepath), [filepath], scan_heap=scan_heap)
+                release_file_handles([filepath], scan_heap=scan_heap)
             else:
                 logger.warning(f"Could not remove file {filepath}: {e}")
                 return False
@@ -198,7 +197,7 @@ def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> l
             all_tracked.add(os.path.abspath(os.path.join(staging, name)))
 
     # Close Python file streams belonging to THIS task that its finished worker leaked.
-    release_file_handles(download_dir, all_tracked)
+    release_file_handles(all_tracked)
 
     deleted = []
     try:
