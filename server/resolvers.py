@@ -131,6 +131,20 @@ def _forwarded_headers(custom_headers: dict[str, str] | None, own: dict[str, str
     return headers
 
 
+# A pass_md5 path keeps every segment: players request /pass_md5/<id>-...-<hash>/<token>,
+# and the path without its last segment answers 404.
+_PASS_MD5_PATH = r"/pass_md5/[A-Za-z0-9_\-]+(?:/[A-Za-z0-9_\-]+)*"
+_PASS_MD5_GET_CALL = re.compile(r"\$\.get\(\s*['\"](" + _PASS_MD5_PATH + r")['\"]")
+_PASS_MD5_ANYWHERE = re.compile("(" + _PASS_MD5_PATH + ")")
+
+
+def find_pass_md5_path(html: str) -> str | None:
+    """The pass_md5 path the embed page's player requests; None if the page has none."""
+    # The player's own $.get call comes first, so other pass_md5 text in the page can't win.
+    match = _PASS_MD5_GET_CALL.search(html) or _PASS_MD5_ANYWHERE.search(html)
+    return match.group(1) if match else None
+
+
 def _fetch_text(req: urllib.request.Request, what: str, safe_url: str) -> str | None:
     """A Doodstream response body as text, or None (logged) when the request fails."""
     try:
@@ -179,14 +193,11 @@ def resolve_doodstream(
             return None
 
         # 2. Find pass_md5 path: /pass_md5/...
-        pass_match = re.search(r"(/pass_md5/[a-zA-Z0-9_\-]+)", html)
-        if not pass_match:
-            pass_match = re.search(r"\$\.get\('(/pass_md5/[^']+)'", html)
-        if not pass_match:
+        pass_path = find_pass_md5_path(html)
+        if pass_path is None:
             logger.warning(f"Doodstream resolver failed to find pass_md5 path in embed HTML for {safe_url}")
             return None
 
-        pass_path = pass_match.group(1)
         pass_url = f"{base_domain}{pass_path}"
         if not is_valid_http_url(pass_url):
             logger.warning(f"Doodstream resolver derived an invalid pass URL for {safe_url}")

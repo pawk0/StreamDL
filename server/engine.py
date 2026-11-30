@@ -53,6 +53,7 @@ from server.utils import (
     sanitize_filename,
     staging_dir,
     title_stem,
+    url_origin,
 )
 
 logger = logging.getLogger("video_dl.engine")
@@ -234,15 +235,12 @@ def build_ydl_options(
             else:
                 headers[k] = v
 
-    # Auto-derive Origin from Referer if missing
+    # Derive a missing Origin from the Referer, as a browser forms it: never with credentials.
     referer_val = headers.get("Referer")
     if referer_val and not headers.get("Origin"):
-        try:
-            parsed_ref = urllib.parse.urlparse(referer_val)
-            if parsed_ref.scheme and parsed_ref.netloc:
-                headers["Origin"] = f"{parsed_ref.scheme}://{parsed_ref.netloc}"
-        except (ValueError, AttributeError) as e:
-            logger.debug(f"Failed to derive Origin from Referer {redact_url(referer_val)}: {e}")
+        origin = url_origin(referer_val)
+        if origin:
+            headers["Origin"] = origin
 
     ydl_opts["http_headers"] = headers
     ydl_opts["concurrent_fragment_downloads"] = concurrent_fragments
