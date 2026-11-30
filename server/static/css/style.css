@@ -747,10 +747,12 @@ a.task-url-text:focus-visible {
   color: var(--text-muted);
 }
 
+/* Readings wrap as whole items, so a narrow card never splits one like "412 MB" in two. */
 .task-metrics {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 4px 16px;
   font-family: 'JetBrains Mono', monospace;
 }
 
@@ -1261,6 +1263,15 @@ input[type="range"] {
 
 /* Responsive */
 @media (max-width: 768px) {
+  /* The status pill and buttons move under the brand rather than past the screen edge. */
+  .navbar {
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 14px 16px;
+  }
+  .nav-actions {
+    flex-wrap: wrap;
+  }
   .download-form .input-row {
     flex-direction: column;
   }
@@ -1279,6 +1290,16 @@ input[type="range"] {
   }
   .task-actions {
     flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 480px) {
+  /* Icon only, so the header actions fit one line; the button keeps its aria-label. */
+  #btn-open-folder {
+    padding: 10px;
+  }
+  #btn-open-folder > span {
+    display: none;
   }
 }
 
