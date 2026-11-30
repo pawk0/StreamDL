@@ -132,6 +132,9 @@ class TaskResponse(BaseModel):
     filepath: str | None
     file_size: int | None
     file_size_str: str | None
+    estimated_bytes: int | None = None
+    estimated_str: str | None = None
+    size_checked: bool = False
     thumbnail: str | None
     created_at: float
     started_at: float | None
@@ -186,6 +189,9 @@ class QueueResponse(BaseModel):
     tasks: list[TaskResponse]
     active_count: int
     queued_count: int
+    # Estimated bytes the queued tasks with a known size will download.
+    queued_bytes: int = 0
+    queued_size_str: str | None = None
     max_concurrent: int
     max_concurrent_per_provider: int
     providers: list[ProviderResponse]
@@ -198,6 +204,9 @@ class StatusResponse(BaseModel):
     version: str
     active_count: int
     queued_count: int
+    # Estimated bytes the queued tasks with a known size will download.
+    queued_bytes: int = 0
+    queued_size_str: str | None = None
     completed_count: int
     total_tasks: int
     max_concurrent: int

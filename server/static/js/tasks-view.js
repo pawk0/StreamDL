@@ -25,12 +25,31 @@ function moveButtonsHtml(taskId, position, queuedCount) {
   return `<span class="queue-moves" role="group" aria-label="Queue position">${buttons.join('')}</span>`;
 }
 
+// A queued task's estimated download size, once the server has looked it up.
+function sizeEstimateHtml(task) {
+  if (task.estimated_str) {
+    return `<span class="task-size-estimate" title="Estimated download size">≈ ${escapeHtml(task.estimated_str)}</span>`;
+  }
+  if (task.size_checked) {
+    return '<span class="task-size-estimate task-size-unknown" title="The source does not report its size">Size unknown</span>';
+  }
+  return '';
+}
+
+// Footer of the "In Queue" card: the estimated total, and how many sizes are unknown.
+function queuedNoteText(queuedSizeStr, unknownCount) {
+  if (!queuedSizeStr) return 'Waiting for slots';
+  const unknown = unknownCount > 0 ? ` + ${unknownCount} unknown` : '';
+  return `≈ ${queuedSizeStr} to download${unknown}`;
+}
+
 // Owns task rendering, filtering, and DOM reconciliation.
 export function createTasksView() {
   // DOM Elements
   const statActive = document.getElementById('stat-active');
   const statActiveSpeed = document.getElementById('stat-active-speed');
   const statQueued = document.getElementById('stat-queued');
+  const statQueuedNote = document.getElementById('stat-queued-note');
   const statCompleted = document.getElementById('stat-completed');
   const statConcurrency = document.getElementById('stat-concurrency');
   const diskCard = document.getElementById('stat-disk-card');
@@ -58,6 +77,7 @@ export function createTasksView() {
     let totalSpeedRaw = 0;
     let activeTasks = 0;
     let queuedTasks = 0;
+    let queuedUnknownSizes = 0;
     let completedTasks = 0;
     let failedTasks = 0;
 
@@ -67,6 +87,7 @@ export function createTasksView() {
         totalSpeedRaw += (t.speed_raw || 0);
       } else if (t.status === 'queued') {
         queuedTasks++;
+        if (!t.estimated_bytes) queuedUnknownSizes++;
       } else if (t.status === 'completed') {
         completedTasks++;
       } else if (t.status === 'failed') {
@@ -77,6 +98,7 @@ export function createTasksView() {
     // Update Stats
     statActive.textContent = activeTasks;
     statQueued.textContent = queuedTasks;
+    if (statQueuedNote) statQueuedNote.textContent = queuedNoteText(data.queued_size_str, queuedUnknownSizes);
     statCompleted.textContent = completedTasks;
     statConcurrency.textContent = maxConcurrent;
 
@@ -279,7 +301,7 @@ export function createTasksView() {
       } else if (task.status === 'resuming') {
         metricsHtml = `<span>Returning to the queue once the previous worker stops...</span>`;
       } else if (task.status === 'queued') {
-        metricsHtml = `<span>Waiting in queue for next available slot...</span>`;
+        metricsHtml = `<span>Waiting in queue for next available slot...</span>` + sizeEstimateHtml(task);
       } else if (task.status === 'completed') {
         metricsHtml = `<span>✅ ${escapeHtml(task.filename || 'Downloaded successfully')}</span>`;
         if (task.file_size_str) {

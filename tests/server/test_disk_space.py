@@ -409,6 +409,8 @@ def test_download_proceeds_when_it_fits(sized_ydl, monkeypatch, tmp_path):
     assert task.status == "completed", task.error_message
     assert sized_ydl.downloads == 1
     assert task.file_size == 3 * 1024
+    # The worker's own pre-extraction records the size it estimated.
+    assert (task.estimated_bytes, task.size_checked) == (3 * 1024, True)
     assert not diskspace.SPACE_LEDGER._claims
 
 

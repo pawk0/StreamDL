@@ -49,7 +49,7 @@ from server.models import (
     StatusResponse,
 )
 from server.task import ACTIVE_STATUSES
-from server.utils import get_header
+from server.utils import format_bytes, get_header
 from server.version import APP_VERSION
 
 logger = logging.getLogger("video_dl.app")
@@ -463,9 +463,12 @@ def download_disk_summary(settings: Settings) -> dict[str, Any] | None:
 def queue_summary(settings: Settings, tasks: list[dict[str, Any]]) -> dict[str, Any]:
     """Counters, limits and free space shared by /api/status and the queue snapshot."""
     statuses = Counter(t["status"] for t in tasks)
+    queued_bytes = sum(t.get("estimated_bytes") or 0 for t in tasks if t["status"] == "queued")
     return {
         "active_count": sum(statuses[s] for s in ACTIVE_STATUSES),
         "queued_count": statuses["queued"],
+        "queued_bytes": queued_bytes,
+        "queued_size_str": format_bytes(queued_bytes) if queued_bytes else None,
         "max_concurrent": settings["max_concurrent"],
         "max_concurrent_per_provider": settings["max_concurrent_per_provider"],
         "download_dir": settings["download_dir"],

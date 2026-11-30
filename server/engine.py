@@ -5,12 +5,14 @@ import re
 import threading
 import time
 import urllib.parse
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
 import yt_dlp
 from yt_dlp.cookies import LenientSimpleCookie
+from yt_dlp.networking import HEADRequest
 from yt_dlp.networking.exceptions import SSLError, TransportError
 from yt_dlp.utils import ContentTooShortError, DownloadError, replace_extension
 
@@ -268,6 +270,21 @@ def apply_info_metadata(task: DownloadTask, info: Mapping[str, Any]) -> None:
     if extracted and not is_generic_title(extracted) and is_generic_title(task.title):
         task.title = extracted
     task.thumbnail = info.get("thumbnail") or task.thumbnail
+
+
+def estimate_task_space(task: DownloadTask, info: Any) -> SpaceEstimate | None:
+    """The disk space yt-dlp's selected format(s) need for this task's quality."""
+    return estimate_required_space(info, MP3_QUALITY_KBPS if task.quality.lower() == "audio" else None)
+
+
+@contextmanager
+def open_ydl(opts: dict[str, Any], url: str, headers: Mapping[str, str]) -> Iterator[Any]:
+    """A YoutubeDL for `opts` whose cookie jar holds the captured Cookie header, scoped to `url`."""
+    with yt_dlp.YoutubeDL(cast(Any, opts)) as ydl:
+        cookie_header = get_header(headers, "Cookie")
+        if cookie_header:
+            scope_cookie_header(ydl.cookiejar, cookie_header, url)
+        yield ydl
 
 
 def tls_verification_error(url: str, err: BaseException, strict: bool) -> ValueError:
@@ -573,10 +590,7 @@ class _DownloadJob:
             "Task %s effective headers: %s; TLS mode=%s; fragment threads=%s",
             task.id, summarize_headers(opts["http_headers"]), self.tls_mode, opts["concurrent_fragment_downloads"],
         )
-        with yt_dlp.YoutubeDL(cast(Any, opts)) as ydl:
-            cookie_header = get_header(self.headers, "Cookie")
-            if cookie_header:
-                scope_cookie_header(ydl.cookiejar, cookie_header, self.url)
+        with open_ydl(opts, self.url, self.headers) as ydl:
             self._prepare(ydl)
             raise_if_interrupted(task)
 
@@ -599,9 +613,11 @@ class _DownloadJob:
             info = ydl.extract_info(self.url, download=False)
             if info:
                 apply_info_metadata(task, info)
-                self.space_estimate = estimate_required_space(
-                    info, MP3_QUALITY_KBPS if task.quality.lower() == "audio" else None
-                ) or self.space_estimate
+                estimate = estimate_task_space(task, info)
+                if estimate is not None:
+                    self.space_estimate = estimate
+                    task.estimated_bytes = estimate.download
+                task.size_checked = True
                 self._claim_planned_name(ydl, info)
         except Exception as extract_err:  # noqa: BLE001 - non-fatal pre-extraction failure should not abort download
             logger.warning("Task %s metadata pre-extraction failed; retrying download: %s", task.id, redact_message(str(extract_err)))
@@ -672,6 +688,82 @@ def _resolve_stream(task: DownloadTask, resolver: UrlResolver) -> tuple[str, dic
             task.id, redact_url(task.url), redact_message(str(resolve_err)),
         )
     return download_url, download_headers
+
+
+def _task_ydl_options(
+    task: DownloadTask,
+    settings: Settings,
+    download_dir: str,
+    headers: dict[str, str],
+    progress_hook: Callable[[dict[str, Any]], None],
+    postprocessor_hook: Callable[[dict[str, Any]], None],
+) -> dict[str, Any]:
+    """The yt-dlp options a task runs with under the current settings."""
+    return build_ydl_options(
+        task=task,
+        download_dir=download_dir,
+        progress_hook=progress_hook,
+        postprocessor_hook=postprocessor_hook,
+        custom_headers=headers or None,
+        tls_mode=settings["tls_mode"],
+        concurrent_fragments=resolve_fragment_limit(settings, task.provider_id),
+    )
+
+
+def _ignore_hook(_d: Mapping[str, Any]) -> None:
+    """Progress and post-processing hook for runs that download nothing."""
+
+
+def _head_content_length(ydl: Any, info: Mapping[str, Any]) -> int | None:
+    """Content-Length of a single plain-HTTP format, read with a HEAD request; None if unknown.
+
+    Direct media links carry no size in yt-dlp's metadata. Merged formats and manifests
+    (HLS, DASH) are skipped: one response length does not describe them.
+    """
+    url = info.get("url")
+    if info.get("requested_formats") or info.get("protocol") not in ("http", "https") or not url:
+        return None
+    response = ydl.urlopen(HEADRequest(url, headers=dict(info.get("http_headers") or {})))
+    try:
+        length = response.headers.get("Content-Length")
+    finally:
+        response.close()
+    return int(length) if length and length.isdigit() and int(length) > 0 else None
+
+
+def _probe_once(task: DownloadTask, opts: dict[str, Any], url: str, headers: Mapping[str, str]) -> int | None:
+    with open_ydl(opts, url, headers) as ydl:
+        info = ydl.extract_info(url, download=False)
+        if not info:
+            return None
+        estimate = estimate_task_space(task, info)
+        if estimate is not None:
+            return estimate.download
+        return _head_content_length(ydl, info)
+
+
+def probe_download_size(task: DownloadTask, resolver: UrlResolver | None = None) -> int | None:
+    """Estimate how many bytes a task will download, without downloading or changing it.
+
+    Uses the resolver, options, cookies and TLS fallback the download itself would, so the
+    estimate matches the format the download picks. Returns None when the size cannot be
+    told, and raises when extraction fails. The caller owns the task and applies the result.
+    """
+    settings = load_settings()
+    url, headers = _resolve_stream(task, resolver or resolve_url)
+    opts = _task_ydl_options(task, settings, settings["download_dir"], headers, _ignore_hook, _ignore_hook)
+    try:
+        return _probe_once(task, opts, url, headers)
+    except Exception as err:
+        # Same rule as _DownloadJob.run_with_tls_fallback: only opted-in providers in auto mode.
+        if (
+            not is_tls_cert_error(err)
+            or settings["tls_mode"] != "auto"
+            or opts.get("nocheckcertificate")
+            or tls_fallback_provider_name(url, settings=settings) is None
+        ):
+            raise
+        return _probe_once(task, {**opts, "nocheckcertificate": True}, url, headers)
 
 
 def _report_completed(task: DownloadTask, report_status: StatusReporter) -> None:
@@ -766,14 +858,8 @@ def execute_download(
     tracker = ProgressTracker(
         task, report_status, DiskReserveCheck(download_dir, min_free_space_bytes(settings)),
     )
-    ydl_opts = build_ydl_options(
-        task=task,
-        download_dir=download_dir,
-        progress_hook=tracker.on_progress,
-        postprocessor_hook=tracker.on_postprocess,
-        custom_headers=download_headers or None,
-        tls_mode=settings["tls_mode"],
-        concurrent_fragments=resolve_fragment_limit(settings, task.provider_id),
+    ydl_opts = _task_ydl_options(
+        task, settings, download_dir, download_headers, tracker.on_progress, tracker.on_postprocess,
     )
     job = _DownloadJob(task, download_dir, download_url, download_headers, settings, claim_name, tracker)
 

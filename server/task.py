@@ -99,6 +99,10 @@ class DownloadTask:
         self.filename: str | None = None
         # Size of the finished file on disk; set once the download completes.
         self.file_size: int | None = None
+        # Bytes the download is expected to transfer, looked up while queued or at start.
+        self.estimated_bytes: int | None = None
+        # True once a size lookup has finished, whether or not it found a size.
+        self.size_checked = False
         self.thumbnail: str | None = None
 
         self.created_at = time.time()
@@ -157,6 +161,9 @@ class DownloadTask:
             "filepath": self.filepath,
             "file_size": self.file_size,
             "file_size_str": format_bytes(self.file_size) if self.file_size else None,
+            "estimated_bytes": self.estimated_bytes,
+            "estimated_str": format_bytes(self.estimated_bytes) if self.estimated_bytes else None,
+            "size_checked": self.size_checked,
             "thumbnail": self.thumbnail,
             "created_at": self.created_at,
             "started_at": self.started_at,
