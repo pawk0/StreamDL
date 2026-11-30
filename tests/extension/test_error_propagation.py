@@ -14,6 +14,7 @@ MOCK_CHROME_JS = """sessionSeed => {
     window.__sessionStorage = JSON.parse(JSON.stringify(sessionSeed || {}));
     window.__messageListeners = [];
     window.__contextMenus = [];
+    window.__menuClickListeners = [];
     window.__requestListeners = [];
     window.__responseListeners = [];
     window.__sendHeadersListeners = [];
@@ -74,7 +75,7 @@ MOCK_CHROME_JS = """sessionSeed => {
         },
         contextMenus: {
             create: (menu) => window.__contextMenus.push(menu),
-            onClicked: { addListener: () => {} }
+            onClicked: { addListener: cb => window.__menuClickListeners.push(cb) }
         },
         action: {
             setBadgeText: () => {},
@@ -494,6 +495,57 @@ def test_content_scripts_can_still_register_dom_media(fresh_worker):
         return await window.__getStreams(9);
     }""", CONTENT_SCRIPT_SENDER)
     assert [s["url"] for s in streams] == ["https://cdn.example.com/v.mp4"]
+
+
+@pytest.mark.parametrize(
+    ("frame_referer", "tab_url", "expected_referer"),
+    [
+        ("https://player.example.com/embed", "https://site.example.com/watch", "https://player.example.com/embed"),
+        ("about:blank", "https://site.example.com/watch", "https://site.example.com/watch"),
+        ("data:text/html,<video></video>", "https://site.example.com/watch", "https://site.example.com/watch"),
+        (None, "https://site.example.com/watch", "https://site.example.com/watch"),
+        ("file:///home/user/v.html", "file:///home/user/v.html", ""),
+    ],
+    ids=["http-frame", "about-blank-frame", "data-frame", "no-frame-url", "file-page"],
+)
+def test_dom_media_referer_is_http_only(fresh_worker, frame_referer, tab_url, expected_referer):
+    streams = fresh_worker().evaluate("""async ([referer, tabUrl]) => {
+        const message = {action: "REGISTER_DOM_MEDIA", url: "https://cdn.example.com/v.mp4"};
+        if (referer !== null) message.referer = referer;
+        window.__messageListeners[0](message, {id: "streamdl-test", url: tabUrl, tab: {id: 9, url: tabUrl}}, () => {});
+        return await window.__getStreams(9);
+    }""", [frame_referer, tab_url])
+    assert len(streams) == 1
+    assert streams[0]["referer"] == expected_referer
+
+
+@pytest.mark.parametrize(
+    ("tab_url", "expected_referer"),
+    [
+        ("https://site.example.com/watch", {"Referer": "https://site.example.com/watch", "Origin": "https://site.example.com"}),
+        ("file:///home/user/v.html", {}),
+        ("chrome://newtab/", {}),
+    ],
+    ids=["http-tab", "file-tab", "chrome-tab"],
+)
+def test_context_menu_download_sends_http_referer_only(fresh_worker, tab_url, expected_referer):
+    page = fresh_worker()
+    payloads = []
+
+    def capture_download(route):
+        payloads.append(route.request.post_data_json)
+        route.fulfill(status=200, content_type="application/json", body='{"success": true}')
+
+    page.route("**/api/download", capture_download)
+    page.evaluate("""async tabUrl => {
+        await window.__menuClickListeners[0](
+            {menuItemId: "streamdl-download", srcUrl: "https://cdn.example.com/v.mp4", pageUrl: tabUrl},
+            {id: 9, url: tabUrl, title: "Video"});
+    }""", tab_url)
+    assert len(payloads) == 1
+    headers = payloads[0]["headers"]
+    assert {k: v for k, v in headers.items() if k in ("Referer", "Origin")} == expected_referer
+    assert headers["User-Agent"]
 
 
 def test_header_capture_limited_to_stream_request_types(extension_page):

@@ -306,15 +306,18 @@ def test_derive_origin_matches_server_url_origin(browser_page, referer: str | No
         ({"Origin": "https://o.example.com", "user-agent": "Captured"}, "https://p.example.com/",
          {"Origin": "https://o.example.com", "user-agent": "Captured", "Referer": "https://p.example.com/"}),
         ({}, "", {"User-Agent": "UA"}),
-        (None, "not a url", {"Referer": "not a url", "User-Agent": "UA"}),
-        ({}, "file:///home/user/page.html", {"Referer": "file:///home/user/page.html", "User-Agent": "UA"}),
+        (None, "not a url", {"User-Agent": "UA"}),
+        ({}, "file:///home/user/page.html", {"User-Agent": "UA"}),
+        ({}, "about:blank", {"User-Agent": "UA"}),
+        ({}, "chrome://newtab/", {"User-Agent": "UA"}),
         ({"Referer": "about:blank"}, "", {"Referer": "about:blank", "User-Agent": "UA"}),
         ({"referer": "null"}, "https://p.example.com/", {"referer": "null", "User-Agent": "UA"}),
         ({}, "https://user:pw@P.Example.com:443/embed",
          {"Referer": "https://user:pw@P.Example.com:443/embed", "Origin": "https://p.example.com", "User-Agent": "UA"}),
     ],
     ids=["fills-all", "keeps-captured-referer", "keeps-captured-origin-and-ua", "no-referer", "bad-referer",
-         "file-referer", "about-blank-referer", "null-referer", "credentials-and-default-port"],
+         "file-referer", "about-blank-tab", "chrome-tab", "captured-about-blank-referer", "captured-null-referer",
+         "credentials-and-default-port"],
 )
 def test_fill_request_headers(browser_page, captured, referer, expected):
     result = browser_page.evaluate(

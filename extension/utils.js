@@ -335,6 +335,8 @@ function deriveOriginFromReferer(referer) {
 /**
  * Headers for a download request: the captured ones, plus Referer, an Origin derived from
  * the Referer, and User-Agent wherever the capture lacks them (in any letter case).
+ * A Referer is only added when it is http(s): a tab or frame on file:, data:, about: or
+ * chrome: gets none, as the browser itself sends none from such pages.
  */
 function fillRequestHeaders(captured, { referer = "", userAgent = "" } = {}) {
   const headers = { ...(captured || {}) };
@@ -342,7 +344,7 @@ function fillRequestHeaders(captured, { referer = "", userAgent = "" } = {}) {
   const fill = (name, value) => {
     if (value && !keyOf(name)) headers[name] = value;
   };
-  fill("Referer", referer);
+  fill("Referer", isHttpUrl(referer) ? referer : "");
   const refererKey = keyOf("Referer");
   fill("Origin", refererKey ? deriveOriginFromReferer(headers[refererKey]) : "");
   fill("User-Agent", userAgent);

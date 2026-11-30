@@ -319,7 +319,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       whenReady(() =>
         registerStream(tabId, message.url, {
           typeHint: "media",
-          referer: message.referer || sender.tab.url || "",
+          // A frame on about:blank, data: or file: falls back to its tab's http(s) URL, or none.
+          referer: [message.referer, sender.tab.url].find(isHttpUrl) || "",
           title: message.title || "",
           refreshUrl: false,
         })
