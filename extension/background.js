@@ -52,9 +52,10 @@ function mergeHeaders(stream, headers) {
   return changed;
 }
 
-// The page that made a webRequest: Chrome reports initiator, Firefox originUrl/documentUrl.
+// The http(s) page that made a webRequest: Chrome reports initiator, Firefox originUrl/documentUrl.
+// Opaque sources (an initiator of "null", file:, data:, about:) give "": browsers send no such Referer.
 function requestSource(details) {
-  return details.initiator || details.originUrl || details.documentUrl || "";
+  return [details.initiator, details.originUrl, details.documentUrl].find(isHttpUrl) || "";
 }
 
 // A stored stream entry; fields missing from the new sighting are kept from `existing`.

@@ -311,16 +311,25 @@ function extractHeaders(requestHeaders) {
 }
 
 /**
- * Generically derives the Origin header from a Referer URL.
+ * Whether a string parses as an http or https URL.
+ */
+function isHttpUrl(url) {
+  if (!url || typeof url !== "string") return false;
+  try {
+    const { protocol } = new URL(url);
+    return protocol === "http:" || protocol === "https:";
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * The Origin a browser sends for a request from a Referer URL, like the server's url_origin:
+ * lowercase scheme and host, no credentials or default port. "" for anything but http(s),
+ * whose URL.origin would be "null" (about:, data:) or "file://", never a sent Origin.
  */
 function deriveOriginFromReferer(referer) {
-  if (!referer || typeof referer !== "string") return "";
-  try {
-    const u = new URL(referer);
-    return u.origin;
-  } catch (e) {
-    return "";
-  }
+  return isHttpUrl(referer) ? new URL(referer).origin : "";
 }
 
 /**
@@ -448,6 +457,7 @@ if (typeof globalThis !== "undefined") {
     getStreamKey,
     analyzeStreamUrl,
     extractHeaders,
+    isHttpUrl,
     deriveOriginFromReferer,
     fillRequestHeaders,
     DOODSTREAM_DOMAINS,
@@ -473,6 +483,7 @@ if (typeof module !== "undefined" && module.exports) {
     getStreamKey,
     analyzeStreamUrl,
     extractHeaders,
+    isHttpUrl,
     deriveOriginFromReferer,
     fillRequestHeaders,
     DOODSTREAM_DOMAINS,

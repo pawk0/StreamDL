@@ -207,6 +207,33 @@ def test_streams_survive_background_restart(fresh_worker):
     assert restored[0]["referer"] == "https://player.example.com"
 
 
+@pytest.mark.parametrize(
+    ("source", "expected_referer"),
+    [
+        ({"initiator": "https://player.example.com"}, "https://player.example.com"),
+        ({"initiator": "null", "documentUrl": "https://page.example.com/watch"}, "https://page.example.com/watch"),
+        ({"initiator": "null", "originUrl": "https://o.example.com/x", "documentUrl": "https://d.example.com/"},
+         "https://o.example.com/x"),
+        ({"originUrl": "about:blank", "documentUrl": "https://page.example.com/"}, "https://page.example.com/"),
+        ({"initiator": "null"}, ""),
+        ({"originUrl": "file:///home/user/v.html", "documentUrl": "file:///home/user/v.html"}, ""),
+        ({"originUrl": "data:text/html,<video></video>"}, ""),
+        ({}, ""),
+    ],
+    ids=["chrome-initiator", "null-initiator-document", "null-initiator-origin-url", "about-blank-origin-url",
+         "null-initiator-only", "file-page", "data-page", "no-source"],
+)
+def test_request_source_skips_opaque_pages(extension_page, source, expected_referer):
+    streams = extension_page.evaluate("""async source => {
+        const tabId = window.__nextStreamTestTab = (window.__nextStreamTestTab || 100) + 1;
+        const url = "https://cdn.example.com/video/master.m3u8";
+        window.__requestListeners[0]({tabId, url, type: "media", ...source});
+        return await window.__getStreams(tabId);
+    }""", source)
+    assert len(streams) == 1
+    assert streams[0]["referer"] == expected_referer
+
+
 def test_event_during_restore_keeps_both_streams(fresh_worker):
     seed = {"tabStreams:7": [{"url": "https://cdn.example.com/a/master.m3u8", "type": "hls", "isMaster": True,
                               "filename": "master.m3u8", "referer": "", "headers": {}, "title": "", "timestamp": 1}]}
