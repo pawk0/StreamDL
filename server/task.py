@@ -46,7 +46,7 @@ def apply_worker_status(task: "DownloadTask", status: str, error_message: str | 
         if not task.pause_requested:
             task.status = status
     elif status == "pausing":
-        # A resume requested while the worker unwinds keeps "resuming"; the manager restarts it.
+        # A resume requested while the worker unwinds keeps "resuming"; the manager re-queues it.
         if task.status != "resuming":
             task.status = "pausing"
     else:

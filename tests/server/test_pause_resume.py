@@ -14,14 +14,17 @@ from server.utils import STAGING_DIR_NAME
 from tests.waiting import wait_until
 
 
-def test_pause_releases_slot_resume_bypasses_limits(manager, monkeypatch, client):
+def test_pause_releases_slot_resume_requeues_start_bypasses_limits(manager, monkeypatch, client):
     save_settings({"max_concurrent": 1, "max_concurrent_per_provider": 1})
     runs = []
+    finish = set()
 
     def execute(task, report_status, claim_name=None):
         runs.append(task.id)
-        while not task.pause_requested and not task.cancel_requested:
+        while not task.pause_requested and not task.cancel_requested and task.id not in finish:
             time.sleep(0.01)
+        if task.id in finish:
+            report_status(task, "completed", None)
 
     monkeypatch.setattr("server.downloader.execute_download", execute)
     first = manager.add_task("https://example.com/first.mp4", title="First")
@@ -34,18 +37,36 @@ def test_pause_releases_slot_resume_bypasses_limits(manager, monkeypatch, client
         assert first.id not in manager._active_threads
         assert first.id in manager._reserved_names
         assert third.status == "queued"
+
+        # Resume re-queues at the original position instead of exceeding the limit.
         assert manager.resume_task(first.id)
-        wait_until(lambda: runs.count(first.id) == 2)
-        assert first.status == "downloading"
-        assert second.status == "downloading"
-        assert third.status == "queued"
-        assert len(manager._active_threads) == 2
+        assert first.status == "queued"
         assert not manager.resume_task(first.id)
+        time.sleep(0.1)
+        assert runs.count(first.id) == 1
+        assert len(manager._active_threads) == 1
+
+        # Pausing and resuming a never-started task cannot jump the queue either.
         assert client.post(f"/api/pause/{third.id}").status_code == 200
         assert third.status == "paused"
         assert client.post(f"/api/resume/{third.id}").status_code == 200
+        assert third.status == "queued"
+        assert client.post(f"/api/start/{second.id}").status_code == 409
+
+        # The freed slot goes to the earliest queued task: the resumed one.
+        finish.add(second.id)
+        wait_until(lambda: runs.count(first.id) == 2)
+        assert first.status == "downloading"
+        assert third.status == "queued"
+
+        # Start now is the explicit bypass.
+        response = client.post(f"/api/start/{third.id}")
+        assert response.status_code == 200
+        assert response.json()["task"]["status"] == "downloading"
         wait_until(lambda: third.id in runs)
-        assert third.status == "downloading"
+        assert len(manager._active_threads) == 2
+        assert client.post(f"/api/start/{third.id}").status_code == 409
+        assert client.post("/api/start/missing").status_code == 409
     finally:
         for task in (first, second, third):
             manager.cancel_task(task.id)
