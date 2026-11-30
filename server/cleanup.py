@@ -8,9 +8,17 @@ from collections.abc import Iterable
 
 from server.config import load_settings
 from server.task import DownloadTask
-from server.utils import is_generic_title, sanitize_filename, staging_dir
+from server.utils import FORMAT_STREAM_SUFFIX, staging_dir, title_stem
 
 logger = logging.getLogger("video_dl.cleanup")
+
+# Extensions yt-dlp gives the separately downloaded format streams it later merges.
+_STREAM_EXTENSIONS = r"(?:mp4|m4a|webm|mkv|mp3|ogg|wav|aac|flv|ts)"
+
+
+def _is_format_stream_of(stem: str, filename: str) -> bool:
+    """Whether a lower-cased filename is a format stream of `stem` (stem.f137.mp4, stem.fhls-1.mp4.part)."""
+    return re.match(re.escape(stem) + FORMAT_STREAM_SUFFIX + r"\." + _STREAM_EXTENSIONS + r"(?:\.|$)", filename) is not None
 
 
 def _is_task_file(candidate_abs: str, targets: set) -> bool:
@@ -42,7 +50,7 @@ def _is_task_file(candidate_abs: str, targets: set) -> bool:
         if base_fn and cand_fn.startswith(base_fn + "."):
             if cand_fn.startswith(base_fn + ".temp.") or cand_fn == (base_fn + ".temp"):
                 return True
-            if re.search(r"^" + re.escape(base_fn) + r"\.f(\d+|ba|bv|hls|dash|audio|video|[0-9]+p)[a-zA-Z0-9_-]*\.(mp4|m4a|webm|mkv|mp3|ogg|wav|aac|flv|ts)(\.|$)", cand_fn):
+            if _is_format_stream_of(base_fn, cand_fn):
                 return True
 
     return False
@@ -164,7 +172,7 @@ def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> l
         return []
 
     target_filename = task.filename or (os.path.basename(task.filepath) if task.filepath else None)
-    clean_title = sanitize_filename(task.title) if (task.title and not is_generic_title(task.title)) else None
+    clean_title = title_stem(task.title)
     task_started_at = task.started_at or task.created_at
 
     # Build comprehensive target paths for this task
@@ -243,12 +251,9 @@ def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> l
             ct_lower = clean_title.lower()
             if fn_lower.startswith(ct_lower + "."):
                 is_temp_or_part = any(ext in fn_lower for ext in [".part", ".ytdl", ".temp"])
-                is_format_stream = bool(re.search(
-                    r"^" + re.escape(ct_lower) + r"\.f(\d+|ba|bv|hls|dash|audio|video|[0-9]+p)[a-zA-Z0-9_-]*\.(mp4|m4a|webm|mkv|mp3|ogg|wav|aac|flv|ts)(\.|$)",
-                    fn_lower
-                ))
+                is_format_stream = _is_format_stream_of(ct_lower, fn_lower)
                 is_title_temp_media = bool(re.search(
-                    r"^" + re.escape(ct_lower) + r"\.(mp4|m4a|webm|mkv|mp3|ogg|wav|aac|flv|ts)(\.(part|ytdl|temp))(-frag\d+\.part)?$",
+                    r"^" + re.escape(ct_lower) + r"\." + _STREAM_EXTENSIONS + r"(\.(part|ytdl|temp))(-frag\d+\.part)?$",
                     fn_lower
                 ))
                 if (

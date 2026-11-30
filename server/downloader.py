@@ -3,18 +3,27 @@ import os
 import threading
 import time
 import uuid
+from collections.abc import Mapping
+from typing import Any
 
 from server.cleanup import cleanup_task_files
 from server.config import load_settings, match_provider, resolve_provider_limit
 from server.diagnostics import redact_url
 from server.engine import execute_download
-from server.task import FINAL_STATUSES, DownloadTask, apply_worker_status
+from server.task import (
+    FINAL_STATUSES,
+    LIVE_STATUSES,
+    UNSUCCESSFUL_STATUSES,
+    DownloadTask,
+    apply_worker_status,
+)
 from server.utils import (
+    get_header,
     get_unique_base,
-    is_generic_title,
     normalize_url,
     sanitize_filename,
     staging_dir,
+    title_stem,
 )
 
 logger = logging.getLogger("video_dl.downloader")
@@ -24,9 +33,11 @@ class DuplicateTaskError(ValueError):
     """Raised when an identical task (same sanitized title and URL) is already queued or downloading."""
 
 
+def _title_key(title: str | None) -> str | None:
+    """Case-insensitive identity of a task's output name; None for a placeholder title."""
+    stem = title_stem(title)
+    return stem.lower() if stem else None
 
-# Tasks that still own (or will own) a worker, a queue slot or a reserved filename.
-LIVE_STATUSES = frozenset({"queued", "downloading", "processing", "pausing", "paused", "resuming"})
 
 # How long cancel_task waits for an active worker to unwind and clean up before returning.
 CANCEL_WAIT_SECONDS = 1.5
@@ -78,7 +89,7 @@ class DownloadManager:
             self._wake.set()
             for task in self.tasks.values():
                 task.resume_requested = False
-                if task.status in {"queued", "downloading", "processing", "resuming", "pausing"}:
+                if task.status in LIVE_STATUSES - {"paused"}:
                     task.pause_requested = True
                     task.status = "pausing" if task.id in self._active_threads else "paused"
             threads = list(self._active_threads.values())
@@ -92,33 +103,18 @@ class DownloadManager:
     def _raise_if_duplicate_locked(self, url: str, title: str | None, exclude_id: str | None = None) -> None:
         """Reject a task whose sanitized title and URL match a live task (call under the lock)."""
         norm_url = normalize_url(url)
-        clean_title = sanitize_filename(title) if title else None
-        clean_title_lower = (
-            clean_title.lower()
-            if clean_title and not is_generic_title(clean_title)
-            else None
-        )
+        key = _title_key(title)
         for existing in self.tasks.values():
             if existing.id == exclude_id or existing.status not in LIVE_STATUSES:
                 continue
-            ex_clean = sanitize_filename(existing.title) if existing.title else None
-            ex_sanitized = (
-                ex_clean.lower()
-                if ex_clean and not is_generic_title(ex_clean)
-                else None
-            )
-            ex_url = normalize_url(existing.url)
-
-            # Same sanitized name + same url -> reject
-            if clean_title_lower and ex_sanitized and clean_title_lower == ex_sanitized:
-                if norm_url == ex_url:
-                    raise DuplicateTaskError(
-                        f"Task with name '{title}' and URL '{url}' is already queued or downloading"
-                    )
-            elif not clean_title_lower and not ex_sanitized and norm_url == ex_url:
+            # Same URL and the same output name, or both without a usable title.
+            if _title_key(existing.title) != key or normalize_url(existing.url) != norm_url:
+                continue
+            if key:
                 raise DuplicateTaskError(
-                    f"Task for '{url}' is already queued or downloading"
+                    f"Task with name '{title}' and URL '{url}' is already queued or downloading"
                 )
+            raise DuplicateTaskError(f"Task for '{url}' is already queued or downloading")
 
     def add_task(
         self,
@@ -131,16 +127,13 @@ class DownloadManager:
         provider_name: str | None = None,
         provider_limit: int | None = None,
     ) -> DownloadTask:
-        clean_title = sanitize_filename(title) if title else None
-        has_title = bool(clean_title and not is_generic_title(clean_title))
-
         task_id = str(uuid.uuid4())[:8]
 
         with self._lock:
             # Prune reservations for tasks that failed or were cancelled
             dead_ids = [
                 tid for tid, t in self.tasks.items()
-                if t.status in ["failed", "cancelled"] and tid in self._reserved_names
+                if t.status in UNSUCCESSFUL_STATUSES and tid in self._reserved_names
             ]
             for tid in dead_ids:
                 del self._reserved_names[tid]
@@ -149,9 +142,8 @@ class DownloadManager:
 
             # Compute unique title and register reservation under lock
             final_title = title
-            if has_title and title:
-                settings = load_settings()
-                download_dir = str(settings.get("download_dir", ""))
+            if title and title_stem(title):
+                download_dir = load_settings()["download_dir"]
                 reserved_set = set(self._reserved_names.values())
                 final_title = get_unique_base(download_dir, title, reserved_names=reserved_set)
                 self._reserved_names[task_id] = sanitize_filename(final_title).lower()
@@ -181,9 +173,7 @@ class DownloadManager:
                 return False
             task.pause_requested = True
             task.status = "pausing" if task_id in self._active_threads else "paused"
-            task.speed = "0 B/s"
-            task.speed_raw = 0
-            task.eta = "--:--"
+            task.reset_transfer_stats()
             return True
 
     def resume_task(self, task_id: str) -> bool:
@@ -191,7 +181,7 @@ class DownloadManager:
             task = self.tasks.get(task_id)
             if self._stop_dispatcher or not task or not task.pause_requested or task.resume_requested or task.cancel_requested:
                 return False
-            if task.status in {"completed", "failed", "cancelled"}:
+            if task.status in FINAL_STATUSES:
                 return False
             thread = self._active_threads.get(task_id)
             if thread and thread.is_alive():
@@ -219,8 +209,8 @@ class DownloadManager:
                 return False
             self._raise_if_duplicate_locked(task.url, task.title, exclude_id=task_id)
 
-            clean_title = sanitize_filename(task.title) if task.title else None
-            if clean_title and not is_generic_title(clean_title):
+            clean_title = title_stem(task.title)
+            if clean_title:
                 reserved = clean_title.lower()
                 if any(
                     name == reserved and tid != task_id and tid in self.tasks
@@ -238,9 +228,7 @@ class DownloadManager:
             task.pause_requested = False
             task.resume_requested = False
             task.progress = 0.0
-            task.speed = "0 B/s"
-            task.speed_raw = 0
-            task.eta = "--:--"
+            task.reset_transfer_stats()
             task.started_at = None
             task.completed_at = None
             task.file_size = None
@@ -299,11 +287,8 @@ class DownloadManager:
         """
         if self._active_threads:
             return
-        download_dir = load_settings().get("download_dir")
-        if not download_dir:
-            return
         try:
-            os.rmdir(staging_dir(str(download_dir)))
+            os.rmdir(staging_dir(load_settings()["download_dir"]))
         except OSError:
             pass  # Missing, or still holds partial files that a resume or retry needs.
 
@@ -318,7 +303,7 @@ class DownloadManager:
         self._reserved_names.pop(task_id, None)
         if task_id in self.task_order:
             self.task_order.remove(task_id)
-        if task.status not in {"cancelled", "failed"}:
+        if task.status not in UNSUCCESSFUL_STATUSES:
             return None
         if task_id in self._active_threads:
             self._cleanup_on_exit.add(task_id)
@@ -329,7 +314,7 @@ class DownloadManager:
         """Remove one finished task using the same cleanup rules as bulk clearing."""
         with self._lock:
             task = self.tasks.get(task_id)
-            if not task or task.status not in {"completed", "failed", "cancelled"}:
+            if not task or task.status not in FINAL_STATUSES:
                 return False
             to_clean = self._remove_finished_task_locked(task_id)
         if to_clean:
@@ -341,7 +326,7 @@ class DownloadManager:
         with self._lock:
             to_remove = [
                 tid for tid, t in self.tasks.items()
-                if t.status in ["completed", "failed", "cancelled"]
+                if t.status in FINAL_STATUSES
             ]
             removed = [self._remove_finished_task_locked(tid) for tid in to_remove]
         for task in removed:
@@ -359,7 +344,7 @@ class DownloadManager:
             task = self.tasks.get(task_id)
             return task.to_dict() if task else None
 
-    def rematch_providers(self, settings: dict | None = None):
+    def rematch_providers(self, settings: Mapping[str, Any] | None = None):
         """
         Re-evaluates and updates provider assignments (provider_id, provider_name,
         and provider_limit) for all active and queued tasks in-memory.
@@ -373,8 +358,7 @@ class DownloadManager:
             settings = load_settings()
         with self._lock:
             for task in self.tasks.values():
-                referer = task.headers.get("Referer") or task.headers.get("referer")
-                pid, pname, plimit = match_provider(task.url, referer, settings)
+                pid, pname, plimit = match_provider(task.url, get_header(task.headers, "Referer"), settings)
                 task.provider_id = pid
                 task.provider_name = pname
                 task.provider_limit = plimit
@@ -388,7 +372,7 @@ class DownloadManager:
             if self._stop_dispatcher:
                 break
             settings = load_settings()
-            max_concurrent = settings.get("max_concurrent", 3)
+            max_concurrent = settings["max_concurrent"]
 
             with self._lock:
                 if self._stop_dispatcher:
@@ -464,7 +448,7 @@ class DownloadManager:
             task.status = "failed"
             task.error_message = task.error_message or "Download worker exited unexpectedly."
             task.completed_at = time.time()
-        if task.status in {"failed", "cancelled"}:
+        if task.status in UNSUCCESSFUL_STATUSES:
             self._reserved_names.pop(task.id, None)
         return needs_cleanup
 

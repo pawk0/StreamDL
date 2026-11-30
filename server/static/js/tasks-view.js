@@ -1,5 +1,10 @@
 import { escapeHtml, sanitizeMediaUrl } from './ui.js';
 
+// Mirror ACTIVE_STATUSES, LIVE_STATUSES and FINAL_STATUSES in server/task.py.
+const ACTIVE_STATUSES = ['downloading', 'processing', 'pausing', 'resuming'];
+const LIVE_STATUSES = ['queued', 'paused', ...ACTIVE_STATUSES];
+const FINAL_STATUSES = ['completed', 'failed', 'cancelled'];
+
 // Owns task rendering, filtering, and DOM reconciliation.
 export function createTasksView() {
   // DOM Elements
@@ -37,7 +42,7 @@ export function createTasksView() {
     let failedTasks = 0;
 
     tasks.forEach(t => {
-      if (['downloading', 'processing', 'pausing', 'resuming'].includes(t.status)) {
+      if (ACTIVE_STATUSES.includes(t.status)) {
         activeTasks++;
         totalSpeedRaw += (t.speed_raw || 0);
       } else if (t.status === 'queued') {
@@ -63,13 +68,13 @@ export function createTasksView() {
 
     // Tab counts
     countAll.textContent = tasks.length;
-    countActive.textContent = activeTasks + queuedTasks + tasks.filter(t => t.status === 'paused').length;
+    countActive.textContent = tasks.filter(t => LIVE_STATUSES.includes(t.status)).length;
     countCompleted.textContent = completedTasks;
     countFailed.textContent = failedTasks;
 
     // Filter tasks
     const filteredTasks = tasks.filter(t => {
-      if (currentFilter === 'active') return ['downloading', 'processing', 'pausing', 'resuming'].includes(t.status) || t.status === 'queued' || t.status === 'paused';
+      if (currentFilter === 'active') return LIVE_STATUSES.includes(t.status);
       if (currentFilter === 'completed') return t.status === 'completed';
       if (currentFilter === 'failed') return t.status === 'failed';
       return true;
@@ -200,7 +205,7 @@ export function createTasksView() {
 
       // Action buttons
       let actionButtons = '';
-      if (['downloading', 'queued', 'processing', 'pausing', 'paused', 'resuming'].includes(task.status)) {
+      if (LIVE_STATUSES.includes(task.status)) {
         actionButtons = `
           <button class="btn btn-danger btn-sm btn-cancel" data-id="${escapeHtml(task.id)}" title="Cancel download" aria-label="Cancel download">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
@@ -226,7 +231,7 @@ export function createTasksView() {
         actionButtons += `<button class="btn btn-secondary btn-sm btn-retry" data-id="${escapeHtml(task.id)}" title="Retry download" aria-label="Retry download">Retry</button>`;
       }
 
-      if (['completed', 'failed', 'cancelled'].includes(task.status)) {
+      if (FINAL_STATUSES.includes(task.status)) {
         actionButtons += `<button class="btn btn-ghost btn-sm btn-clear-task" data-id="${escapeHtml(task.id)}" title="Clear task from list" aria-label="Clear task">Clear</button>`;
       }
 

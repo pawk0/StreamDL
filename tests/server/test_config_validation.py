@@ -50,7 +50,7 @@ def with_download_dir(isolated_env, **fields) -> dict:
 )
 def test_load_repairs_hand_edited_values(isolated_env, key, raw, expected):
     write_settings(isolated_env, with_download_dir(isolated_env, **{key: raw}))
-    assert load_settings()[key] == expected
+    assert dict(load_settings())[key] == expected
 
 
 @pytest.mark.parametrize("download_dir", ["", "   ", 42, None])
@@ -177,8 +177,8 @@ def test_dispatcher_applies_global_default_to_provider_without_limit(manager):
     [{"default_quality": "4k"}, {"default_format": "exe"}, {"max_concurrent": True}],
 )
 def test_save_skips_invalid_direct_values(isolated_env, patch):
-    before = load_settings()
-    after = save_settings(patch)
+    before = dict(load_settings())
+    after = dict(save_settings(patch))
     key = next(iter(patch))
     assert after[key] == before[key]
 

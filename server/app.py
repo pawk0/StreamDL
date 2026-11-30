@@ -2,6 +2,7 @@ import logging
 import os
 import subprocess
 import sys
+from collections import Counter
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
@@ -21,6 +22,7 @@ from server.config import (
     ALLOWED_HOSTS,
     DEFAULT_ALLOWED_ORIGIN_PATTERNS,
     SERVER_PORT,
+    Settings,
     SettingsSaveError,
     load_settings,
     min_free_space_bytes,
@@ -38,6 +40,8 @@ from server.models import (
     SettingsPatch,
     StatusResponse,
 )
+from server.task import ACTIVE_STATUSES
+from server.utils import get_header
 from server.version import APP_VERSION
 
 router = APIRouter()
@@ -121,27 +125,13 @@ def index(request: Request):
 
 @router.get("/api/status", response_model=StatusResponse)
 def get_status(manager: Manager):
-    settings = load_settings()
     tasks = manager.get_all_tasks()
-    active = sum(
-        1
-        for t in tasks
-        if t["status"] in ["downloading", "processing", "pausing", "resuming"]
-    )
-    queued = sum(1 for t in tasks if t["status"] == "queued")
-    completed = sum(1 for t in tasks if t["status"] == "completed")
-
     return {
         "status": "online",
         "version": APP_VERSION,
-        "active_count": active,
-        "queued_count": queued,
-        "completed_count": completed,
+        **queue_summary(load_settings(), tasks),
+        "completed_count": sum(t["status"] == "completed" for t in tasks),
         "total_tasks": len(tasks),
-        "max_concurrent": settings.get("max_concurrent", 3),
-        "max_concurrent_per_provider": settings.get("max_concurrent_per_provider", 1),
-        "download_dir": settings.get("download_dir"),
-        "disk": download_disk_summary(settings),
     }
 
 
@@ -159,9 +149,7 @@ def get_status(manager: Manager):
 )
 def queue_download(body: DownloadRequest, manager: Manager):
     headers = dict(body.headers or {})
-    if body.referer and not any(
-        key.lower() == "referer" and value for key, value in headers.items()
-    ):
+    if body.referer and not get_header(headers, "Referer"):
         headers["Referer"] = body.referer
     settings = load_settings()
     try:
@@ -485,32 +473,28 @@ def create_app(manager: DownloadManager | None = None) -> FastAPI:
     return application
 
 
-def download_disk_summary(settings: dict) -> dict | None:
-    download_dir = settings.get("download_dir")
-    if not isinstance(download_dir, str) or not download_dir:
-        return None
-    return disk_summary(download_dir, min_free_space_bytes(settings))
+def download_disk_summary(settings: Settings) -> dict | None:
+    return disk_summary(settings["download_dir"], min_free_space_bytes(settings))
+
+
+def queue_summary(settings: Settings, tasks: list[dict]) -> dict:
+    """Counters, limits and free space shared by /api/status and the queue snapshot."""
+    statuses = Counter(t["status"] for t in tasks)
+    return {
+        "active_count": sum(statuses[s] for s in ACTIVE_STATUSES),
+        "queued_count": statuses["queued"],
+        "max_concurrent": settings["max_concurrent"],
+        "max_concurrent_per_provider": settings["max_concurrent_per_provider"],
+        "download_dir": settings["download_dir"],
+        "disk": download_disk_summary(settings),
+    }
 
 
 def get_queue_for_manager(manager: DownloadManager) -> dict:
     settings = load_settings()
     tasks = manager.get_all_tasks()
     return QueueResponse.model_validate(
-        {
-            "tasks": tasks,
-            "active_count": sum(
-                t["status"] in {"downloading", "processing", "pausing", "resuming"}
-                for t in tasks
-            ),
-            "queued_count": sum(t["status"] == "queued" for t in tasks),
-            "max_concurrent": settings.get("max_concurrent", 3),
-            "max_concurrent_per_provider": settings.get(
-                "max_concurrent_per_provider", 1
-            ),
-            "providers": settings.get("providers", []),
-            "download_dir": settings.get("download_dir"),
-            "disk": download_disk_summary(settings),
-        }
+        {"tasks": tasks, "providers": settings["providers"], **queue_summary(settings, tasks)}
     ).model_dump()
 
 

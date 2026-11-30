@@ -16,7 +16,12 @@ from server.config import (
 from server.engine import build_ydl_options, execute_download
 from server.resolvers import open_url_with_tls_policy, resolve_doodstream
 from server.task import DownloadTask
-from server.utils import is_domain_or_subdomain, is_tls_cert_error, site_label
+from server.utils import (
+    is_domain_or_subdomain,
+    is_tls_cert_error,
+    registrable_domain,
+    site_label,
+)
 
 # =========================================================================
 # 1. Exact Suffix Hostname Matching Tests
@@ -71,6 +76,23 @@ def test_is_domain_or_subdomain(hostname, domain, expected):
 ])
 def test_site_label(hostname, expected):
     assert site_label(hostname) == expected
+
+
+@pytest.mark.parametrize("hostname, expected", [
+    ("cdn.example.com", "example.com"),
+    ("example.com", "example.com"),
+    ("www.example.co.uk", "example.co.uk"),
+    ("a.b.example.com.au", "example.com.au"),
+    ("DOOD.TO.", "dood.to"),
+    ("co.uk", "co.uk"),
+    ("localhost", "localhost"),
+    ("192.168.1.100", "192.168.1.100"),
+    ("::1", "::1"),
+    ("", ""),
+    (None, ""),
+])
+def test_registrable_domain(hostname, expected):
+    assert registrable_domain(hostname) == expected
 
 
 def test_match_provider_exact_suffix_not_substring():

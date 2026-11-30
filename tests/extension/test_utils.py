@@ -353,6 +353,27 @@ def test_detect_provider_matches_server(browser_page, url: str, referer: str):
 
 
 @pytest.mark.parametrize(
+    "url",
+    [
+        "https://cdn.sub.unknownsite.org/stream.m3u8",
+        "https://media.bbc.co.uk/a.m3u8",
+        "https://CDN.Example.COM./v.mp4",
+        "http://127.0.0.1:8000/video.mp4",
+        "http://[::1]:8000/video.mp4",
+        "http://localhost:7000/video.mp4",
+    ],
+)
+def test_detect_provider_fallback_matches_server(browser_page, url: str):
+    """Hosts no provider matches get the same site grouping in the popup as on the server."""
+    _, name, _ = match_provider(url, settings={"providers": []})
+    res = browser_page.evaluate(
+        """([url]) => StreamDLUtils.detectProvider(url, '', [])""",
+        [url],
+    )
+    assert res == name
+
+
+@pytest.mark.parametrize(
     ("pattern", "url", "expected"),
     [
         ("*dood.to*", "https://dood.to/e/abc", True),

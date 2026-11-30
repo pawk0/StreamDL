@@ -8,7 +8,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from server.config import (
@@ -20,6 +20,7 @@ from server.config import (
 from server.diagnostics import redact_url
 from server.utils import (
     FALLBACK_USER_AGENT,
+    get_header,
     is_domain_or_subdomain,
     is_tls_cert_error,
     is_valid_http_url,
@@ -48,8 +49,7 @@ def open_url_with_tls_policy(
     Never monkeypatches process-wide SSL contexts.
     """
     if tls_mode is None:
-        settings = load_settings()
-        tls_mode = str(settings.get("tls_mode", "auto")).lower()
+        tls_mode = load_settings()["tls_mode"]
 
     def _safe_urlopen(r: urllib.request.Request, to: int, ctx: ssl.SSLContext | None) -> Any:
         try:
@@ -84,7 +84,7 @@ def open_url_with_tls_policy(
         raise
 
 
-def is_doodstream_url(url: str | None, settings: dict | None = None) -> bool:
+def is_doodstream_url(url: str | None, settings: Mapping[str, Any] | None = None) -> bool:
     """
     Checks whether the URL is on a Doodstream host: a built-in Doodstream domain, or a
     mirror the user added to the "doodstream" provider in Settings. The built-in list
@@ -102,7 +102,7 @@ def is_doodstream_url(url: str | None, settings: dict | None = None) -> bool:
     return provider_id == "doodstream"
 
 
-def is_doodstream_embed_url(url: str | None, settings: dict | None = None) -> bool:
+def is_doodstream_embed_url(url: str | None, settings: Mapping[str, Any] | None = None) -> bool:
     """
     Checks whether a URL is a Doodstream page/embed URL requiring stream resolution.
     Direct stream URLs (containing /pass_md5/ or query parameters) do not require resolution.
@@ -134,13 +134,7 @@ def resolve_doodstream(
         domain = parsed_embed.netloc
         base_domain = f"{scheme}://{domain}"
 
-        # Extract or default User-Agent with case-insensitivity
-        user_agent = DEFAULT_RESOLVER_USER_AGENT
-        if custom_headers:
-            for k, v in custom_headers.items():
-                if k.lower() == "user-agent" and v:
-                    user_agent = v
-                    break
+        user_agent = get_header(custom_headers, "User-Agent") or DEFAULT_RESOLVER_USER_AGENT
 
         headers: dict[str, str] = {
             "User-Agent": user_agent,

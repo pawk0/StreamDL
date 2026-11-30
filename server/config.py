@@ -5,14 +5,43 @@ import os
 import re
 import threading
 import urllib.parse
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any, TypedDict
 
-from server.utils import is_domain_or_subdomain, site_label
+from server.utils import is_domain_or_subdomain, registrable_domain, site_label
 
 logger = logging.getLogger("video_dl.config")
 
+
+class ProviderConfig(TypedDict):
+    """A provider entry in settings.json, as normalize_providers() leaves it."""
+
+    id: str
+    name: str
+    patterns: list[str]
+    # Simultaneous downloads; None inherits max_concurrent_per_provider.
+    max_concurrent: int | None
+    # Parallel fragment requests; None inherits concurrent_fragment_downloads.
+    max_fragments: int | None
+
+
+class Settings(TypedDict):
+    """The validated settings load_settings() and save_settings() return."""
+
+    download_dir: str
+    max_concurrent: int
+    max_concurrent_per_provider: int
+    providers: list[ProviderConfig]
+    default_quality: str
+    default_format: str
+    tls_mode: str
+    concurrent_fragment_downloads: int
+    min_free_space_mb: int
+
+
 _settings_lock = threading.RLock()
-_cached_settings: dict | None = None
+_cached_settings: Settings | None = None
 _cached_path: Path | None = None
 _cached_mtime: float | None = None
 
@@ -70,12 +99,13 @@ DOODSTREAM_DOMAINS: tuple[str, ...] = (
 # Default patterns name exact domains (each also matches its subdomains). Wildcards without
 # a dot, such as *dood*, would also match unrelated sites whose name starts with that word,
 # and matched hosts get the auto-mode TLS fallback, so add new mirror domains explicitly.
-DEFAULT_PROVIDERS: list[dict] = [
+DEFAULT_PROVIDERS: list[ProviderConfig] = [
     {
         "id": "doodstream",
         "name": "Doodstream",
         "patterns": [f"*{d}*" for d in DOODSTREAM_DOMAINS],
-        "max_concurrent": 1
+        "max_concurrent": 1,
+        "max_fragments": None,
     }
 ]
 
@@ -98,10 +128,6 @@ VALID_TLS_MODES: tuple[str, ...] = ("auto", "strict", "permissive")
 # Must match the Quality and MediaFormat literals in server/models.py.
 VALID_QUALITIES: tuple[str, ...] = ("best", "1080p", "720p", "480p", "audio")
 VALID_FORMATS: tuple[str, ...] = ("mp4", "mkv", "mp3")
-_CHOICE_SETTINGS: dict[str, tuple[str, ...]] = {
-    "default_quality": VALID_QUALITIES,
-    "default_format": VALID_FORMATS,
-}
 
 # Bounds for the global and per-provider download slot limits.
 MIN_CONCURRENT = 1
@@ -164,9 +190,9 @@ def clamp_min_free_space_mb(value: object) -> int:
     return max(MIN_FREE_SPACE_MB, min(MAX_FREE_SPACE_MB, mb))
 
 
-def min_free_space_bytes(settings: dict) -> int:
+def min_free_space_bytes(settings: Settings) -> int:
     """The configured free-space reserve in bytes."""
-    return clamp_min_free_space_mb(settings.get("min_free_space_mb")) * 1024 * 1024
+    return settings["min_free_space_mb"] * 1024 * 1024
 
 
 def clamp_provider_fragments(value: object) -> int | None:
@@ -192,33 +218,35 @@ def _provider_id(raw_id: object, name: str) -> str:
     return pid or re.sub(r'[^a-zA-Z0-9_-]', '', name.lower())
 
 
-def _normalize_loaded_providers(providers: list) -> list[dict]:
-    """Repair hand-edited provider entries so matching and the dispatcher can rely on their shape.
+def _normalize_provider(raw: object) -> ProviderConfig | None:
+    """A provider entry in its stored shape, or None when it has no usable name."""
+    if not isinstance(raw, dict):
+        logger.warning(f"Ignoring provider entry that is not an object: {raw!r}")
+        return None
+    name = raw.get("name")
+    if not isinstance(name, str) or not name.strip():
+        logger.warning(f"Ignoring provider entry without a name: {raw!r}")
+        return None
+    name = name.strip()
+    return {
+        "id": _provider_id(raw.get("id"), name),
+        "name": name,
+        "patterns": _provider_patterns(raw.get("patterns")),
+        "max_concurrent": clamp_provider_concurrency(raw.get("max_concurrent")),
+        "max_fragments": clamp_provider_fragments(raw.get("max_fragments")),
+    }
 
-    Entries without a usable name are dropped, like save_settings does.
+
+def normalize_providers(providers: list) -> list[ProviderConfig]:
+    """Repair provider entries from a hand-edited settings.json or a settings update.
+
+    Matching and the dispatcher rely on this shape. Entries without a usable name are dropped.
     """
-    cleaned: list[dict] = []
-    for p in providers:
-        if not isinstance(p, dict):
-            logger.warning(f"Ignoring provider entry that is not an object: {p!r}")
-            continue
-        name = p.get("name")
-        if not isinstance(name, str) or not name.strip():
-            logger.warning(f"Ignoring provider entry without a name: {p!r}")
-            continue
-        entry = dict(p)
-        entry["name"] = name.strip()
-        entry["id"] = _provider_id(p.get("id"), entry["name"])
-        entry["patterns"] = _provider_patterns(p.get("patterns"))
-        if "max_concurrent" in entry:
-            entry["max_concurrent"] = clamp_provider_concurrency(entry["max_concurrent"])
-        if "max_fragments" in entry:
-            entry["max_fragments"] = clamp_provider_fragments(entry["max_fragments"])
-        cleaned.append(entry)
-    return cleaned
+    return [p for p in map(_normalize_provider, providers) if p is not None]
 
 
-def resolve_fragment_limit(settings: dict, provider_id: str | None) -> int:
+# Provider lookups read only the keys they need, so they also take a partial settings mapping.
+def resolve_fragment_limit(settings: Mapping[str, Any], provider_id: str | None) -> int:
     """Parallel fragment requests for a provider: its `max_fragments`, else the global setting."""
     providers = settings.get("providers")
     if provider_id and isinstance(providers, list):
@@ -231,7 +259,7 @@ def resolve_fragment_limit(settings: dict, provider_id: str | None) -> int:
     return clamp_concurrent_fragments(settings.get("concurrent_fragment_downloads"))
 
 
-DEFAULT_SETTINGS = {
+DEFAULT_SETTINGS: Settings = {
     "download_dir": DEFAULT_DOWNLOAD_DIR,
     "max_concurrent": DEFAULT_MAX_CONCURRENT,
     "max_concurrent_per_provider": DEFAULT_MAX_CONCURRENT_PER_PROVIDER,
@@ -244,15 +272,45 @@ DEFAULT_SETTINGS = {
 }
 
 
-# Keys older versions saved that no longer have any effect; dropped on load so the
-# next save removes them from settings.json.
-_OBSOLETE_KEYS: tuple[str, ...] = (
-    "allowed_origins",  # CORS origins are fixed (DEFAULT_ALLOWED_ORIGIN_PATTERNS)
-    "port",  # the server always listens on SERVER_PORT
-)
+def _choice(value: object, choices: tuple[str, ...], default: str) -> str:
+    return value if isinstance(value, str) and value in choices else default
 
 
-def load_settings(force_reload: bool = False) -> dict:
+def _settings_from_stored(stored: Mapping[str, Any]) -> Settings:
+    """Settings from a parsed settings.json, repairing values the API would have rejected.
+
+    settings.json can be edited by hand, so a bad value falls back to its default instead of
+    crashing the dispatcher or the settings endpoints. Keys Settings does not define (such
+    as the obsolete "port" and "allowed_origins") are dropped, so the next save removes them.
+    """
+    download_dir = stored.get("download_dir")
+    if not isinstance(download_dir, str) or not download_dir.strip():
+        download_dir = DEFAULT_DOWNLOAD_DIR
+
+    providers = stored.get("providers", DEFAULT_PROVIDERS)
+    # A missing or malformed list gets the defaults; an explicitly empty list stays empty.
+    if not isinstance(providers, list):
+        providers = DEFAULT_PROVIDERS
+
+    # Older versions stored a tls_verify boolean instead of tls_mode.
+    legacy_tls_mode = "permissive" if stored.get("tls_verify") is False else "auto"
+
+    return {
+        "download_dir": download_dir,
+        "max_concurrent": clamp_concurrency(stored.get("max_concurrent"), DEFAULT_MAX_CONCURRENT),
+        "max_concurrent_per_provider": clamp_concurrency(
+            stored.get("max_concurrent_per_provider"), DEFAULT_MAX_CONCURRENT_PER_PROVIDER
+        ),
+        "providers": normalize_providers(providers),
+        "default_quality": _choice(stored.get("default_quality"), VALID_QUALITIES, DEFAULT_SETTINGS["default_quality"]),
+        "default_format": _choice(stored.get("default_format"), VALID_FORMATS, DEFAULT_SETTINGS["default_format"]),
+        "tls_mode": _choice(stored.get("tls_mode"), VALID_TLS_MODES, legacy_tls_mode),
+        "concurrent_fragment_downloads": clamp_concurrent_fragments(stored.get("concurrent_fragment_downloads")),
+        "min_free_space_mb": clamp_min_free_space_mb(stored.get("min_free_space_mb")),
+    }
+
+
+def load_settings(force_reload: bool = False) -> Settings:
     global _cached_settings, _cached_path, _cached_mtime
     with _settings_lock:
         settings_file = get_settings_file()
@@ -273,40 +331,19 @@ def load_settings(force_reload: bool = False) -> dict:
         ):
             return copy.deepcopy(_cached_settings)
 
-        settings = dict(DEFAULT_SETTINGS)
-        # Deep copy default providers
-        settings["providers"] = [dict(p) for p in DEFAULT_PROVIDERS]
-
+        stored: dict[str, Any] = {}
         if file_exists:
             try:
                 with open(settings_file, "r", encoding="utf-8") as f:
                     data = json.load(f)
                 if isinstance(data, dict):
-                    settings.update(data)
+                    stored = data
                 else:
                     logger.error(f"Error loading settings: {settings_file} must contain a JSON object")
             except (OSError, json.JSONDecodeError) as e:
                 logger.error(f"Error loading settings: {e}")
 
-        # settings.json can be edited by hand, so repair values the API would have rejected
-        # instead of letting them crash the dispatcher or the settings endpoints.
-        settings["max_concurrent"] = clamp_concurrency(settings.get("max_concurrent"), DEFAULT_MAX_CONCURRENT)
-        settings["max_concurrent_per_provider"] = clamp_concurrency(
-            settings.get("max_concurrent_per_provider"), DEFAULT_MAX_CONCURRENT_PER_PROVIDER
-        )
-        for key, choices in _CHOICE_SETTINGS.items():
-            if settings.get(key) not in choices:
-                settings[key] = DEFAULT_SETTINGS[key]
-        if not isinstance(settings.get("download_dir"), str) or not settings["download_dir"].strip():
-            settings["download_dir"] = DEFAULT_DOWNLOAD_DIR
-
-        # Ensure providers list exists and is well-formed (preserves explicitly configured empty list)
-        if settings.get("providers") is None or not isinstance(settings.get("providers"), list):
-            settings["providers"] = [dict(p) for p in DEFAULT_PROVIDERS]
-        else:
-            settings["providers"] = _normalize_loaded_providers(settings["providers"])
-        for key in _OBSOLETE_KEYS:
-            settings.pop(key, None)
+        settings = _settings_from_stored(stored)
 
         # Ensure download directory exists
         download_dir = settings["download_dir"]
@@ -315,20 +352,6 @@ def load_settings(force_reload: bool = False) -> dict:
         except OSError as e:
             logger.warning(f"Could not create download directory {download_dir}: {e}")
 
-        # Validate tls_mode
-        raw_tls_mode = settings.get("tls_mode")
-        if raw_tls_mode not in VALID_TLS_MODES:
-            raw_tls_verify = settings.get("tls_verify")
-            if isinstance(raw_tls_verify, bool):
-                settings["tls_mode"] = "auto" if raw_tls_verify else "permissive"
-            else:
-                settings["tls_mode"] = "auto"
-
-        settings["concurrent_fragment_downloads"] = clamp_concurrent_fragments(
-            settings.get("concurrent_fragment_downloads")
-        )
-        settings["min_free_space_mb"] = clamp_min_free_space_mb(settings.get("min_free_space_mb"))
-
         _cached_settings = copy.deepcopy(settings)
         _cached_path = settings_file
         _cached_mtime = file_mtime
@@ -336,28 +359,31 @@ def load_settings(force_reload: bool = False) -> dict:
         return copy.deepcopy(settings)
 
 
-def save_settings(new_settings: dict) -> dict:
+def save_settings(new_settings: Mapping[str, Any]) -> Settings:
+    """Apply a partial update and write it; invalid values keep the current setting."""
     global _cached_settings, _cached_path, _cached_mtime
     with _settings_lock:
         settings = load_settings()
-        for k in ["download_dir", "max_concurrent", "max_concurrent_per_provider", "default_quality", "default_format"]:
-            if k in new_settings:
-                val = new_settings[k]
-                if k in ["max_concurrent", "max_concurrent_per_provider"]:
-                    if _coerce_int(val) is None:
-                        continue
-                    val = clamp_concurrency(val, MIN_CONCURRENT)
-                elif k in _CHOICE_SETTINGS and val not in _CHOICE_SETTINGS[k]:
-                    continue
-                elif k == "download_dir":
-                    val = str(val).strip()
-                    if not val:
-                        continue
-                    try:
-                        os.makedirs(val, exist_ok=True)
-                    except OSError as e:
-                        logger.warning(f"Could not create download directory {val}: {e}")
-                settings[k] = val
+        if "download_dir" in new_settings:
+            folder = str(new_settings["download_dir"]).strip()
+            if folder:
+                try:
+                    os.makedirs(folder, exist_ok=True)
+                except OSError as e:
+                    logger.warning(f"Could not create download directory {folder}: {e}")
+                settings["download_dir"] = folder
+        if _coerce_int(new_settings.get("max_concurrent")) is not None:
+            settings["max_concurrent"] = clamp_concurrency(new_settings["max_concurrent"], MIN_CONCURRENT)
+        if _coerce_int(new_settings.get("max_concurrent_per_provider")) is not None:
+            settings["max_concurrent_per_provider"] = clamp_concurrency(
+                new_settings["max_concurrent_per_provider"], MIN_CONCURRENT
+            )
+        settings["default_quality"] = _choice(
+            new_settings.get("default_quality"), VALID_QUALITIES, settings["default_quality"]
+        )
+        settings["default_format"] = _choice(
+            new_settings.get("default_format"), VALID_FORMATS, settings["default_format"]
+        )
 
         if "tls_mode" in new_settings:
             mode_val = str(new_settings["tls_mode"]).strip().lower()
@@ -378,26 +404,9 @@ def save_settings(new_settings: dict) -> dict:
         if "min_free_space_mb" in new_settings:
             settings["min_free_space_mb"] = clamp_min_free_space_mb(new_settings["min_free_space_mb"])
 
-        if "providers" in new_settings and isinstance(new_settings["providers"], list):
-            cleaned_providers = []
-            for p in new_settings["providers"]:
-                if not isinstance(p, dict):
-                    continue
-                name = str(p.get("name", "")).strip()
-                if not name:
-                    continue
-                pid = _provider_id(p.get("id"), name)
-                patterns = _provider_patterns(p.get("patterns", []))
-                cleaned_providers.append({
-                    "id": pid,
-                    "name": name,
-                    "patterns": patterns,
-                    # None inherits max_concurrent_per_provider when tasks are dispatched.
-                    "max_concurrent": clamp_provider_concurrency(p.get("max_concurrent")),
-                    "max_fragments": clamp_provider_fragments(p.get("max_fragments")),
-                })
-            # Always assign cleaned_providers if "providers" is in new_settings, allowing clearance to []
-            settings["providers"] = cleaned_providers
+        # An empty list clears every provider.
+        if isinstance(new_settings.get("providers"), list):
+            settings["providers"] = normalize_providers(new_settings["providers"])
 
         settings_file = get_settings_file()
         temp_file = settings_file.parent / f".{settings_file.name}.{os.getpid()}_{threading.get_ident()}.tmp"
@@ -443,7 +452,7 @@ def _candidate_hosts(*urls: str | None) -> list[str]:
     return hosts
 
 
-def _configured_providers(settings: dict) -> list:
+def _configured_providers(settings: Mapping[str, Any]) -> list:
     providers = settings.get("providers")
     if providers is None or not isinstance(providers, list):
         return DEFAULT_PROVIDERS
@@ -477,7 +486,7 @@ def _find_provider(hosts: list[str], providers: list) -> dict | None:
     return None
 
 
-def tls_fallback_provider_name(url: str, settings: dict | None = None) -> str | None:
+def tls_fallback_provider_name(url: str, settings: Mapping[str, Any] | None = None) -> str | None:
     """
     Returns the name of the configured provider whose patterns match the host of `url`
     itself, or None. Auto TLS mode retries only these hosts without certificate checks.
@@ -492,7 +501,7 @@ def tls_fallback_provider_name(url: str, settings: dict | None = None) -> str | 
     return str(provider.get("name", "Provider"))
 
 
-def _provider_limit(provider: dict | None, settings: dict) -> int:
+def _provider_limit(provider: dict | None, settings: Mapping[str, Any]) -> int:
     """A provider's own max_concurrent, else the max_concurrent_per_provider every provider inherits."""
     default_limit = settings.get("max_concurrent_per_provider", 1)
     if provider is None:
@@ -500,7 +509,7 @@ def _provider_limit(provider: dict | None, settings: dict) -> int:
     return provider.get("max_concurrent") or default_limit
 
 
-def resolve_provider_limit(provider_id: str, settings: dict) -> int:
+def resolve_provider_limit(provider_id: str, settings: Mapping[str, Any]) -> int:
     """Concurrency limit for the provider with this id; ids of unconfigured hosts get the default."""
     provider = next(
         (p for p in _configured_providers(settings) if isinstance(p, dict) and p.get("id") == provider_id),
@@ -509,7 +518,9 @@ def resolve_provider_limit(provider_id: str, settings: dict) -> int:
     return _provider_limit(provider, settings)
 
 
-def match_provider(url: str, referer: str | None = None, settings: dict | None = None) -> tuple[str, str, int]:
+def match_provider(
+    url: str, referer: str | None = None, settings: Mapping[str, Any] | None = None
+) -> tuple[str, str, int]:
     """
     Matches a URL and referer against configured providers using exact suffix matching.
     Returns (provider_id, provider_name, provider_concurrency_limit).
@@ -523,15 +534,8 @@ def match_provider(url: str, referer: str | None = None, settings: dict | None =
     if p is not None:
         return p.get("id", "provider"), p.get("name", "Provider"), _provider_limit(p, settings)
 
-    # Fallback: extract root domain from candidate hosts
-    domain = "Direct"
-    for host in candidate_hosts:
-        parts = host.split(".")
-        if len(parts) >= 2:
-            domain = ".".join(parts[-2:])
-        else:
-            domain = host
-        break
-
+    # Unconfigured hosts are grouped by the site the download URL (else the Referer) is on.
+    domain = registrable_domain(candidate_hosts[0]) if candidate_hosts else ""
+    domain = domain or "Direct"
     return domain.lower(), domain, _provider_limit(None, settings)
 

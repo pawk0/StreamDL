@@ -10,7 +10,7 @@ import pytest
 from server.downloader import DuplicateTaskError
 from server.engine import execute_download
 from server.task import DownloadTask
-from server.utils import get_unique_base, sanitize_filename
+from server.utils import get_unique_base, sanitize_filename, title_stem
 
 # These tests cover enqueue-time naming and set task state by hand; no dispatcher may run.
 pytestmark = pytest.mark.manual_dispatch
@@ -252,6 +252,9 @@ def test_disk_file_preserves_unavailability(isolated_env, manager):
     (["video.final.mp4"], "video", "video"),
     (["video_other.mp4"], "video", "video"),
     (["video.f137.mp4"], "video", "video (1)"),
+    # Format streams cleanup counts as the title's own must also make the name unavailable.
+    (["video.faudio-1.m4a.part"], "video", "video (1)"),
+    (["video.fhls-720p.mp4.part"], "video", "video (1)"),
     (["VID_TEST.mkv"], "vid_test", "vid_test (1)"),
 ])
 def test_get_unique_base_boundaries(tmp_path, existing_names, target_base, expected):
@@ -263,6 +266,20 @@ def test_get_unique_base_boundaries(tmp_path, existing_names, target_base, expec
 
     result = get_unique_base(str(test_dir), target_base)
     assert result == expected
+
+
+@pytest.mark.parametrize("title, expected", [
+    ("My Clip", "My Clip"),
+    ('Clip: "Part 2"?', "Clip Part 2"),
+    (None, None),
+    ("", None),
+    ("master.m3u8", None),
+    # Generic only once sanitized.
+    ("master?", None),
+    ("Fetching info...", None),
+])
+def test_title_stem(title, expected):
+    assert title_stem(title) == expected
 
 
 def test_long_title_truncation_collision(manager):
