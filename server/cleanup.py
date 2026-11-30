@@ -21,6 +21,15 @@ def _is_format_stream_of(stem: str, filename: str) -> bool:
     return re.match(re.escape(stem) + FORMAT_STREAM_SUFFIX + r"\." + _STREAM_EXTENSIONS + r"(?:\.|$)", filename) is not None
 
 
+def _absolute(path: str | Path) -> Path:
+    """
+    An absolute path with its folder resolved but its final name kept, so a symlink is
+    matched (and removed) as itself rather than as the file it points to.
+    """
+    p = Path(path)
+    return p.parent.resolve() / p.name
+
+
 def _lower(path: str | Path) -> Path:
     """The lower-cased form of a path, for case-insensitive comparisons."""
     return Path(str(path).lower())
@@ -82,7 +91,7 @@ def release_file_handles(
         gc.collect()
         return closed_count
 
-    targets = {_lower(Path(p).resolve()) for p in task_filepaths or () if p}
+    targets = {_lower(_absolute(p)) for p in task_filepaths or () if p}
 
     if not targets:
         gc.collect()
@@ -92,7 +101,7 @@ def release_file_handles(
         try:
             if isinstance(obj, io.IOBase) and not obj.closed:
                 name = getattr(obj, "name", None)
-                if name and isinstance(name, str) and _is_task_file(_lower(Path(name).resolve()), targets):
+                if name and isinstance(name, str) and _is_task_file(_lower(_absolute(name)), targets):
                     try:
                         obj.close()
                         closed_count += 1
@@ -172,13 +181,13 @@ def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> l
     task_started_at = task.started_at or task.created_at
 
     # Build comprehensive target paths for this task
-    all_tracked: set[Path] = {Path(f).resolve() for f in task.tracked_files if f}
+    all_tracked: set[Path] = {_absolute(f) for f in task.tracked_files if f}
     if task.filepath:
-        all_tracked.add(Path(task.filepath).resolve())
+        all_tracked.add(_absolute(task.filepath))
     elif target_filename:
-        all_tracked.add((download_path / target_filename).resolve())
+        all_tracked.add(_absolute(download_path / target_filename))
     elif clean_title:
-        all_tracked.add((download_path / clean_title).resolve())
+        all_tracked.add(_absolute(download_path / clean_title))
 
     # The same names may sit in the staging folder (unfinished) or the download folder
     # (finished, or left there by versions without a staging folder).

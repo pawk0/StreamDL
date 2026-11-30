@@ -649,3 +649,24 @@ def test_clear_during_worker_unwind_defers_cleanup_to_worker(manager, monkeypatc
     worker.join(5)
     assert not worker.is_alive()
     assert cleaned == [task.id]
+
+
+def test_cleanup_removes_a_tracked_symlink_not_its_target(tmp_path):
+    """A tracked path that is a symlink is removed itself; the file it points to stays."""
+    user_file = tmp_path / "Holiday.mp4"
+    user_file.write_bytes(b"user file")
+    link = tmp_path / "Clip.mp4.part"
+    try:
+        link.symlink_to(user_file)
+    except OSError:
+        pytest.skip("creating symlinks is not permitted here")
+    task = DownloadTask(task_id="symlinked", url="https://example.com/clip", title="Clip")
+    task.filename = "Clip.mp4"
+    task.started_at = time.time() - 10
+    task.track(str(link))
+
+    deleted = cleanup_task_files(task, str(tmp_path))
+
+    assert [Path(p).name for p in deleted] == ["Clip.mp4.part"]
+    assert not link.is_symlink()
+    assert user_file.read_bytes() == b"user file"
