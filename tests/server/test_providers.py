@@ -70,10 +70,10 @@ def test_referer_matching():
     ("not a url", None, "Direct"),
 ])
 def test_unrecognized_domain_fallback(url, referer, expected):
-    pid, pname, limit = match_provider(url, referer)
-    assert pid == expected.lower()
-    assert pname == expected
-    assert limit == 1
+    match = match_provider(url, referer)
+    assert match.id == expected.lower()
+    assert match.name == expected
+    assert match.limit == 1
 
 
 def test_dynamic_custom_provider():

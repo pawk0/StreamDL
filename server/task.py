@@ -81,10 +81,10 @@ class DownloadTask:
         self.headers = headers or {}
 
         # Resolve provider
-        pid, pname, plimit = match_provider(url, get_header(self.headers, "Referer"))
-        self.provider_id = provider_id or pid
-        self.provider_name = provider_name or pname
-        self.provider_limit = provider_limit or plimit
+        match = match_provider(url, get_header(self.headers, "Referer"))
+        self.provider_id = provider_id or match.id
+        self.provider_name = provider_name or match.name
+        self.provider_limit = provider_limit or match.limit
 
         self.status = "queued"  # queued, downloading, processing, pausing, paused, resuming, completed, failed, cancelled
         self.progress = 0.0  # 0.0 to 100.0

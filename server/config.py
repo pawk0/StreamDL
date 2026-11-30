@@ -7,11 +7,19 @@ import threading
 import urllib.parse
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, Literal, NamedTuple, TypedDict, get_args
 
 from server.utils import is_domain_or_subdomain, registrable_domain, site_label
 
 logger = logging.getLogger("video_dl.config")
+
+# The choices for these settings; the API models (server/models.py) validate against them.
+Quality = Literal["best", "1080p", "720p", "480p", "audio"]
+MediaFormat = Literal["mp4", "mkv", "mp3"]
+TlsMode = Literal["auto", "strict", "permissive"]
+VALID_QUALITIES: tuple[Quality, ...] = get_args(Quality)
+VALID_FORMATS: tuple[MediaFormat, ...] = get_args(MediaFormat)
+VALID_TLS_MODES: tuple[TlsMode, ...] = get_args(TlsMode)
 
 
 class ProviderConfig(TypedDict):
@@ -26,6 +34,14 @@ class ProviderConfig(TypedDict):
     max_fragments: int | None
 
 
+class ProviderMatch(NamedTuple):
+    """The provider a download is grouped under, and how many of its downloads may run at once."""
+
+    id: str
+    name: str
+    limit: int
+
+
 class Settings(TypedDict):
     """The validated settings load_settings() and save_settings() return."""
 
@@ -33,9 +49,9 @@ class Settings(TypedDict):
     max_concurrent: int
     max_concurrent_per_provider: int
     providers: list[ProviderConfig]
-    default_quality: str
-    default_format: str
-    tls_mode: str
+    default_quality: Quality
+    default_format: MediaFormat
+    tls_mode: TlsMode
     concurrent_fragment_downloads: int
     min_free_space_mb: int
 
@@ -123,11 +139,6 @@ SERVER_PORT = 7921
 # The server binds to loopback only; rejecting any other Host header blocks
 # DNS-rebinding pages from gaining same-origin access to the API.
 ALLOWED_HOSTS: tuple[str, ...] = ("localhost", "127.0.0.1")
-
-VALID_TLS_MODES: tuple[str, ...] = ("auto", "strict", "permissive")
-# Must match the Quality and MediaFormat literals in server/models.py.
-VALID_QUALITIES: tuple[str, ...] = ("best", "1080p", "720p", "480p", "audio")
-VALID_FORMATS: tuple[str, ...] = ("mp4", "mkv", "mp3")
 
 # Bounds for the global and per-provider download slot limits.
 MIN_CONCURRENT = 1
@@ -267,8 +278,9 @@ DEFAULT_SETTINGS: Settings = {
 }
 
 
-def _choice(value: object, choices: tuple[str, ...], default: str) -> str:
-    return value if isinstance(value, str) and value in choices else default
+def _choice[T: str](value: object, choices: tuple[T, ...], default: T) -> T:
+    """`value` if it is one of `choices`, else `default`."""
+    return next((choice for choice in choices if choice == value), default)
 
 
 def _settings_from_stored(stored: Mapping[str, Any]) -> Settings:
@@ -381,11 +393,7 @@ def save_settings(new_settings: Mapping[str, Any]) -> Settings:
         )
 
         if "tls_mode" in new_settings:
-            mode_val = str(new_settings["tls_mode"]).strip().lower()
-            if mode_val in VALID_TLS_MODES:
-                settings["tls_mode"] = mode_val
-            else:
-                settings["tls_mode"] = "auto"
+            settings["tls_mode"] = _choice(str(new_settings["tls_mode"]).strip().lower(), VALID_TLS_MODES, "auto")
         elif "tls_verify" in new_settings:
             settings["tls_mode"] = "auto" if bool(new_settings["tls_verify"]) else "permissive"
         elif "check_certificate" in new_settings:
@@ -515,10 +523,10 @@ def resolve_provider_limit(provider_id: str, settings: Mapping[str, Any]) -> int
 
 def match_provider(
     url: str, referer: str | None = None, settings: Mapping[str, Any] | None = None
-) -> tuple[str, str, int]:
+) -> ProviderMatch:
     """
     Matches a URL and referer against configured providers using exact suffix matching.
-    Returns (provider_id, provider_name, provider_concurrency_limit).
+    Hosts no provider matches are grouped by site, with the per-provider default limit.
     """
     if settings is None:
         settings = load_settings()
@@ -527,10 +535,10 @@ def match_provider(
 
     p = _find_provider(candidate_hosts, _configured_providers(settings))
     if p is not None:
-        return p.get("id", "provider"), p.get("name", "Provider"), _provider_limit(p, settings)
+        return ProviderMatch(p.get("id", "provider"), p.get("name", "Provider"), _provider_limit(p, settings))
 
     # Unconfigured hosts are grouped by the site the download URL (else the Referer) is on.
     domain = registrable_domain(candidate_hosts[0]) if candidate_hosts else ""
     domain = domain or "Direct"
-    return domain.lower(), domain, _provider_limit(None, settings)
+    return ProviderMatch(domain.lower(), domain, _provider_limit(None, settings))
 

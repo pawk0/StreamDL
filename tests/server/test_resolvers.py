@@ -7,6 +7,7 @@ import pytest
 from server.engine import execute_download
 from server.resolvers import (
     DEFAULT_RESOLVER_USER_AGENT,
+    ResolvedStream,
     ResolverRegistry,
     default_resolver_registry,
     is_doodstream_embed_url,
@@ -144,11 +145,21 @@ def test_custom_resolver_registration_and_resolution():
     assert registry.find_resolver("https://custom-video-hub.com/watch?v=1") is not None
     assert registry.find_resolver("https://other.com/watch") is None
 
+    # A resolver may return a plain tuple; the registry names its fields.
     result = registry.resolve("https://custom-video-hub.com/watch?v=1")
-    assert result is not None
-    direct_url, res_headers = result
-    assert direct_url == "https://custom-video-hub.com/watch?v=1/direct_stream.mp4"
-    assert res_headers["X-Resolved-By"] == "MockHub"
+    assert isinstance(result, ResolvedStream)
+    assert result.url == "https://custom-video-hub.com/watch?v=1/direct_stream.mp4"
+    assert result.headers["X-Resolved-By"] == "MockHub"
+
+
+def test_malformed_resolver_result_falls_through(caplog):
+    registry = ResolverRegistry()
+    registry.register("broken", lambda url: True, lambda url, headers=None: ("https://a", {}, "extra"), priority=90)  # pyrefly: ignore [bad-argument-type] - deliberately malformed plugin result
+    registry.register("working", lambda url: True, lambda url, headers=None: ("https://b", {}), priority=10)
+
+    with caplog.at_level(logging.WARNING):
+        assert registry.resolve("https://any-url.com") == ResolvedStream("https://b", {})
+    assert "Resolver 'broken' error" in caplog.text
 
 
 def test_resolver_priority_ordering():

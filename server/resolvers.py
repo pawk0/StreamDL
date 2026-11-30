@@ -9,7 +9,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, NamedTuple
 
 from server.config import (
     DOODSTREAM_DOMAINS,
@@ -30,6 +31,16 @@ logger = logging.getLogger("video_dl.resolvers")
 
 DEFAULT_RESOLVER_USER_AGENT = FALLBACK_USER_AGENT
 
+
+
+class ResolvedStream(NamedTuple):
+    """A direct stream URL and the headers to request it with."""
+
+    url: str
+    headers: dict[str, str]
+
+
+# Resolvers may return a plain (url, headers) tuple; the registry hands back a ResolvedStream.
 UrlResolver = Callable[[str, dict[str, str] | None], tuple[str, dict[str, str]] | None]
 UrlMatcher = Callable[[str], bool]
 
@@ -98,8 +109,7 @@ def is_doodstream_url(url: str | None, settings: Mapping[str, Any] | None = None
         return False
     if any(is_domain_or_subdomain(host, d) for d in DOODSTREAM_DOMAINS):
         return True
-    provider_id, _, _ = match_provider(url, settings=settings)
-    return provider_id == "doodstream"
+    return match_provider(url, settings=settings).id == "doodstream"
 
 
 def is_doodstream_embed_url(url: str | None, settings: Mapping[str, Any] | None = None) -> bool:
@@ -140,10 +150,10 @@ def _fetch_text(req: urllib.request.Request, what: str, safe_url: str) -> str | 
 def resolve_doodstream(
     url: str,
     custom_headers: dict[str, str] | None = None,
-) -> tuple[str, dict[str, str]] | None:
+) -> ResolvedStream | None:
     """
     Resolves a Doodstream page/embed URL (e.g. /e/xxx or /d/xxx) into the direct streaming media URL.
-    Returns (direct_stream_url, headers_dict) or None if resolution fails.
+    Returns None if resolution fails.
     """
     # Logs name the page URL without its query; the pass_md5 path and stream URL are tokens.
     safe_url = redact_url(url)
@@ -215,27 +225,22 @@ def resolve_doodstream(
 
         stream_host = urllib.parse.urlsplit(direct_url).hostname
         logger.info(f"Resolved Doodstream embed URL {safe_url} to a direct stream on {stream_host}")
-        return direct_url, stream_headers
+        return ResolvedStream(direct_url, stream_headers)
 
     except (ValueError, IndexError) as e:
         logger.warning(f"Doodstream resolver exception for {safe_url}: {e}")
         return None
 
 
+@dataclass(frozen=True)
 class StreamResolver:
-    """Represents a registered stream resolver with URL matching and resolution logic."""
+    """A registered resolver: the URLs it handles, how it resolves them, and its precedence."""
 
-    def __init__(
-        self,
-        name: str,
-        matcher: UrlMatcher,
-        resolver: UrlResolver,
-        priority: int = 100,
-    ) -> None:
-        self.name = name
-        self.matcher = matcher
-        self.resolver = resolver
-        self.priority = priority
+    name: str
+    matcher: UrlMatcher
+    resolver: UrlResolver
+    # Resolvers with a higher priority are tried first.
+    priority: int = 100
 
     def can_resolve(self, url: str) -> bool:
         try:
@@ -262,6 +267,7 @@ class ResolverRegistry:
         self.register(
             name="doodstream",
             matcher=is_doodstream_embed_url,
+            # Looked up on each call, so replacing resolve_doodstream (e.g. in tests) takes effect.
             resolver=lambda url, headers=None: resolve_doodstream(url, headers),
             priority=100,
         )
@@ -301,7 +307,8 @@ class ResolverRegistry:
 
     def resolve(
         self, url: str, custom_headers: dict[str, str] | None = None
-    ) -> tuple[str, dict[str, str]] | None:
+    ) -> ResolvedStream | None:
+        """The first result of the matching resolvers, in priority order; None if none resolves `url`."""
         with self._lock:
             resolvers = list(self._resolvers)
         for r in resolvers:
@@ -309,7 +316,7 @@ class ResolverRegistry:
                 try:
                     res = r.resolve(url, custom_headers)
                     if res is not None:
-                        return res
+                        return ResolvedStream(*res)
                 except Exception as e:  # noqa: BLE001 - third-party resolver plugins may raise arbitrary exceptions during resolution
                     logger.warning(f"Resolver '{r.name}' error resolving {redact_url(url)}: {e}")
         return None
@@ -343,5 +350,5 @@ def unregister_resolver(name: str) -> bool:
 def resolve_url(
     url: str,
     custom_headers: dict[str, str] | None = None,
-) -> tuple[str, dict[str, str]] | None:
+) -> ResolvedStream | None:
     return default_resolver_registry.resolve(url, custom_headers)
