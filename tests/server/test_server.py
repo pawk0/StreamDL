@@ -1,3 +1,4 @@
+import importlib
 import json
 import logging
 import subprocess
@@ -383,10 +384,27 @@ def test_importing_server_modules_leaves_logging_unconfigured():
 ])
 def test_configure_logging_sets_video_dl_level(monkeypatch, debug_env, expected_level):
     monkeypatch.setenv("VIDEO_DL_DEBUG", debug_env)
-    video_dl_logger = logging.getLogger("video_dl")
-    monkeypatch.setattr(video_dl_logger, "level", video_dl_logger.level)
+    # A detached stand-in keeps the shared "video_dl" logger and its isEnabledFor cache untouched.
+    video_dl_logger = logging.Logger("video_dl")  # noqa: LOG001 - must stay outside the shared logger registry
+    real_get_logger = logging.getLogger
+    real_level = real_get_logger("video_dl").level
+    monkeypatch.setattr(
+        logging, "getLogger", lambda name=None: video_dl_logger if name == "video_dl" else real_get_logger(name),
+    )
     basic_config_calls = []
     monkeypatch.setattr(logging, "basicConfig", lambda **kwargs: basic_config_calls.append(kwargs))
     configure_logging()
     assert video_dl_logger.level == expected_level
     assert [call["level"] for call in basic_config_calls] == [logging.INFO]
+    assert real_get_logger("video_dl").level == real_level
+
+
+@pytest.mark.parametrize("module_name", [
+    path.stem for path in sorted((Path(__file__).resolve().parents[2] / "server").glob("*.py"))
+    if path.stem != "__init__"
+])
+def test_server_loggers_follow_debug_switch(module_name):
+    # configure_logging() only raises "video_dl" to DEBUG; loggers outside it ignore VIDEO_DL_DEBUG.
+    module_logger = getattr(importlib.import_module(f"server.{module_name}"), "logger", None)
+    if module_logger is not None:
+        assert module_logger.name.startswith("video_dl.")

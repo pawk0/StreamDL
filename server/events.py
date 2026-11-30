@@ -7,7 +7,7 @@ from contextlib import suppress
 
 from fastapi.sse import ServerSentEvent
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("video_dl.events")
 
 
 class QueuePublisher:
