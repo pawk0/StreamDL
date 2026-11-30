@@ -2,9 +2,9 @@ import concurrent.futures
 import http.server
 import json
 import logging
-import os
 import sys
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -55,23 +55,21 @@ def test_reproduce_duplicate_filename_collision_and_fix(manager, isolated_env, v
     execute_download(t1, download_dir=str(download_dir))
     assert t1.status == "completed"
     assert t1.filepath
-    assert os.path.exists(t1.filepath)
+    assert Path(t1.filepath).exists()
 
     # 2. Simulate file being locked in-use (e.g. by Windows Explorer thumbnailing or a media player)
-    with open(t1.filepath, "rb"):
+    with Path(t1.filepath).open("rb"):
         # Demonstrate root cause: on Windows, renaming a .part file over a locked destination raises WinError 32.
         # POSIX filesystems allow replacing an open file, so the root cause only reproduces on Windows.
         if sys.platform == "win32":
-            fake_part = os.path.join(download_dir, "vid_example.mp4.part")
-            with open(fake_part, "wb") as pf:
-                pf.write(b"part_data")
+            fake_part = download_dir / "vid_example.mp4.part"
+            fake_part.write_bytes(b"part_data")
             try:
                 with pytest.raises(PermissionError) as exc_info:
-                    os.replace(fake_part, t1.filepath)
+                    fake_part.replace(t1.filepath)
                 assert "WinError 32" in str(exc_info.value) or "Access is denied" in str(exc_info.value)
             finally:
-                if os.path.exists(fake_part):
-                    os.remove(fake_part)
+                fake_part.unlink(missing_ok=True)
 
         # 3. Enqueuing through the manager with a different URL auto-disambiguates at enqueue time:
         t2 = manager.add_task(url=f"{video_server}?alt=1", title="vid_example")
@@ -81,8 +79,8 @@ def test_reproduce_duplicate_filename_collision_and_fix(manager, isolated_env, v
         execute_download(t2, download_dir=str(download_dir))
         assert t2.status == "completed"
         assert t2.filepath
-        assert os.path.exists(t2.filepath)
-        assert os.path.basename(t2.filepath).startswith("vid_example (1)")
+        assert Path(t2.filepath).exists()
+        assert Path(t2.filepath).name.startswith("vid_example (1)")
 
 
 def test_same_name_same_url_rejected(manager, client):
@@ -438,7 +436,7 @@ def test_extracted_title_collision_prevention(isolated_env, video_server):
     existing_file = download_dir / "video.mp4"
     existing_file.write_bytes(b"existing_data")
 
-    with open(existing_file, "rb"):
+    with Path(existing_file).open("rb"):
         # Queue task with title=None (generic)
         task = DownloadTask(task_id="ext1", url=video_server, title=None)
         execute_download(task, download_dir=str(download_dir))
@@ -447,8 +445,8 @@ def test_extracted_title_collision_prevention(isolated_env, video_server):
         # Must have disambiguated to video (1) and avoided colliding with locked video.mp4
         assert task.title == "video (1)"
         assert task.filepath
-        assert os.path.exists(task.filepath)
-        assert os.path.basename(task.filepath).startswith("video (1)")
+        assert Path(task.filepath).exists()
+        assert Path(task.filepath).name.startswith("video (1)")
 
 
 def test_worker_name_claims_respect_other_tasks(manager, isolated_env):
@@ -478,7 +476,7 @@ def test_extracted_title_avoids_name_reserved_by_queued_task(manager, isolated_e
     assert untitled.status == "completed"
     assert untitled.title == "clip (1)"
     assert untitled.filepath
-    assert os.path.basename(untitled.filepath) == "clip (1).mp4"
+    assert Path(untitled.filepath).name == "clip (1).mp4"
     assert manager._reserved_names[reserved.id] == "clip"
     assert manager._reserved_names[untitled.id] == "clip (1)"
 

@@ -1,4 +1,3 @@
-import os
 import re
 from html.parser import HTMLParser
 from pathlib import Path
@@ -44,11 +43,10 @@ def test_dashboard_buttons_have_aria_labels(client):
 
 def test_extension_popup_buttons_have_aria_labels():
     """Ensure icon buttons in extension/popup/popup.html have aria-label attributes."""
-    popup_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../extension/popup/popup.html"))
-    assert os.path.exists(popup_path), f"File not found: {popup_path}"
+    popup_path = Path(__file__).parent.parent.parent / "extension" / "popup" / "popup.html"
+    assert popup_path.exists(), f"File not found: {popup_path}"
 
-    with open(popup_path, encoding="utf-8") as f:
-        html = f.read()
+    html = popup_path.read_text(encoding="utf-8")
 
     parser = ButtonAttrParser()
     parser.feed(html)

@@ -86,7 +86,7 @@ def test_truncated_response_resumes(truncating_server, tmp_path, monkeypatch):
     assert task.status == "completed", task.error_message
     assert task.progress == 100.0
     assert task.filepath is not None
-    with open(task.filepath, "rb") as f:
+    with Path(task.filepath).open("rb") as f:
         assert f.read() == PAYLOAD
     # The resume offset is however many bytes reached the client before the cut,
     # which varies by OS socket buffering, so only require a mid-file resume.
@@ -166,7 +166,7 @@ def test_resumes_past_retry_budget_while_progressing(chunking_server, ydl_runs, 
     assert task.status == "completed", task.error_message
     assert task.progress == 100.0
     assert task.filepath is not None
-    with open(task.filepath, "rb") as f:
+    with Path(task.filepath).open("rb") as f:
         assert f.read() == PAYLOAD
     # 16 dropped connections cannot fit in one run of 3 attempts.
     assert len(ydl_runs) > 1

@@ -1,5 +1,5 @@
-import os
 import time
+from pathlib import Path
 
 import pytest
 
@@ -42,5 +42,5 @@ def test_hls_stream_download(manager, tmp_path):
     assert completed is True, "Download did not complete within timeout"
     t = manager.get_task(task.id)
     assert t["filepath"] is not None
-    assert os.path.exists(t["filepath"])
-    assert os.path.getsize(t["filepath"]) > 100000
+    assert Path(t["filepath"]).exists()
+    assert Path(t["filepath"]).stat().st_size > 100000

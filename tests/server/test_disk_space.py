@@ -1,6 +1,5 @@
 import errno
 import json
-import os
 from pathlib import Path
 from typing import ClassVar
 
@@ -306,7 +305,7 @@ class SizedYDL:
         # places it in the staging folder below it.
         paths = self.params["paths"]
         name = self.params["outtmpl"]["default"].replace("%(ext)s", "mp4")
-        return os.path.join(paths["home"], paths.get(dir_type, ""), name)
+        return str(Path(paths["home"]) / paths.get(dir_type, "") / name)
 
     def extract_info(self, url, download=True):
         if not download:
@@ -316,7 +315,7 @@ class SizedYDL:
             raise SizedYDL.raise_on_download
         target = self.prepare_filename({})
         staged = self.prepare_filename({}, "temp")
-        os.makedirs(os.path.dirname(staged), exist_ok=True)
+        Path(staged).parent.mkdir(exist_ok=True, parents=True)
         part = staged + ".part"
         for step in range(1, 4):
             Path(part).write_bytes(b"\0" * step * 1024)

@@ -1,6 +1,6 @@
-import os
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -130,8 +130,8 @@ def test_finished_call_reports_processing_and_sets_output(task, tmp_path):
 
     assert reports.reports == ["processing"]
     assert (task.progress, task.speed, task.eta) == (100.0, "Finalizing...", "00:00")
-    assert task.filepath == os.path.abspath(output)
-    assert os.path.abspath(output) in task.tracked_files
+    assert task.filepath == str(Path(output).absolute())
+    assert str(Path(output).absolute()) in task.tracked_files
 
 
 def test_disk_check_runs_only_for_downloading_calls(task):
@@ -159,7 +159,7 @@ def test_hooks_raise_once_interrupted(task, flag, error):
         tracker.on_postprocess({"status": "started", "info_dict": {}})
 
     # The files seen are still tracked for cleanup, but no progress is reported.
-    assert os.path.abspath("video.mp4.part") in task.tracked_files
+    assert str(Path("video.mp4.part").absolute()) in task.tracked_files
     assert reports.reports == []
     assert tracker.events == 0
 

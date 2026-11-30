@@ -24,6 +24,11 @@ from tests.server.test_mock_downloader import MockYoutubeDL
 from tests.waiting import wait_until
 
 
+def _names(folder: str | Path) -> list[str]:
+    """The entry names in a folder, like os.listdir."""
+    return [p.name for p in Path(folder).iterdir()]
+
+
 def test_cleanup_task_files_removes_part_ytdl_and_frag(tmp_path):
     download_dir = str(tmp_path)
     save_settings({"download_dir": download_dir})
@@ -39,9 +44,8 @@ def test_cleanup_task_files_removes_part_ytdl_and_frag(tmp_path):
         "My Video.temp.mp4",
     ]
     for fn in video_files:
-        p = os.path.join(download_dir, fn)
-        with open(p, "wb") as f:
-            f.write(b"partial video data")
+        p = str(Path(download_dir) / fn)
+        Path(p).write_bytes(b"partial video data")
 
     # Create unrelated files that should NOT be deleted
     unrelated_files = [
@@ -50,9 +54,8 @@ def test_cleanup_task_files_removes_part_ytdl_and_frag(tmp_path):
         "My Video Already Completed.mp4",
     ]
     for fn in unrelated_files:
-        p = os.path.join(download_dir, fn)
-        with open(p, "wb") as f:
-            f.write(b"unrelated file data")
+        p = str(Path(download_dir) / fn)
+        Path(p).write_bytes(b"unrelated file data")
 
     # Set up task
     task = DownloadTask(
@@ -61,7 +64,7 @@ def test_cleanup_task_files_removes_part_ytdl_and_frag(tmp_path):
         title="My Video",
     )
     task.filename = "My Video.mp4"
-    task.filepath = os.path.join(download_dir, "My Video.mp4")
+    task.filepath = str(Path(download_dir) / "My Video.mp4")
     task.status = "cancelled"
     task.started_at = time.time()
 
@@ -69,30 +72,30 @@ def test_cleanup_task_files_removes_part_ytdl_and_frag(tmp_path):
 
     # Verify all "My Video" partial files were deleted
     for fn in video_files:
-        p = os.path.join(download_dir, fn)
-        assert not os.path.exists(p), f"Expected {fn} to be removed, but it still exists!"
+        p = str(Path(download_dir) / fn)
+        assert not Path(p).exists(), f"Expected {fn} to be removed, but it still exists!"
 
     # Verify unrelated files remain intact
     for fn in unrelated_files:
-        p = os.path.join(download_dir, fn)
-        assert os.path.exists(p), f"Expected {fn} to be preserved, but it was deleted!"
+        p = str(Path(download_dir) / fn)
+        assert Path(p).exists(), f"Expected {fn} to be preserved, but it was deleted!"
 
     assert len(deleted) == len(video_files)
 
 
 def test_release_file_handles_allows_locked_file_deletion(tmp_path):
     download_dir = str(tmp_path)
-    locked_file = os.path.join(download_dir, "stream.mp4.part")
+    locked_file = str(Path(download_dir) / "stream.mp4.part")
 
     # Open a file and intentionally leave stream open in Python memory
-    f = open(locked_file, "wb")  # noqa: SIM115 - intentionally kept unclosed to test handle release
+    f = Path(locked_file).open("wb")  # noqa: SIM115 - intentionally kept unclosed to test handle release
     f.write(b"locked fragment data")
     f.flush()
 
     # On Windows, deleting an open file raises PermissionError
     if os.name == "nt":
         with pytest.raises(PermissionError):
-            os.remove(locked_file)
+            Path(locked_file).unlink()
 
     # Calling release_file_handles should close the handle and collect gc
     closed = release_file_handles([locked_file])
@@ -100,23 +103,22 @@ def test_release_file_handles_allows_locked_file_deletion(tmp_path):
 
     # Now deletion must succeed
     assert remove_file_with_retry(locked_file) is True
-    assert not os.path.exists(locked_file)
+    assert not Path(locked_file).exists()
 
 
 @pytest.mark.manual_dispatch
 def test_mock_ytdlp_cancellation_cleans_up_disk_files(manager, tmp_path, monkeypatch):
     download_dir = str(tmp_path / "stream_downloads")
-    os.makedirs(download_dir, exist_ok=True)
+    Path(download_dir).mkdir(exist_ok=True, parents=True)
     save_settings({"download_dir": download_dir})
 
     class CancellingMockYDL(MockYoutubeDL):
         def extract_info(self, url, download=True):
             if download:
                 # Simulate yt-dlp creating temporary partial and fragment files on disk
-                target_base = os.path.join(download_dir, "Cancelling Stream.mp4")
+                target_base = str(Path(download_dir) / "Cancelling Stream.mp4")
                 for suffix in [".part", ".ytdl", ".part-Frag29.part"]:
-                    with open(target_base + suffix, "wb") as f:
-                        f.write(b"data")
+                    Path(target_base + suffix).write_bytes(b"data")
 
                 task.cancel_requested = True
                 for hook in self.opts.get("progress_hooks", []):
@@ -140,7 +142,7 @@ def test_mock_ytdlp_cancellation_cleans_up_disk_files(manager, tmp_path, monkeyp
     assert task.completed_at is not None
 
     # Check that download directory has no leftover .part or .ytdl files
-    remaining = os.listdir(download_dir)
+    remaining = _names(download_dir)
     assert remaining == [], f"Expected download dir to be clean, found: {remaining}"
 
 
@@ -151,18 +153,17 @@ def test_cancel_task_method_and_clear_finished(manager, tmp_path):
 
     task = manager.add_task(url="https://example.com/queued_video", title="Queued Video")
     # Simulate partial files created somehow
-    part_path = os.path.join(download_dir, "Queued Video.mp4.part")
-    with open(part_path, "wb") as f:
-        f.write(b"temp")
+    part_path = str(Path(download_dir) / "Queued Video.mp4.part")
+    Path(part_path).write_bytes(b"temp")
 
     task.filename = "Queued Video.mp4"
-    task.filepath = os.path.join(download_dir, "Queued Video.mp4")
+    task.filepath = str(Path(download_dir) / "Queued Video.mp4")
 
     # Cancel queued task
     success = manager.cancel_task(task.id)
     assert success is True
     assert task.status == "cancelled"
-    assert not os.path.exists(part_path)
+    assert not Path(part_path).exists()
 
     # Clear finished tasks
     manager.clear_finished()
@@ -200,7 +201,7 @@ def test_clearing_failed_task_removes_all_its_files(manager, tmp_path, monkeypat
 
     # While the failed task is listed, its files stay so a retry can resume.
     assert task.status == "failed"
-    assert sorted(os.listdir(download_dir)) == sorted([*leftovers, "Unrelated.mp4.part"])
+    assert sorted(_names(download_dir)) == sorted([*leftovers, "Unrelated.mp4.part"])
 
     if action == "clear_task":
         assert manager.clear_task(task.id) is True
@@ -208,7 +209,7 @@ def test_clearing_failed_task_removes_all_its_files(manager, tmp_path, monkeypat
         manager.clear_finished()
 
     assert manager.get_task(task.id) is None
-    assert os.listdir(download_dir) == ["Unrelated.mp4.part"]
+    assert _names(download_dir) == ["Unrelated.mp4.part"]
 
 
 @pytest.mark.parametrize("outcome", ["failed", "cancelled"])
@@ -245,9 +246,9 @@ def test_half_written_audio_conversion_is_cleaned_up(manager, tmp_path, monkeypa
     assert task.status == outcome
     assert str(converted) in task.tracked_files
     if outcome == "failed":
-        assert sorted(os.listdir(download_dir)) == ["Tone.m4a", "Tone.mp3"]
+        assert sorted(_names(download_dir)) == ["Tone.m4a", "Tone.mp3"]
         assert manager.clear_task(task.id) is True
-    assert os.listdir(download_dir) == []
+    assert _names(download_dir) == []
 
 
 @pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs ffmpeg and ffprobe")
@@ -268,8 +269,7 @@ def test_real_ytdlp_audio_conversion_output_is_tracked(manager, tmp_path, monkey
 
     if conversion == "fails":
         def half_written_conversion(self, path, out_path, codec, more_opts):
-            with open(out_path, "wb") as f:
-                f.write(b"half-written mp3")
+            Path(out_path).write_bytes(b"half-written mp3")
             raise FFmpegPostProcessorError("Conversion failed!")
 
         monkeypatch.setattr(FFmpegExtractAudioPP, "run_ffmpeg", half_written_conversion)
@@ -296,15 +296,15 @@ def test_real_ytdlp_audio_conversion_output_is_tracked(manager, tmp_path, monkey
         assert task.filepath == str(converted)
         assert task.filename == "Tone.mp3"
         assert task.file_size == converted.stat().st_size
-        assert os.listdir(download_dir) == ["Tone.mp3"]
+        assert _names(download_dir) == ["Tone.mp3"]
     else:
         # The failed conversion never left the staging folder, and clearing the task removes
         # its files along with the then-empty folder.
         assert task.status == "failed"
-        assert os.listdir(download_dir) == [STAGING_DIR_NAME]
-        assert sorted(os.listdir(download_dir / STAGING_DIR_NAME)) == ["Tone.m4a", "Tone.mp3"]
+        assert _names(download_dir) == [STAGING_DIR_NAME]
+        assert sorted(_names(download_dir / STAGING_DIR_NAME)) == ["Tone.m4a", "Tone.mp3"]
         assert manager.clear_task(task.id) is True
-        assert os.listdir(download_dir) == []
+        assert _names(download_dir) == []
 
 
 @pytest.mark.manual_dispatch
@@ -321,11 +321,10 @@ def test_real_ytdlp_hls_cancellation_cleans_up_and_unlocks(manager, tmp_path):
     m3u8 = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:5\n#EXT-X-MEDIA-SEQUENCE:0\n"
     for i in range(1, 6):
         m3u8 += f"#EXTINF:5.0,\nseg{i}.ts\n"
-        with open(server_dir / f"seg{i}.ts", "wb") as sf:
-            sf.write(b"0" * 400000)
+        Path(server_dir / f"seg{i}.ts").write_bytes(b"0" * 400000)
     m3u8 += "#EXT-X-ENDLIST\n"
 
-    with open(server_dir / "stream.m3u8", "w", encoding="utf-8") as mf:
+    with Path(server_dir / "stream.m3u8").open("w", encoding="utf-8") as mf:
         mf.write(m3u8)
 
     cancel_seen = threading.Event()
@@ -350,7 +349,7 @@ def test_real_ytdlp_hls_cancellation_cleans_up_and_unlocks(manager, tmp_path):
     server_th.start()
 
     download_dir = str(tmp_path / "hls_downloads")
-    os.makedirs(download_dir, exist_ok=True)
+    Path(download_dir).mkdir(exist_ok=True, parents=True)
     save_settings({"download_dir": download_dir})
 
     try:
@@ -368,7 +367,7 @@ def test_real_ytdlp_hls_cancellation_cleans_up_and_unlocks(manager, tmp_path):
         # Wait until task enters downloading status or partial files appear
         start_t = time.time()
         while time.time() - start_t < 5:
-            if task.status == "downloading" and (len(os.listdir(download_dir)) > 0 or task.downloaded_bytes > 0):
+            if task.status == "downloading" and (len(_names(download_dir)) > 0 or task.downloaded_bytes > 0):
                 break
             time.sleep(0.05)
 
@@ -386,7 +385,7 @@ def test_real_ytdlp_hls_cancellation_cleans_up_and_unlocks(manager, tmp_path):
         assert task.status == "cancelled"
 
         # Verify download directory has no leftover files
-        remaining = os.listdir(download_dir)
+        remaining = _names(download_dir)
         assert remaining == [], f"Expected download dir to be empty after cancellation, found: {remaining}"
 
     finally:
@@ -406,19 +405,18 @@ def test_cancellation_does_not_interrupt_concurrent_downloads(tmp_path):
     # Task A: cancelled task
     task_a = DownloadTask(task_id="task_a", url="https://example.com/a", title="Task A")
     task_a.filename = "Task A.mp4"
-    task_a.filepath = os.path.join(download_dir, "Task A.mp4")
-    task_a.tracked_files.add(os.path.join(download_dir, "Task A.mp4.part"))
+    task_a.filepath = str(Path(download_dir) / "Task A.mp4")
+    task_a.tracked_files.add(str(Path(download_dir) / "Task A.mp4.part"))
     task_a.status = "cancelled"
     task_a.started_at = time.time()
 
     # Create Task A partial file
-    task_a_part = os.path.join(download_dir, "Task A.mp4.part")
-    with open(task_a_part, "wb") as fa:
-        fa.write(b"data_a")
+    task_a_part = str(Path(download_dir) / "Task A.mp4.part")
+    Path(task_a_part).write_bytes(b"data_a")
 
     # Task B: concurrent active download with an open file stream
-    task_b_part = os.path.join(download_dir, "Concurrent Task B.mp4.part")
-    concurrent_handle = open(task_b_part, "wb")  # noqa: SIM115 - intentionally kept open to verify concurrent handle preservation
+    task_b_part = str(Path(download_dir) / "Concurrent Task B.mp4.part")
+    concurrent_handle = Path(task_b_part).open("wb")  # noqa: SIM115 - intentionally kept open to verify concurrent handle preservation
     concurrent_handle.write(b"initial_data_b")
     concurrent_handle.flush()
 
@@ -427,7 +425,7 @@ def test_cancellation_does_not_interrupt_concurrent_downloads(tmp_path):
         deleted = cleanup_task_files(task_a, download_dir)
 
         # Task A files should be deleted
-        assert not os.path.exists(task_a_part)
+        assert not Path(task_a_part).exists()
         assert task_a_part in deleted
 
         # Concurrent task's handle MUST still be open and writable
@@ -437,7 +435,7 @@ def test_cancellation_does_not_interrupt_concurrent_downloads(tmp_path):
         concurrent_handle.flush()
 
         # Concurrent task's file must still exist
-        assert os.path.exists(task_b_part)
+        assert Path(task_b_part).exists()
     finally:
         concurrent_handle.close()
 
@@ -465,27 +463,26 @@ def test_cancellation_does_not_affect_files_with_similar_names(tmp_path, cancell
     download_dir = str(tmp_path)
     save_settings({"download_dir": download_dir})
 
-    base_title = os.path.splitext(cancelled_name)[0]
+    base_title = Path(cancelled_name).stem
     task = DownloadTask(task_id="test_cancel", url=f"https://example.com/{base_title}", title=base_title)
     task.filename = cancelled_name
-    task.filepath = os.path.join(download_dir, cancelled_name)
+    task.filepath = str(Path(download_dir) / cancelled_name)
     task.status = "cancelled"
     task.started_at = time.time()
 
     # Create cancelled task partial files
     files_to_cancel = [
-        os.path.join(download_dir, f"{cancelled_name}.part"),
-        os.path.join(download_dir, f"{cancelled_name}.ytdl"),
-        os.path.join(download_dir, f"{cancelled_name}.part-Frag2.part"),
+        str(Path(download_dir) / f"{cancelled_name}.part"),
+        str(Path(download_dir) / f"{cancelled_name}.ytdl"),
+        str(Path(download_dir) / f"{cancelled_name}.part-Frag2.part"),
     ]
     for f in files_to_cancel:
         task.tracked_files.add(f)
-        with open(f, "wb") as h:
-            h.write(b"cancelled_task_data")
+        Path(f).write_bytes(b"cancelled_task_data")
 
     # Create similarly named active file and keep an open file handle
-    similar_part = os.path.join(download_dir, f"{similar_name}.part")
-    similar_handle = open(similar_part, "wb")  # noqa: SIM115 - intentionally kept open to verify handle preservation
+    similar_part = str(Path(download_dir) / f"{similar_name}.part")
+    similar_handle = Path(similar_part).open("wb")  # noqa: SIM115 - intentionally kept open to verify handle preservation
     similar_handle.write(b"active_similar_data")
     similar_handle.flush()
 
@@ -495,11 +492,11 @@ def test_cancellation_does_not_affect_files_with_similar_names(tmp_path, cancell
 
         # Cancelled files must be removed
         for f in files_to_cancel:
-            assert not os.path.exists(f), f"Expected {f} to be deleted!"
+            assert not Path(f).exists(), f"Expected {f} to be deleted!"
             assert f in deleted
 
         # Similarly named file MUST NOT be deleted
-        assert os.path.exists(similar_part), f"Similar file {similar_name}.part was wrongly deleted!"
+        assert Path(similar_part).exists(), f"Similar file {similar_name}.part was wrongly deleted!"
         assert similar_part not in deleted
 
         # Handle for similarly named task MUST still be open and writable
@@ -523,16 +520,15 @@ def test_release_file_handles_empty():
 
 def test_cleanup_with_tracked_files(tmp_path):
     download_dir = str(tmp_path / "tracked_dir")
-    os.makedirs(download_dir, exist_ok=True)
+    Path(download_dir).mkdir(exist_ok=True, parents=True)
     task = DownloadTask("t_tracked", "https://example.com/tracked")
-    p1 = os.path.join(download_dir, "frag1.part")
-    with open(p1, "wb") as f:
-        f.write(b"data")
+    p1 = str(Path(download_dir) / "frag1.part")
+    Path(p1).write_bytes(b"data")
     task.tracked_files.add(p1)
     task.status = "cancelled"
     deleted = cleanup_task_files(task, download_dir)
     assert p1 in deleted
-    assert not os.path.exists(p1)
+    assert not Path(p1).exists()
 
 
 def test_remove_file_with_retry_without_heap_scan(tmp_path, monkeypatch):
@@ -574,9 +570,9 @@ class BlockingEngine:
 
     def __call__(self, task, report_status, claim_name=None):
         report_status(task, "downloading", None)
-        partial = os.path.join(self.download_dir, f"{task.title}.mp4.part")
+        partial = str(Path(self.download_dir) / f"{task.title}.mp4.part")
         task.tracked_files.add(partial)
-        self.handle = open(partial, "wb")  # noqa: SIM115 - stays open across calls, like yt-dlp's writer
+        self.handle = Path(partial).open("wb")  # noqa: SIM115 - stays open across calls, like yt-dlp's writer
         self.handle.write(b"first chunk")
         self.started.set()
         assert self.release.wait(5)
@@ -623,7 +619,7 @@ def test_cancel_leaves_running_worker_files_until_it_exits(manager, isolated_env
     assert task.status == "cancelled"
     assert task.completed_at is not None
     assert task.error_message is None
-    assert os.listdir(download_dir) == []
+    assert _names(download_dir) == []
 
 
 @pytest.mark.manual_dispatch
