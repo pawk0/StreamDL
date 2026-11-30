@@ -218,6 +218,34 @@ body {
   transition: all 0.15s;
 }
 
+.section-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-text-ghost {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 4px;
+  transition: all 0.15s;
+}
+
+.btn-text-ghost:hover:not(:disabled) {
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.btn-text-ghost:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
 .btn-icon-ghost:hover {
   color: var(--text-main);
   background: rgba(255, 255, 255, 0.08);

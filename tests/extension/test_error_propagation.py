@@ -253,8 +253,13 @@ def test_event_during_restore_keeps_both_streams(fresh_worker):
     [
         "window.__tabRemovedListeners[0](tabId, {})",
         "window.__tabUpdatedListeners[0](tabId, {status: 'loading'})",
+        "window.__tabUpdatedListeners[0](tabId, {url: 'https://site.example.com/watch?v=2'})",
+        (
+            "await new Promise(r => window.__messageListeners[0]({action: 'CLEAR_TAB_STREAMS', tabId}, "
+            "window.__POPUP_SENDER, r))"
+        ),
     ],
-    ids=["tab-closed", "tab-navigated"],
+    ids=["tab-closed", "tab-navigated", "spa-navigated", "popup-cleared"],
 )
 def test_tab_lifecycle_clears_persisted_streams(fresh_worker, event_js):
     page = fresh_worker()
@@ -269,6 +274,41 @@ def test_tab_lifecycle_clears_persisted_streams(fresh_worker, event_js):
     assert result["before"] == ["tabStreams:9"]
     assert result["streams"] == []
     assert result["after"] == []
+
+
+def test_spa_navigation_keeps_streams_on_fragment_change(fresh_worker):
+    counts = fresh_worker().evaluate("""async () => {
+        const tabId = 9;
+        const register = url => window.__requestListeners[0]({tabId, url, type: "media"});
+        const navigate = url => window.__tabUpdatedListeners[0](tabId, {url});
+        const count = async () => (await window.__getStreams(tabId)).length;
+        navigate("https://site.example.com/watch?v=1");
+        register("https://cdn.example.com/v1/master.m3u8");
+        const counts = [await count()];
+        navigate("https://site.example.com/watch?v=1#comments");
+        counts.push(await count());
+        navigate("https://site.example.com/watch?v=2");
+        counts.push(await count());
+        register("https://cdn.example.com/v2/master.m3u8");
+        counts.push(await count());
+        return counts;
+    }""")
+    assert counts == [1, 1, 0, 1]
+
+
+def test_stream_cap_evicts_oldest_not_newest(fresh_worker):
+    urls = fresh_worker().evaluate("""async () => {
+        const tabId = 9;
+        let now = 1000;
+        Date.now = () => now++;
+        for (let i = 0; i <= 20; i++) {
+            window.__requestListeners[0]({tabId, url: `https://cdn.example.com/v${i}/clip.mp4`, type: "media"});
+        }
+        return (await window.__getStreams(tabId)).map(s => s.url);
+    }""")
+    assert len(urls) == 20
+    assert "https://cdn.example.com/v0/clip.mp4" not in urls
+    assert "https://cdn.example.com/v20/clip.mp4" in urls
 
 
 def test_repeated_segment_headers_do_not_rewrite_storage(fresh_worker):
@@ -471,9 +511,10 @@ CONTENT_SCRIPT_SENDER = {"id": "streamdl-test", "url": "https://site.example.com
     "message",
     [
         {"action": "GET_TAB_STREAMS", "tabId": 7},
+        {"action": "CLEAR_TAB_STREAMS", "tabId": 7},
         {"action": "SEND_DOWNLOAD", "payload": {"url": "https://cdn.example.com/a.mp4"}},
     ],
-    ids=["get-streams", "send-download"],
+    ids=["get-streams", "clear-streams", "send-download"],
 )
 def test_privileged_messages_rejected_from_content_scripts(fresh_worker, message):
     page = fresh_worker()
@@ -482,10 +523,12 @@ def test_privileged_messages_rejected_from_content_scripts(fresh_worker, message
     result = page.evaluate("""async ([message, sender]) => {
         window.__requestListeners[0]({tabId: 7, url: "https://cdn.example.com/a/master.m3u8", type: "media"});
         await window.__getStreams(7);
-        return await new Promise(resolve => window.__messageListeners[0](message, sender, resolve));
+        const result = await new Promise(resolve => window.__messageListeners[0](message, sender, resolve));
+        return {result, streams: await window.__getStreams(7)};
     }""", [message, CONTENT_SCRIPT_SENDER])
-    assert result["success"] is False
-    assert "streams" not in result
+    assert result["result"]["success"] is False
+    assert "streams" not in result["result"]
+    assert len(result["streams"]) == 1
     assert downloads == []
 
 

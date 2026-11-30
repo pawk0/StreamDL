@@ -10,6 +10,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const streamProviderBadge = document.getElementById("stream-provider-badge");
   const streamUrlText = document.getElementById("stream-url-text");
   const btnCopyUrl = document.getElementById("btn-copy-url");
+  const btnClearStreams = document.getElementById("btn-clear-streams");
   const groupOtherStreams = document.getElementById("group-other-streams");
   const selectStreamChoice = document.getElementById("select-stream-choice");
 
@@ -144,17 +145,39 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (detectedStreams.length > 0) {
           setupStreamSelection(detectedStreams);
         } else {
-          streamTypeBadge.textContent = "None";
-          streamFilename.textContent = "No stream";
-          streamUrlText.textContent = "No stream captured yet. Play video on the page or use 'Download Page URL'.";
-          btnDownloadStream.disabled = true;
+          showNoStreams();
         }
       }
     );
   }
 
+  function showNoStreams() {
+    currentStreamUrl = null;
+    streamTypeBadge.textContent = "None";
+    streamFilename.textContent = "No stream";
+    streamProviderBadge.style.display = "none";
+    streamUrlText.textContent = "No stream captured yet. Play video on the page or use 'Download Page URL'.";
+    streamUrlText.title = "";
+    groupOtherStreams.style.display = "none";
+    btnDownloadStream.disabled = true;
+    btnClearStreams.disabled = true;
+  }
+
+  btnClearStreams.addEventListener("click", () => {
+    if (!activeTab || !activeTab.id) return;
+    chrome.runtime.sendMessage({ action: "CLEAR_TAB_STREAMS", tabId: activeTab.id }, (response) => {
+      if (chrome.runtime.lastError || !response || !response.success) {
+        showBanner("Could not clear detected streams.", "error");
+        return;
+      }
+      detectedStreams = [];
+      showNoStreams();
+    });
+  });
+
   function setupStreamSelection(streams) {
     btnDownloadStream.disabled = false;
+    btnClearStreams.disabled = false;
 
     function applyStream(stream) {
       currentStreamUrl = stream.url;
