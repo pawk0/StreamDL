@@ -1,6 +1,7 @@
 import logging
 import time
 from pathlib import Path
+from typing import Any
 
 from server.config import match_provider
 from server.utils import format_bytes, get_header
@@ -132,7 +133,7 @@ class DownloadTask:
             logger.debug("Could not read size of %s: %s", self.filepath, err)
             self.file_size = None
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
             "url": self.url,

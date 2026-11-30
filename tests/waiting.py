@@ -2,6 +2,7 @@
 
 import threading
 import time
+from typing import override
 
 DEFAULT_TIMEOUT = 5.0
 
@@ -25,6 +26,7 @@ class PassCountingEvent(threading.Event):
         super().__init__()
         self.waits = 0
 
+    @override
     def wait(self, timeout: float | None = None) -> bool:
         self.waits += 1
         return super().wait(timeout)

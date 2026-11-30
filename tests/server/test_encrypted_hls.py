@@ -1,6 +1,6 @@
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, cast
+from typing import Any, cast, override
 
 import pytest
 from Cryptodome.Cipher import AES
@@ -41,6 +41,7 @@ def test_native_hls_decrypts_segments_with_progress(tmp_path, monkeypatch, expli
             self.end_headers()
             self.wfile.write(content)
 
+        @override
         def log_message(self, format, *args):
             pass
 

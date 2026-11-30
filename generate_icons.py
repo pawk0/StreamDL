@@ -4,7 +4,7 @@ import zlib
 from pathlib import Path
 
 
-def create_png(width, height, pixels):
+def create_png(width: int, height: int, pixels: list[tuple[int, int, int, int]]) -> bytes:
     """Creates a raw RGBA PNG from a list of (R, G, B, A) pixels."""
     raw_data = bytearray()
     for y in range(height):
@@ -13,7 +13,7 @@ def create_png(width, height, pixels):
             r, g, b, a = pixels[y * width + x]
             raw_data.extend([r, g, b, a])
 
-    def chunk(tag, data):
+    def chunk(tag: bytes, data: bytes) -> bytes:
         return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
 
     png = bytearray(b'\x89PNG\r\n\x1a\n')
@@ -26,8 +26,8 @@ def create_png(width, height, pixels):
     png.extend(chunk(b'IEND', b''))
     return bytes(png)
 
-def generate_icon(size):
-    pixels = []
+def generate_icon(size: int) -> bytes:
+    pixels: list[tuple[int, int, int, int]] = []
     center_x = size / 2.0
     center_y = size / 2.0
     radius = size * 0.46
