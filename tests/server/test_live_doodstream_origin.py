@@ -7,6 +7,10 @@ that site. These tests send each Doodstream request with no Origin, a same-site 
 a cross-site Origin, one variant per test, so a failure names the request and the variant
 that was refused.
 
+test_pass_md5_diagnostics runs first and only reports: how the embed page's pass_md5 path
+is shaped and which request for it Doodstream answers. It prints shapes (lengths and
+separators), never tokens or video IDs, so its output is safe to share.
+
 Run on your own machine with a working embed or download URL (/e/... or /d/...):
 
     STREAMDL_LIVE_DOOD_URL=https://<doodstream host>/e/<id> uv run pytest -m live -n 0 -rA \
@@ -15,7 +19,11 @@ Run on your own machine with a working embed or download URL (/e/... or /d/...):
 
 import logging
 import os
+import re
+import urllib.error
 import urllib.parse
+import urllib.request
+from email.message import Message
 
 import pytest
 import yt_dlp
@@ -23,8 +31,13 @@ from yt_dlp.networking import Request
 from yt_dlp.networking.exceptions import HTTPError, RequestError
 
 from server.engine import build_ydl_options
-from server.resolvers import is_doodstream_embed_url, resolve_doodstream
+from server.resolvers import (
+    is_doodstream_embed_url,
+    open_url_with_tls_policy,
+    resolve_doodstream,
+)
 from server.task import DownloadTask
+from server.utils import is_valid_http_url
 
 pytestmark = pytest.mark.live
 
@@ -37,6 +50,13 @@ USER_AGENT = (
 )
 PROBE_BYTES = 1024
 ORIGIN_VARIANTS = ["absent", "same-site", "cross-site"]
+
+# The patterns resolve_doodstream tries, in its order (server/resolvers.py, step 2), and its token pattern.
+RESOLVER_PASS_PATTERN = re.compile(r"(/pass_md5/[a-zA-Z0-9_\-]+)")
+RESOLVER_GET_PATTERN = re.compile(r"\$\.get\('(/pass_md5/[^']+)'")
+RESOLVER_TOKEN_PATTERN = re.compile(r"token=['\"]?([a-zA-Z0-9]+)")
+# Every pass_md5 path in the page, whatever quotes or call surround it.
+ANY_PASS_PATH = re.compile(r"/pass_md5/[^'\"\s<>()]+")
 
 
 @pytest.fixture
@@ -65,6 +85,78 @@ def _captured_headers(origin: str | None) -> dict[str, str]:
     if origin:
         headers["Origin"] = origin
     return headers
+
+
+def _shape(value: str) -> str:
+    """A value with each run of letters and digits replaced by its length, e.g. "<8>-<2>/<10>"."""
+    return re.sub(r"[A-Za-z0-9]+", lambda m: f"<{len(m.group())}>", value)
+
+
+def _path_shape(path: str) -> str:
+    return "/pass_md5/" + _shape(path.removeprefix("/pass_md5/"))
+
+
+def _fetch(url: str, headers: dict[str, str]) -> tuple[int, str, Message, bytes]:
+    """Status, final URL, response headers and body; HTTP errors are returned, not raised."""
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with open_url_with_tls_policy(req, timeout=15) as resp:
+            return resp.status, resp.url, resp.headers, resp.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.url, e.headers, e.read()
+
+
+def _base(url: str) -> str:
+    parts = urllib.parse.urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def test_pass_md5_diagnostics(embed_url):
+    """Reports why pass_md5 fails, if it does: path extraction, a redirect, or missing cookies."""
+    page_url = re.sub(r"/d/", "/e/", embed_url)  # as resolve_doodstream does
+    status, final_url, headers, body = _fetch(page_url, {"User-Agent": USER_AGENT, "Referer": page_url})
+    html = body.decode("utf-8", errors="ignore")
+    redirected = _base(final_url) != _base(page_url)
+    cookies = [c.split(";", 1)[0].strip() for c in headers.get_all("Set-Cookie") or []]
+    lines = [
+        f"embed page: HTTP {status}, {len(body)} bytes, "
+        + (f"redirected to {urllib.parse.urlsplit(final_url).hostname}" if redirected else "no redirect"),
+        f"embed page cookies: {[c.split('=', 1)[0] for c in cookies]}",
+        f"page markers: makePlay={'makePlay' in html}, challenge page={'Just a moment' in html or 'cf-chl' in html}",
+        f"pass_md5 paths in page: {[_path_shape(p) for p in dict.fromkeys(ANY_PASS_PATH.findall(html))]}",
+    ]
+
+    first = RESOLVER_PASS_PATTERN.search(html)
+    get_call = RESOLVER_GET_PATTERN.search(html)
+    token = RESOLVER_TOKEN_PATTERN.search(html)
+    lines.append(f"resolver's first pattern takes: {_path_shape(first.group(1)) if first else None}")
+    lines.append(f"resolver's $.get pattern takes: {_path_shape(get_call.group(1)) if get_call else None}")
+    lines.append(f"token= value: {_shape(token.group(1)) if token else None}")
+    if get_call and token:
+        lines.append(f"$.get path ends with the token= value: {get_call.group(1).endswith('/' + token.group(1))}")
+
+    paths = {"first-pattern": first.group(1) if first else None, "$.get-pattern": get_call.group(1) if get_call else None}
+    pages = {"original host": page_url, "redirect host": final_url if redirected else None}
+    cookie_modes = {"no cookies": "", "embed cookies": "; ".join(cookies) if cookies else None}
+    tried: set[tuple[str, str, str]] = set()
+    for path_name, path in paths.items():
+        for page_name, page in pages.items():
+            for cookie_name, cookie in cookie_modes.items():
+                if path is None or page is None or cookie is None or (path, page, cookie) in tried:
+                    continue
+                tried.add((path, page, cookie))
+                req_headers = {"User-Agent": USER_AGENT, "Referer": page}
+                if cookie:
+                    req_headers["Cookie"] = cookie
+                p_status, _, _, p_body = _fetch(_base(page) + path, req_headers)
+                answer = p_body.decode("utf-8", errors="ignore").strip()
+                outcome = (
+                    f"stream base on {urllib.parse.urlsplit(answer).hostname}"
+                    if is_valid_http_url(answer) else f"{len(p_body)} bytes, not a URL"
+                )
+                lines.append(f"pass_md5 [{path_name}, {page_name}, {cookie_name}]: HTTP {p_status}, {outcome}")
+
+    print("\n" + "\n".join(lines))
 
 
 @pytest.mark.parametrize("variant", ORIGIN_VARIANTS)
