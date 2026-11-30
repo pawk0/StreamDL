@@ -286,6 +286,34 @@ function analyzeStreamUrl(url, typeHint = "", contentType = "") {
   return { type, isMaster, isVariant, filename };
 }
 
+// A positive whole byte count from a header value, or null.
+function positiveByteCount(value) {
+  if (!/^\d+$/.test(value)) return null;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+/**
+ * Total length of a media file from a response: the total in Content-Range
+ * ("bytes 0-1023/734003200"), as players fetch in ranges, else Content-Length of a
+ * plain uncompressed 200 response. Null for manifests (their length is the playlist's)
+ * and when the response does not tell.
+ */
+function mediaSizeFromHeaders(statusCode, responseHeaders) {
+  const header = (name) => {
+    const found = (responseHeaders || []).find((h) => h && typeof h.name === "string" && h.name.toLowerCase() === name);
+    return found ? String(found.value || "").trim() : "";
+  };
+  const contentType = header("content-type").toLowerCase();
+  if (contentType.includes("mpegurl") || contentType.includes("dash+xml")) return null;
+  const range = /^bytes\s+(?:\d+-\d+|\*)\/(\d+)$/i.exec(header("content-range"));
+  if (range) return positiveByteCount(range[1]);
+  if (statusCode !== 200) return null;
+  const encoding = header("content-encoding").toLowerCase();
+  if (encoding && encoding !== "identity") return null;
+  return positiveByteCount(header("content-length"));
+}
+
 /**
  * Extracts captured request context, including the browser's actual language preference.
  */
@@ -459,6 +487,7 @@ if (typeof globalThis !== "undefined") {
     getStreamKey,
     analyzeStreamUrl,
     extractHeaders,
+    mediaSizeFromHeaders,
     isHttpUrl,
     deriveOriginFromReferer,
     fillRequestHeaders,
@@ -485,6 +514,7 @@ if (typeof module !== "undefined" && module.exports) {
     getStreamKey,
     analyzeStreamUrl,
     extractHeaders,
+    mediaSizeFromHeaders,
     isHttpUrl,
     deriveOriginFromReferer,
     fillRequestHeaders,

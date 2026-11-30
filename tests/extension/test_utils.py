@@ -327,6 +327,40 @@ def test_fill_request_headers(browser_page, captured, referer, expected):
     assert result == expected
 
 
+@pytest.mark.parametrize(
+    ("status", "headers", "expected"),
+    [
+        # Players fetch in ranges: the total after "/" is the file's length.
+        (206, {"Content-Range": "bytes 0-1048575/734003200", "Content-Length": "1048576"}, 734003200),
+        (206, {"content-range": "bytes 1048576-2097151/734003200"}, 734003200),
+        (206, {"Content-Range": "bytes 0-1048575/*"}, None),
+        (416, {"Content-Range": "bytes */734003200"}, 734003200),
+        (200, {"Content-Length": "734003200", "Content-Type": "video/mp4"}, 734003200),
+        (200, {"Content-Length": "734003200", "Content-Encoding": "identity"}, 734003200),
+        # A compressed body or a partial response does not give the file's length.
+        (200, {"Content-Length": "1000", "Content-Encoding": "gzip"}, None),
+        (206, {"Content-Length": "1048576"}, None),
+        # A manifest's length is the playlist's, not the video's.
+        (200, {"Content-Length": "2048", "Content-Type": "application/vnd.apple.mpegurl"}, None),
+        (206, {"Content-Range": "bytes 0-99/2048", "Content-Type": "application/dash+xml"}, None),
+        (200, {"Content-Length": "0"}, None),
+        (200, {"Content-Length": "-5"}, None),
+        (200, {"Content-Length": "12abc"}, None),
+        (200, {"Content-Length": "99999999999999999999"}, None),
+        (200, {}, None),
+    ],
+    ids=["range", "range-lowercase", "range-unknown-total", "unsatisfiable-range", "full-body", "identity",
+         "gzip", "partial-without-range", "hls-manifest", "dash-manifest", "zero", "negative", "garbage",
+         "unsafe-integer", "no-headers"],
+)
+def test_media_size_from_headers(browser_page, status, headers, expected):
+    response_headers = [{"name": name, "value": value} for name, value in headers.items()]
+    result = browser_page.evaluate(
+        "([status, headers]) => StreamDLUtils.mediaSizeFromHeaders(status, headers)", [status, response_headers],
+    )
+    assert result == expected
+
+
 LULUSTREAM_PROVIDER = {"id": "lulustream", "name": "LuluStream", "patterns": ["*cdn-tnmr.org*", "*lulustream.com*"]}
 
 

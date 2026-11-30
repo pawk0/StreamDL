@@ -1,21 +1,31 @@
 """Download-size estimates for queued tasks: the engine probe, the manager's probe pool and the UI."""
 
 import http.cookiejar
+import io
 import threading
 from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
+from yt_dlp.networking import Response
+from yt_dlp.networking.exceptions import HTTPError, RequestError
 from yt_dlp.utils import DownloadError
 
 from server import engine
 from server.config import save_settings
-from server.engine import probe_download_size
+from server.diskspace import SpaceEstimate
+from server.engine import execute_download, probe_download_size
+from server.models import MAX_SIZE_HINT_BYTES
 from server.task import DownloadTask
 from tests.waiting import run_dispatch_pass, wait_until
 
 GIB = 1024 ** 3
 MEDIA_URL = "https://cdn.example/video.mp4"
+OTHER_URL = "https://edge.example/other.mp4"
+
+
+def found(estimate: SpaceEstimate | None) -> tuple[int, str] | None:
+    return (estimate.download, estimate.kind) if estimate else None
 
 
 class FakeResponse:
@@ -32,6 +42,7 @@ class ProbeYDL:
 
     info: ClassVar[dict[str, Any] | None] = None
     content_length: ClassVar[str | None] = None
+    head_error: ClassVar[Exception | None] = None
     # Fail extraction with a certificate error unless certificate checks are off.
     cert_error: ClassVar[bool] = False
     extractions: ClassVar[list[tuple[str, bool, dict[str, Any]]]] = []
@@ -57,6 +68,8 @@ class ProbeYDL:
 
     def urlopen(self, req):
         ProbeYDL.requests.append(req)
+        if ProbeYDL.head_error is not None:
+            raise ProbeYDL.head_error
         headers = {"Content-Length": ProbeYDL.content_length} if ProbeYDL.content_length is not None else {}
         response = FakeResponse(headers)
         ProbeYDL.responses.append(response)
@@ -67,6 +80,7 @@ class ProbeYDL:
 def probe_ydl(monkeypatch):
     monkeypatch.setattr(ProbeYDL, "info", None)
     monkeypatch.setattr(ProbeYDL, "content_length", None)
+    monkeypatch.setattr(ProbeYDL, "head_error", None)
     monkeypatch.setattr(ProbeYDL, "cert_error", False)
     monkeypatch.setattr(ProbeYDL, "extractions", [])
     monkeypatch.setattr(ProbeYDL, "requests", [])
@@ -82,22 +96,25 @@ def no_resolver(url, headers):
 @pytest.mark.parametrize(
     ("info", "content_length", "expected", "sends_head"),
     [
-        ({"filesize": 1000, "protocol": "https", "url": MEDIA_URL}, "5", 1000, False),
-        ({"filesize_approx": 2000.5, "protocol": "https", "url": MEDIA_URL}, None, 2000, False),
-        ({"requested_formats": [{"filesize": 700}, {"filesize": 300}]}, "5", 1000, False),
+        ({"filesize": 1000, "protocol": "https", "url": MEDIA_URL}, "5", (1000, "exact"), False),
+        ({"requested_formats": [{"filesize": 700}, {"filesize": 300}]}, "5", (1000, "exact"), False),
         # Direct links carry no size in yt-dlp's metadata; the HEAD response does.
-        ({"protocol": "https", "url": MEDIA_URL}, "4096", 4096, True),
+        ({"protocol": "https", "url": MEDIA_URL}, "4096", (4096, "measured"), True),
+        # A response length beats an approximation, which stays when HEAD finds nothing.
+        ({"filesize_approx": 2000.5, "protocol": "https", "url": MEDIA_URL}, "2100", (2100, "measured"), True),
+        ({"filesize_approx": 2000.5, "protocol": "https", "url": MEDIA_URL}, None, (2000, "approx"), True),
         ({"protocol": "https", "url": MEDIA_URL}, None, None, True),
         ({"protocol": "https", "url": MEDIA_URL}, "0", None, True),
         ({"protocol": "https", "url": MEDIA_URL}, "bytes", None, True),
         # One response length does not describe a manifest or a merge.
         ({"protocol": "m3u8_native", "url": MEDIA_URL}, "4096", None, False),
+        ({"protocol": "m3u8_native", "url": MEDIA_URL, "tbr": 800, "duration": 10}, "4096", (1_000_000, "bitrate"), False),
         ({"requested_formats": [{"filesize": 700}, {"protocol": "https"}], "url": MEDIA_URL}, "4096", None, False),
         (None, "4096", None, False),
     ],
     ids=[
-        "filesize", "filesize-approx", "merged", "head", "head-no-length", "head-zero",
-        "head-invalid", "hls", "merged-partly-unknown", "no-info",
+        "filesize", "merged", "head", "head-beats-approx", "approx", "head-no-length", "head-zero",
+        "head-invalid", "hls", "hls-bitrate", "merged-partly-unknown", "no-info",
     ],
 )
 def test_probe_estimates_size_without_downloading(probe_ydl, info, content_length, expected, sends_head):
@@ -105,12 +122,66 @@ def test_probe_estimates_size_without_downloading(probe_ydl, info, content_lengt
     probe_ydl.content_length = content_length
     task = DownloadTask("probe", MEDIA_URL)
 
-    assert probe_download_size(task, resolver=no_resolver) == expected
+    assert found(probe_download_size(task, resolver=no_resolver)) == expected
     assert [download for _, download, _ in probe_ydl.extractions] == [False]
     assert [(r.method, r.url) for r in probe_ydl.requests] == ([("HEAD", MEDIA_URL)] if sends_head else [])
     assert all(r.closed for r in probe_ydl.responses)
     assert task.status == "queued"
     assert task.estimated_bytes is None
+
+
+def method_not_allowed() -> HTTPError:
+    return HTTPError(Response(io.BytesIO(), MEDIA_URL, {}, status=405, reason="Method Not Allowed"))
+
+
+@pytest.mark.parametrize(
+    "make_error", [method_not_allowed, lambda: RequestError("connection reset")], ids=["http-405", "network"],
+)
+def test_failed_head_request_keeps_the_metadata_estimate(probe_ydl, make_error):
+    probe_ydl.info = {"filesize_approx": 2000, "protocol": "https", "url": MEDIA_URL}
+    probe_ydl.head_error = make_error()
+
+    estimate = probe_download_size(DownloadTask("probe", MEDIA_URL), resolver=no_resolver)
+
+    assert found(estimate) == (2000, "approx")
+    assert len(probe_ydl.requests) == 1
+
+
+@pytest.mark.parametrize(
+    ("info", "content_length", "expected", "sends_head"),
+    [
+        # yt-dlp selected the very URL the browser measured: the hint is a measured size.
+        ({"protocol": "https", "url": MEDIA_URL}, "4096", (7777, "measured"), False),
+        ({"filesize_approx": 7000, "protocol": "https", "url": MEDIA_URL}, None, (7777, "measured"), False),
+        ({"filesize": 7500, "protocol": "https", "url": MEDIA_URL}, None, (7500, "exact"), False),
+        # Another file was selected, so the hint says nothing about it.
+        ({"protocol": "https", "url": OTHER_URL}, "4096", (4096, "measured"), True),
+        ({"protocol": "https", "url": OTHER_URL}, None, None, True),
+        ({"protocol": "m3u8_native", "url": MEDIA_URL}, None, None, False),
+    ],
+    ids=["match", "match-beats-approx", "exact-beats-match", "other-url", "other-url-no-length", "manifest"],
+)
+def test_probe_uses_the_size_hint_only_for_the_selected_file(probe_ydl, info, content_length, expected, sends_head):
+    probe_ydl.info = info
+    probe_ydl.content_length = content_length
+    task = DownloadTask("probe", MEDIA_URL)
+    task.size_hint = 7777
+
+    assert found(probe_download_size(task, resolver=no_resolver)) == expected
+    assert bool(probe_ydl.requests) == sends_head
+
+
+def test_download_offers_its_own_estimates_but_checks_space_with_metadata_only(probe_ydl, tmp_path):
+    """The worker ranks its estimates like the lookup does, without sending a HEAD request."""
+    probe_ydl.info = {"filesize_approx": 4000, "protocol": "https", "url": MEDIA_URL}
+    task = DownloadTask("worker", MEDIA_URL)
+    task.size_hint = 4096
+    task.offer_estimate(4096, "hint")
+
+    execute_download(task, str(tmp_path), resolver=no_resolver)
+
+    assert (task.estimated_bytes, task.estimate_kind, task.size_checked) == (4096, "measured", True)
+    assert probe_ydl.requests == []
 
 
 def test_probe_uses_resolved_stream_task_options_and_format_headers(probe_ydl):
@@ -123,7 +194,7 @@ def test_probe_uses_resolved_stream_task_options_and_format_headers(probe_ydl):
     def resolver(url, headers):
         return "https://cdn.example/resolved.mp4", {"X-Token": "abc"}
 
-    assert probe_download_size(task, resolver=resolver) == 2048
+    assert found(probe_download_size(task, resolver=resolver)) == (2048, "measured")
     [(url, _, opts)] = probe_ydl.extractions
     assert url == "https://cdn.example/resolved.mp4"
     assert "height<=720" in opts["format"]
@@ -138,7 +209,7 @@ def test_probe_retries_opted_in_provider_without_tls_verification(probe_ydl):
     probe_ydl.info = {"filesize": 1000}
     task = DownloadTask("probe", "https://doodstream.com/e/abc123")
 
-    assert probe_download_size(task, resolver=no_resolver) == 1000
+    assert found(probe_download_size(task, resolver=no_resolver)) == (1000, "exact")
     assert [opts["nocheckcertificate"] for _, _, opts in probe_ydl.extractions] == [False, True]
 
 
@@ -165,7 +236,7 @@ class BlockingProbe:
         self.release: dict[str, threading.Event] = {}
         self._lock = threading.Lock()
 
-    def __call__(self, task: DownloadTask) -> int | None:
+    def __call__(self, task: DownloadTask) -> SpaceEstimate | None:
         with self._lock:
             event = self.release.setdefault(task.title, threading.Event())
             self.started.append(task.title)
@@ -214,7 +285,12 @@ def test_probe_pool_limits_lookups_overall_and_per_provider(manager, monkeypatch
 
 
 def test_queued_sizes_reach_the_queue_api(client, manager, monkeypatch):
-    probe = BlockingProbe({"big": GIB, "small": 512 * 1024 ** 2, "broken": RuntimeError("no formats"), "unknown": None})
+    probe = BlockingProbe({
+        "big": SpaceEstimate(GIB),
+        "small": SpaceEstimate(512 * 1024 ** 2, kind="bitrate"),
+        "broken": RuntimeError("no formats"),
+        "unknown": None,
+    })
     probe.let_through("big", "small", "broken", "unknown")
     monkeypatch.setattr("server.downloader.probe_download_size", probe)
     fill_the_only_slot(manager)
@@ -231,6 +307,7 @@ def test_queued_sizes_reach_the_queue_api(client, manager, monkeypatch):
     assert data["queued_bytes"] == GIB + 512 * 1024 ** 2
     assert data["queued_size_str"] == "1.5 GB"
     assert (by_title["big"]["estimated_bytes"], by_title["big"]["estimated_str"]) == (GIB, "1.0 GB")
+    assert (by_title["big"]["estimate_kind"], by_title["small"]["estimate_kind"]) == ("exact", "bitrate")
     for title in ["broken", "unknown"]:
         assert by_title[title]["estimated_bytes"] is None
         assert by_title[title]["size_checked"] is True
@@ -241,16 +318,76 @@ def test_queued_sizes_reach_the_queue_api(client, manager, monkeypatch):
     assert (status["queued_bytes"], status["queued_size_str"]) == (GIB + 512 * 1024 ** 2, "1.5 GB")
 
 
+RANKED = ["exact", "measured", "approx", "bitrate", "hint"]
+
+
+@pytest.mark.parametrize("current", [None, *RANKED])
+@pytest.mark.parametrize("new", RANKED)
+def test_estimate_replaced_by_same_or_better_rank_only(current, new):
+    task = DownloadTask("rank", MEDIA_URL)
+    if current:
+        task.offer_estimate(100, current)
+    replaced = current is None or RANKED.index(new) <= RANKED.index(current)
+
+    assert task.offer_estimate(200, new) is replaced
+    assert (task.estimated_bytes, task.estimate_kind) == ((200, new) if replaced else (100, current))
+
+
+@pytest.mark.parametrize("size", [None, 0, -5, True, "100"])
+def test_unusable_estimate_is_ignored(size):
+    task = DownloadTask("rank", MEDIA_URL)
+    task.offer_estimate(100, "hint")
+
+    assert not task.offer_estimate(size, "exact")
+    assert (task.estimated_bytes, task.estimate_kind) == (100, "hint")
+
+
 @pytest.mark.manual_dispatch
-def test_probe_result_never_replaces_a_worker_estimate(manager, monkeypatch):
-    monkeypatch.setattr("server.downloader.probe_download_size", lambda task: 999)
+@pytest.mark.parametrize(
+    ("before", "probed", "after"),
+    [
+        # A worker's exact size outranks an approximation the lookup finished later.
+        ((500, "exact"), SpaceEstimate(999, kind="approx"), (500, "exact")),
+        # The lookup's exact size replaces the extension's hint; finding nothing keeps it.
+        ((500, "hint"), SpaceEstimate(999), (999, "exact")),
+        ((500, "hint"), None, (500, "hint")),
+    ],
+    ids=["worker-exact-kept", "hint-replaced", "hint-kept"],
+)
+def test_probe_result_follows_the_ranking(manager, monkeypatch, before, probed, after):
+    monkeypatch.setattr("server.downloader.probe_download_size", lambda task: probed)
     task = manager.add_task("https://example.com/v.mp4", title="v")
-    task.estimated_bytes = 500
+    task.offer_estimate(*before)
 
     manager._run_size_probe(task)
 
-    assert (task.estimated_bytes, task.size_checked, task.status) == (500, True, "queued")
+    assert (task.estimated_bytes, task.estimate_kind) == after
+    assert (task.size_checked, task.status) == (True, "queued")
     assert not manager._probe_threads
+
+
+@pytest.mark.parametrize(
+    ("size_hint", "expected"),
+    [
+        (734003200, (734003200, "hint")),
+        (MAX_SIZE_HINT_BYTES, (MAX_SIZE_HINT_BYTES, "hint")),
+        # Unusable hints are dropped; the download is still queued.
+        (MAX_SIZE_HINT_BYTES + 1, (None, None)),
+        (0, (None, None)),
+        (-1, (None, None)),
+        (1.5, (None, None)),
+        ("734003200", (None, None)),
+        (True, (None, None)),
+        (None, (None, None)),
+    ],
+)
+def test_download_api_takes_size_hint_from_extension(client, manager, size_hint, expected):
+    response = client.post("/api/download", json={"url": MEDIA_URL, "title": "Hinted", "size_hint": size_hint})
+
+    assert response.status_code == 200
+    data = response.json()["task"]
+    assert (data["estimated_bytes"], data["estimate_kind"]) == expected
+    assert manager.tasks[data["id"]].size_hint == expected[0]
 
 
 @pytest.mark.manual_dispatch
@@ -285,18 +422,24 @@ def queued_task(task_id: str, **size: Any) -> dict[str, Any]:
     ("tasks", "queued_size_str", "card_sizes", "note"),
     [
         (
-            [queued_task("known", estimated_bytes=GIB, estimated_str="1.0 GB", size_checked=True),
+            [queued_task("known", estimated_bytes=GIB, estimated_str="1.0 GB", estimate_kind="approx", size_checked=True),
              queued_task("unknown", size_checked=True),
              queued_task("pending")],
             "1.0 GB",
-            {"known": "≈ 1.0 GB", "unknown": "Size unknown", "pending": None},
+            {"known": ("≈ 1.0 GB", "Approximate download size reported by the source"),
+             "unknown": ("Size unknown", None), "pending": None},
             "≈ 1.0 GB to download + 2 unknown",
         ),
         (
-            [queued_task("known", estimated_bytes=GIB, estimated_str="1.0 GB", size_checked=True)],
-            "1.0 GB",
-            {"known": "≈ 1.0 GB"},
-            "≈ 1.0 GB to download",
+            # Exact and measured sizes need no "≈"; a hint shows before any lookup ran.
+            [queued_task("exact", estimated_bytes=GIB, estimated_str="1.0 GB", estimate_kind="exact", size_checked=True),
+             queued_task("measured", estimated_bytes=GIB, estimated_str="1.0 GB", estimate_kind="measured"),
+             queued_task("hint", estimated_bytes=GIB, estimated_str="1.0 GB", estimate_kind="hint")],
+            "3.0 GB",
+            {"exact": ("1.0 GB", "Download size reported by the source"),
+             "measured": ("1.0 GB", "Download size measured from the server response"),
+             "hint": ("≈ 1.0 GB", "Size the browser saw; the download may pick another version")},
+            "≈ 3.0 GB to download",
         ),
         ([queued_task("pending")], None, {"pending": None}, "Waiting for slots"),
     ],
@@ -332,7 +475,10 @@ def test_dashboard_shows_queued_sizes(browser, tasks, queued_size_str, card_size
             estimate = page.locator(f'.task-item[data-id="{task_id}"] .task-size-estimate')
             if size is None:
                 expect(estimate).to_have_count(0)
-            else:
-                expect(estimate).to_have_text(size)
+                continue
+            text, title = size
+            expect(estimate).to_have_text(text)
+            if title:
+                expect(estimate).to_have_attribute("title", title)
     finally:
         page.close()

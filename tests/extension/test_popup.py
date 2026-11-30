@@ -23,6 +23,7 @@ STREAMS = [
         "referer": "https://player.example.com/embed",
         "headers": {"User-Agent": "CapturedUA"},
         "title": "Video",
+        "size": 734003200,
     },
 ]
 
@@ -99,6 +100,7 @@ def test_download_keeps_selected_stream(browser, providers):
         payload = page.evaluate("window.__sentDownloads[0]")
         assert payload["url"] == chosen
         assert payload["headers"]["User-Agent"] == "CapturedUA"
+        assert payload["size_hint"] == 734003200
         assert page.input_value("#select-stream-choice") == chosen
         assert page.text_content("#stream-url-text") == chosen
     finally:
@@ -129,6 +131,8 @@ def test_page_download_leaves_header_filling_to_background(browser):
         assert payload["url"] == "https://site.example.com/watch"
         assert payload["referer"] == "https://site.example.com/watch"
         assert payload["headers"] == {}
+        # The page URL was never measured, so it carries no size.
+        assert payload.get("size_hint") is None
         assert page.text_content("#message-banner") == "Queued: Video (queued)"
     finally:
         page.close()

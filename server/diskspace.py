@@ -14,7 +14,7 @@ import time
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from server.utils import format_bytes
 
@@ -46,12 +46,34 @@ class DiskUsage:
     device: int
 
 
+# How a size estimate was found, best first:
+#   exact     the source's reported size of the selected format(s)
+#   measured  a response length for the selected format's own URL
+#   approx    the source's approximate size
+#   bitrate   bitrate x duration
+#   hint      a length the browser saw, maybe for another version of the media
+EstimateKind = Literal["exact", "measured", "approx", "bitrate", "hint"]
+ESTIMATE_RANK: dict[str, int] = {"exact": 0, "measured": 1, "approx": 2, "bitrate": 3, "hint": 4}
+
+
+def replaces_estimate(current: str | None, new: str) -> bool:
+    """Whether an estimate of kind `new` replaces one of kind `current`: the same or better wins."""
+    return current is None or ESTIMATE_RANK[new] <= ESTIMATE_RANK[current]
+
+
 @dataclass(frozen=True)
 class SpaceEstimate:
     """Bytes a download will write, plus the peak extra a post-processing copy needs."""
 
     download: int
     peak_extra: int = 0
+    kind: EstimateKind = "exact"
+
+
+def best_estimate(*estimates: SpaceEstimate | None) -> SpaceEstimate | None:
+    """The best-ranked of the given estimates; the earliest wins a tie."""
+    found = [e for e in estimates if e is not None]
+    return min(found, key=lambda e: ESTIMATE_RANK[e.kind]) if found else None
 
 
 def _existing_ancestor(path: str) -> Path | None:
@@ -127,16 +149,19 @@ def _number(value: Any) -> float | None:
     return float(value)
 
 
-def _format_size(fmt: Mapping[str, Any], duration: float | None) -> int | None:
-    """A format's size: exact, then approximate, then bitrate x duration."""
-    size = _number(fmt.get("filesize")) or _number(fmt.get("filesize_approx"))
+def _format_size(fmt: Mapping[str, Any], duration: float | None) -> tuple[int, EstimateKind] | None:
+    """A format's size and how it was found: exact, then approximate, then bitrate x duration."""
+    size = _number(fmt.get("filesize"))
     if size:
-        return int(size)
+        return int(size), "exact"
+    size = _number(fmt.get("filesize_approx"))
+    if size:
+        return int(size), "approx"
     tbr = _number(fmt.get("tbr"))
     length = _number(fmt.get("duration")) or duration
     if tbr and length:
         # tbr is in kbit/s.
-        return int(tbr * 1000 / 8 * length)
+        return int(tbr * 1000 / 8 * length), "bitrate"
     return None
 
 
@@ -159,7 +184,9 @@ def estimate_required_space(info: Any, extract_audio_kbps: float | None = None) 
         return estimate
     duration = _number(info.get("duration")) if isinstance(info, dict) else None
     extracted = int(extract_audio_kbps * 1000 / 8 * duration) if duration else estimate.download
-    return SpaceEstimate(download=estimate.download, peak_extra=estimate.peak_extra + extracted)
+    return SpaceEstimate(
+        download=estimate.download, peak_extra=estimate.peak_extra + extracted, kind=estimate.kind,
+    )
 
 
 def _estimate_download(info: Any) -> SpaceEstimate | None:
@@ -170,15 +197,18 @@ def _estimate_download(info: Any) -> SpaceEstimate | None:
     parts = info.get("requested_formats")
     if isinstance(parts, list) and parts:
         formats = [p for p in parts if isinstance(p, dict)]
-        sizes = [_format_size(p, duration) for p in formats]
-        if formats and all(s is not None for s in sizes):
-            total = sum(s for s in sizes if s is not None)
+        sizes = [s for p in formats if (s := _format_size(p, duration)) is not None]
+        if formats and len(sizes) == len(formats):
+            total = sum(size for size, _ in sizes)
+            # A sum is only as good as its roughest part.
+            kind = max((k for _, k in sizes), key=ESTIMATE_RANK.__getitem__)
             needs_copy = len(formats) > 1 or any(_writes_copy(p) for p in formats)
-            return SpaceEstimate(download=total, peak_extra=total if needs_copy else 0)
-    size = _format_size(info, None)
-    if size is None:
+            return SpaceEstimate(download=total, peak_extra=total if needs_copy else 0, kind=kind)
+    found = _format_size(info, None)
+    if found is None:
         return None
-    return SpaceEstimate(download=size, peak_extra=size if _writes_copy(info) else 0)
+    size, kind = found
+    return SpaceEstimate(download=size, peak_extra=size if _writes_copy(info) else 0, kind=kind)
 
 
 def bytes_on_disk(paths: Iterable[str]) -> int:

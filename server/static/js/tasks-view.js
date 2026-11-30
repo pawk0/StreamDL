@@ -25,10 +25,22 @@ function moveButtonsHtml(taskId, position, queuedCount) {
   return `<span class="queue-moves" role="group" aria-label="Queue position">${buttons.join('')}</span>`;
 }
 
-// A queued task's estimated download size, once the server has looked it up.
+// Where a size estimate came from (estimate_kind in server/diskspace.py), and whether it is exact.
+const ESTIMATE_KINDS = {
+  exact: { exact: true, title: 'Download size reported by the source' },
+  measured: { exact: true, title: 'Download size measured from the server response' },
+  approx: { exact: false, title: 'Approximate download size reported by the source' },
+  bitrate: { exact: false, title: 'Download size estimated from bitrate and duration' },
+  hint: { exact: false, title: 'Size the browser saw; the download may pick another version' },
+};
+const ROUGH_ESTIMATE = { exact: false, title: 'Estimated download size' };
+
+// A queued task's estimated download size, once one is known or the lookup has finished.
 function sizeEstimateHtml(task) {
   if (task.estimated_str) {
-    return `<span class="task-size-estimate" title="Estimated download size">≈ ${escapeHtml(task.estimated_str)}</span>`;
+    const kind = ESTIMATE_KINDS[task.estimate_kind] || ROUGH_ESTIMATE;
+    const text = (kind.exact ? '' : '≈ ') + task.estimated_str;
+    return `<span class="task-size-estimate" title="${escapeHtml(kind.title)}">${escapeHtml(text)}</span>`;
   }
   if (task.size_checked) {
     return '<span class="task-size-estimate task-size-unknown" title="The source does not report its size">Size unknown</span>';

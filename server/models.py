@@ -1,5 +1,6 @@
 """Typed HTTP contracts. Captured URLs and headers deliberately remain plain strings."""
 
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -19,6 +20,9 @@ from server.config import (
     TlsMode,
 )
 from server.utils import is_valid_http_url
+
+# Largest size hint accepted from a client; anything above is not a single video.
+MAX_SIZE_HINT_BYTES = 4 * 1024 ** 4
 
 
 class DownloadRequest(BaseModel):
@@ -43,6 +47,15 @@ class DownloadRequest(BaseModel):
     headers: dict[str, str] | None = None
     referer: str | None = None
     provider: str | None = None
+    # Total length the browser saw for `url`; display only, so an unusable value is dropped.
+    size_hint: int | None = None
+
+    @field_validator("size_hint", mode="before")
+    @classmethod
+    def plausible_size(cls, value: Any) -> int | None:
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 < value <= MAX_SIZE_HINT_BYTES:
+            return None
+        return value
 
     @field_validator("url")
     @classmethod
@@ -134,6 +147,7 @@ class TaskResponse(BaseModel):
     file_size_str: str | None
     estimated_bytes: int | None = None
     estimated_str: str | None = None
+    estimate_kind: str | None = None
     size_checked: bool = False
     thumbnail: str | None
     created_at: float

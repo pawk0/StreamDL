@@ -208,6 +208,7 @@ def queue_download(body: DownloadRequest, manager: Manager):
             fmt=body.format or settings["default_format"],
             headers=headers,
             provider_name=body.provider,
+            size_hint=body.size_hint,
         )
     # Exception text stays in the log, redacted and on one line (it can quote the request's
     # title): responses carry only fixed messages.

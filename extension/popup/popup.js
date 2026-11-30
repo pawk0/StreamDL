@@ -226,7 +226,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // Queues a download through the background worker, which fills in Referer, Origin and
   // User-Agent. Resolves once the outcome is shown.
-  async function queueDownload({ url, referer, headers }) {
+  async function queueDownload({ url, referer, headers, sizeHint }) {
     try {
       if (!(await checkServer())) {
         showBanner("Local server is offline! Start run_server.bat", "error");
@@ -240,6 +240,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         provider: detectProvider(url, referer, configuredProviders),
         quality: selectQuality.value,
         format: selectFormat.value,
+        size_hint: sizeHint,
       };
       const res = await new Promise((resolve) => {
         chrome.runtime.sendMessage({ action: "SEND_DOWNLOAD", payload }, resolve);
@@ -268,6 +269,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         url: streamUrl,
         referer: selectedStream?.referer || (activeTab ? activeTab.url : undefined),
         headers: selectedStream?.headers,
+        sizeHint: selectedStream?.size,
       });
     } finally {
       btnDownloadStream.disabled = false;

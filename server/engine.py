@@ -13,7 +13,7 @@ from typing import Any, cast
 import yt_dlp
 from yt_dlp.cookies import LenientSimpleCookie
 from yt_dlp.networking import HEADRequest
-from yt_dlp.networking.exceptions import SSLError, TransportError
+from yt_dlp.networking.exceptions import RequestError, SSLError, TransportError
 from yt_dlp.utils import ContentTooShortError, DownloadError, replace_extension
 
 from server.cleanup import release_file_handles
@@ -36,6 +36,7 @@ from server.diagnostics import (
 from server.diskspace import (
     SPACE_LEDGER,
     SpaceEstimate,
+    best_estimate,
     ensure_reserve,
     estimate_required_space,
     find_space_error,
@@ -53,6 +54,7 @@ from server.utils import (
     get_unique_base,
     is_generic_title,
     is_tls_cert_error,
+    normalize_url,
     sanitize_filename,
     staging_dir,
     title_stem,
@@ -275,6 +277,29 @@ def apply_info_metadata(task: DownloadTask, info: Mapping[str, Any]) -> None:
 def estimate_task_space(task: DownloadTask, info: Any) -> SpaceEstimate | None:
     """The disk space yt-dlp's selected format(s) need for this task's quality."""
     return estimate_required_space(info, MP3_QUALITY_KBPS if task.quality.lower() == "audio" else None)
+
+
+def _single_http_format_url(info: Mapping[str, Any]) -> str | None:
+    """The URL of the selected format when it is one plain-HTTP file, else None.
+
+    Merged formats and manifests (HLS, DASH) have no single response length.
+    """
+    url = info.get("url")
+    if info.get("requested_formats") or info.get("protocol") not in ("http", "https") or not url:
+        return None
+    return str(url)
+
+
+def hinted_estimate(task: DownloadTask, info: Mapping[str, Any]) -> SpaceEstimate | None:
+    """The extension's size hint as a measured size, when it is about the selected file.
+
+    The hint is the length the browser saw for the task's URL. It describes what the
+    download fetches only when yt-dlp selected that very URL as a single plain-HTTP file.
+    """
+    url = _single_http_format_url(info)
+    if not task.size_hint or url is None or normalize_url(url) != normalize_url(task.url):
+        return None
+    return SpaceEstimate(download=task.size_hint, kind="measured")
 
 
 @contextmanager
@@ -613,10 +638,13 @@ class _DownloadJob:
             info = ydl.extract_info(self.url, download=False)
             if info:
                 apply_info_metadata(task, info)
+                # Only yt-dlp's own estimate counts towards the disk-space check.
                 estimate = estimate_task_space(task, info)
                 if estimate is not None:
                     self.space_estimate = estimate
-                    task.estimated_bytes = estimate.download
+                for found in (estimate, hinted_estimate(task, info)):
+                    if found is not None:
+                        task.offer_estimate(found.download, found.kind)
                 task.size_checked = True
                 self._claim_planned_name(ydl, info)
         except Exception as extract_err:  # noqa: BLE001 - non-fatal pre-extraction failure should not abort download
@@ -714,40 +742,50 @@ def _ignore_hook(_d: Mapping[str, Any]) -> None:
     """Progress and post-processing hook for runs that download nothing."""
 
 
-def _head_content_length(ydl: Any, info: Mapping[str, Any]) -> int | None:
-    """Content-Length of a single plain-HTTP format, read with a HEAD request; None if unknown.
+def _head_estimate(ydl: Any, info: Mapping[str, Any]) -> SpaceEstimate | None:
+    """The Content-Length of a single plain-HTTP format, read with a HEAD request.
 
-    Direct media links carry no size in yt-dlp's metadata. Merged formats and manifests
-    (HLS, DASH) are skipped: one response length does not describe them.
+    Direct media links carry no size in yt-dlp's metadata. None when the format is not
+    one plain-HTTP file or the server does not answer with a usable length.
     """
-    url = info.get("url")
-    if info.get("requested_formats") or info.get("protocol") not in ("http", "https") or not url:
+    url = _single_http_format_url(info)
+    if url is None:
         return None
-    response = ydl.urlopen(HEADRequest(url, headers=dict(info.get("http_headers") or {})))
     try:
-        length = response.headers.get("Content-Length")
-    finally:
-        response.close()
-    return int(length) if length and length.isdigit() and int(length) > 0 else None
+        response = ydl.urlopen(HEADRequest(url, headers=dict(info.get("http_headers") or {})))
+        try:
+            length = response.headers.get("Content-Length")
+        finally:
+            response.close()
+    except (RequestError, OSError, ValueError) as err:
+        logger.debug("HEAD size lookup failed for %s: %s", redact_url(url), redact_message(str(err)))
+        return None
+    if not length or not length.isdigit() or int(length) <= 0:
+        return None
+    return SpaceEstimate(download=int(length), kind="measured")
 
 
-def _probe_once(task: DownloadTask, opts: dict[str, Any], url: str, headers: Mapping[str, str]) -> int | None:
+def _probe_once(
+    task: DownloadTask, opts: dict[str, Any], url: str, headers: Mapping[str, str],
+) -> SpaceEstimate | None:
     with open_ydl(opts, url, headers) as ydl:
         info = ydl.extract_info(url, download=False)
         if not info:
             return None
         estimate = estimate_task_space(task, info)
-        if estimate is not None:
-            return estimate.download
-        return _head_content_length(ydl, info)
+        if estimate is not None and estimate.kind == "exact":
+            return estimate
+        # A response length beats an approximation; the hint saves the HEAD request.
+        return best_estimate(estimate, hinted_estimate(task, info) or _head_estimate(ydl, info))
 
 
-def probe_download_size(task: DownloadTask, resolver: UrlResolver | None = None) -> int | None:
+def probe_download_size(task: DownloadTask, resolver: UrlResolver | None = None) -> SpaceEstimate | None:
     """Estimate how many bytes a task will download, without downloading or changing it.
 
     Uses the resolver, options, cookies and TLS fallback the download itself would, so the
-    estimate matches the format the download picks. Returns None when the size cannot be
-    told, and raises when extraction fails. The caller owns the task and applies the result.
+    estimate matches the format the download picks. Returns the best-ranked estimate found
+    (its `download` and `kind`), None when the size cannot be told, and raises when
+    extraction fails. The caller owns the task and offers the result to it.
     """
     settings = load_settings()
     url, headers = _resolve_stream(task, resolver or resolve_url)

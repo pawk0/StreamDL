@@ -64,8 +64,8 @@ class DownloadManager:
       - A task's files are deleted only while no worker runs it. A task cancelled or
         cleared mid-run is cleaned up by its own worker thread once the engine returns.
       - Size probes only read metadata: they never change a task's status or files, and
-        apply their result under the lock. The dispatcher starts them, so a manager that
-        was never started makes no requests.
+        hand their result to DownloadTask.offer_estimate, which ranks every source. The
+        dispatcher starts them, so a manager that was never started makes no requests.
     """
 
     def __init__(self):
@@ -139,6 +139,7 @@ class DownloadManager:
         provider_id: str | None = None,
         provider_name: str | None = None,
         provider_limit: int | None = None,
+        size_hint: int | None = None,
     ) -> DownloadTask:
         task_id = str(uuid.uuid4())[:8]
 
@@ -172,6 +173,9 @@ class DownloadManager:
                 provider_name=provider_name,
                 provider_limit=provider_limit,
             )
+            if size_hint:
+                task.size_hint = size_hint
+                task.offer_estimate(size_hint, "hint")
             self.tasks[task_id] = task
             self.task_order.append(task_id)
         self._wake.set()
@@ -524,18 +528,18 @@ class DownloadManager:
 
     def _run_size_probe(self, task: DownloadTask) -> None:
         """Size probe thread body; _start_size_probes_locked registered the thread first."""
-        size = None
+        estimate = None
         try:
-            size = probe_download_size(task)
+            estimate = probe_download_size(task)
         except Exception as err:  # noqa: BLE001 - a failed lookup only leaves the size unknown
             logger.info("Task %s size lookup failed: %s", task.id, redact_message(str(err)))
         finally:
+            # Before size_checked, so the task never reads as checked without its size.
+            if estimate is not None:
+                task.offer_estimate(estimate.download, estimate.kind)
             with self._lock:
                 self._probe_threads.pop(task.id, None)
                 task.size_checked = True
-                # A worker that started meanwhile has a fresher estimate; keep it.
-                if size and task.estimated_bytes is None:
-                    task.estimated_bytes = size
             # A probe slot was freed; let the dispatcher start the next lookup.
             self._wake.set()
 
