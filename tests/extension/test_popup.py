@@ -23,6 +23,7 @@ STREAMS = [
         "referer": "https://player.example.com/embed",
         "headers": {"User-Agent": "CapturedUA"},
         "title": "Video",
+        "size": 734003200,
     },
 ]
 
@@ -99,8 +100,28 @@ def test_download_keeps_selected_stream(browser, providers):
         payload = page.evaluate("window.__sentDownloads[0]")
         assert payload["url"] == chosen
         assert payload["headers"]["User-Agent"] == "CapturedUA"
+        assert payload["size_hint"] == 734003200
         assert page.input_value("#select-stream-choice") == chosen
         assert page.text_content("#stream-url-text") == chosen
+    finally:
+        page.close()
+
+
+def test_stream_list_and_preview_show_captured_size(browser):
+    page = open_popup(browser, [])
+    try:
+        labels = page.eval_on_selector_all("#select-stream-choice option", "opts => opts.map(o => o.textContent)")
+        assert not labels[0].endswith("MB")
+        assert labels[1].endswith(" · 700.0 MB")
+
+        # The first stream has no size, so its badge stays hidden until a measured one is picked.
+        badge = page.locator("#stream-size-badge")
+        assert not badge.is_visible()
+        page.select_option("#select-stream-choice", STREAMS[1]["url"])
+        assert badge.is_visible()
+        assert badge.text_content() == "700.0 MB"
+        page.select_option("#select-stream-choice", STREAMS[0]["url"])
+        assert not badge.is_visible()
     finally:
         page.close()
 
@@ -129,6 +150,8 @@ def test_page_download_leaves_header_filling_to_background(browser):
         assert payload["url"] == "https://site.example.com/watch"
         assert payload["referer"] == "https://site.example.com/watch"
         assert payload["headers"] == {}
+        # The page URL was never measured, so it carries no size.
+        assert payload.get("size_hint") is None
         assert page.text_content("#message-banner") == "Queued: Video (queued)"
     finally:
         page.close()

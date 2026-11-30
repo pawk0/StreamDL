@@ -20,7 +20,8 @@ def isolated_env(tmp_path, monkeypatch, request):
     3. Creates and shuts down a fresh manager for each test.
     4. Guarantees that production settings.json is never touched.
     5. Outside live tests, replaces the engine the dispatcher runs with a fake that
-       idles until paused or cancelled, so queued tasks never reach the network.
+       idles until paused or cancelled, and the queued-task size probe with one that
+       finds no size, so queued tasks never reach the network.
        Tests marked manual_dispatch get no dispatcher (tasks stay queued) and the
        real engine, for driving manager._execute_download or task state themselves.
     """
@@ -47,6 +48,7 @@ def isolated_env(tmp_path, monkeypatch, request):
             while not task.pause_requested and not task.cancel_requested:
                 time.sleep(0.01)
         monkeypatch.setattr("server.downloader.execute_download", local_download)
+        monkeypatch.setattr("server.downloader.probe_download_size", lambda task: None)
     if manual_dispatch:
         # Also covers the app lifespan (client fixture), which calls manager.start() itself.
         monkeypatch.setattr(manager, "start", lambda: None)

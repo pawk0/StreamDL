@@ -187,6 +187,63 @@ def test_response_can_discover_unregistered_stream(extension_page):
     assert streams[0]["url"] == "https://cdn.example.com/video/stream"
 
 
+def test_responses_record_media_size_for_known_streams(fresh_worker):
+    streams = fresh_worker().evaluate("""async () => {
+        const tabId = 31;
+        const mp4 = "https://cdn.example.com/v/clip.mp4?t=1";
+        const hls = "https://cdn.example.com/w/master.m3u8";
+        const dood = "https://cdn.example.com/x/stream";
+        const respond = (url, statusCode, headers) => window.__responseListeners[0]({tabId, url, statusCode,
+            type: "media", responseHeaders: Object.entries(headers).map(([name, value]) => ({name, value}))});
+        for (const url of [mp4, hls, dood]) window.__requestListeners[0]({tabId, url, type: "media"});
+        respond(mp4, 206, {"Content-Type": "video/mp4", "Content-Range": "bytes 0-1023/734003200"});
+        // A manifest served without a manifest content type still gets no size.
+        respond(hls, 200, {"Content-Type": "text/plain", "Content-Length": "2048"});
+        // Media answered as octet-stream is not registered by type, but its known stream gets the size.
+        respond(dood, 206, {"Content-Type": "application/octet-stream", "Content-Range": "bytes 0-1/52428800"});
+        // A response for a URL no stream has records nothing.
+        respond("https://cdn.example.com/y/unknown.bin", 200, {"Content-Length": "999"});
+        return await window.__getStreams(tabId);
+    }""")
+    sizes = {s["url"]: s.get("size") for s in streams}
+    assert sizes == {
+        "https://cdn.example.com/v/clip.mp4?t=1": 734003200,
+        "https://cdn.example.com/w/master.m3u8": None,
+        "https://cdn.example.com/x/stream": 52428800,
+    }
+
+
+def test_refreshed_signed_url_drops_the_old_size(fresh_worker):
+    """A size belongs to the URL it was measured on; a refreshed URL waits for its own response."""
+    streams = fresh_worker().evaluate("""async () => {
+        const tabId = 32;
+        const old = "https://cdn.example.com/v/clip.mp4?t=old";
+        window.__requestListeners[0]({tabId, url: old, type: "media"});
+        window.__responseListeners[0]({tabId, url: old, statusCode: 200, type: "media",
+            responseHeaders: [{name: "Content-Type", value: "video/mp4"}, {name: "Content-Length", value: "1000"}]});
+        window.__requestListeners[0]({tabId, url: "https://cdn.example.com/v/clip.mp4?t=fresh", type: "media"});
+        return await window.__getStreams(tabId);
+    }""")
+    assert [(s["url"], s.get("size")) for s in streams] == [("https://cdn.example.com/v/clip.mp4?t=fresh", None)]
+
+
+def test_download_request_forwards_size_hint(extension_page):
+    payloads = []
+
+    def capture_download(route):
+        payloads.append(route.request.post_data_json)
+        route.fulfill(status=200, content_type="application/json", body='{"success": true}')
+
+    extension_page.route("**/api/download", capture_download)
+    extension_page.evaluate("""async () => {
+        await sendDownloadRequest({url: "https://cdn.example.com/v/clip.mp4", size_hint: 734003200});
+        await sendDownloadRequest({url: "https://cdn.example.com/v/other.mp4"});
+    }""")
+    extension_page.unroute("**/api/download")
+    assert payloads[0]["size_hint"] == 734003200
+    assert "size_hint" not in payloads[1]
+
+
 def test_streams_survive_background_restart(fresh_worker):
     first = fresh_worker()
     session = first.evaluate("""async () => {
