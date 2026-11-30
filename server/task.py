@@ -73,9 +73,12 @@ class DownloadTask:
         provider_id: str | None = None,
         provider_name: str | None = None,
         provider_limit: int | None = None,
+        page_url: str | None = None,
     ):
         self.id = task_id
         self.url = url
+        # The webpage the stream was found on; display only, never sent with requests.
+        self.page_url = page_url
         self.title = title or "Fetching info..."
         self.quality = quality
         self.format = fmt
@@ -137,6 +140,7 @@ class DownloadTask:
         return {
             "id": self.id,
             "url": self.url,
+            "page_url": self.page_url,
             "title": self.title,
             "quality": self.quality,
             "format": self.format,

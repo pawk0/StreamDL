@@ -130,6 +130,7 @@ class DownloadManager:
         provider_id: str | None = None,
         provider_name: str | None = None,
         provider_limit: int | None = None,
+        page_url: str | None = None,
     ) -> DownloadTask:
         task_id = str(uuid.uuid4())[:8]
 
@@ -162,6 +163,7 @@ class DownloadManager:
                 provider_id=provider_id,
                 provider_name=provider_name,
                 provider_limit=provider_limit,
+                page_url=page_url,
             )
             self.tasks[task_id] = task
             self.task_order.append(task_id)

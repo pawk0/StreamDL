@@ -74,3 +74,6 @@ def test_app_js_dynamic_buttons_have_aria_labels():
 
     # Verify btn-retry has aria-label
     assert re.search(r'class="[^"]*btn-retry[^"]*"[^>]*aria-label="Retry download"', js_content)
+
+    # Verify the task URL copy buttons have aria-label
+    assert re.search(r'class="btn-copy"[^>]*aria-label="Copy \$\{', js_content)

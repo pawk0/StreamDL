@@ -949,3 +949,59 @@ def test_single_queued_task_has_no_move_buttons(browser_context):
         assert page.locator(".btn-move").count() == 0
     finally:
         page.close()
+
+
+STUB_CLIPBOARD_JS = """
+    window.__copied = [];
+    Object.defineProperty(navigator, 'clipboard', { value: {
+        writeText: async text => {
+            if (window.__clipboardBroken) throw new Error('denied');
+            window.__copied.push(text);
+        },
+    } });
+    document.execCommand = () => !window.__clipboardBroken;
+"""
+
+
+def test_task_page_link_and_copy_buttons(browser_context):
+    from playwright.sync_api import expect
+
+    stream = "https://cdn.example.com/hls/master.m3u8?token=a&b=1"
+    base = {"title": "T", "status": "downloading", "quality": "best", "format": "mp4", "progress": 5}
+    tasks = [
+        {**base, "id": "with-page", "url": stream, "page_url": "https://site.example.com/watch?v=1&t=2"},
+        {**base, "id": "page-is-stream", "url": "https://site.example.com/watch", "page_url": "https://site.example.com/watch"},
+        {**base, "id": "no-page", "url": "https://example.com/v.mp4"},
+        {**base, "id": "bad-page", "url": "https://example.com/w.mp4", "page_url": "javascript:alert(1)"},
+    ]
+    page = open_rendered_dashboard(browser_context, tasks)
+    page.add_init_script(STUB_CLIPBOARD_JS)
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        card = page.locator('.task-item[data-id="with-page"]')
+        link = card.locator(".task-url-page a.task-url-text")
+        assert link.get_attribute("href") == "https://site.example.com/watch?v=1&t=2"
+        assert link.get_attribute("target") == "_blank"
+        assert link.get_attribute("rel") == "noopener noreferrer"
+        assert card.locator(".task-url-stream .task-url-text").inner_text() == stream
+        assert card.locator(".task-url-stream a").count() == 0
+
+        # A page that is the stream itself, a missing page and a non-http page show no page line.
+        for task_id in ["page-is-stream", "no-page", "bad-page"]:
+            other = page.locator(f'.task-item[data-id="{task_id}"]')
+            assert other.locator(".task-url-page").count() == 0
+            assert other.locator(".task-url-stream .btn-copy").count() == 1
+        assert page.locator("a.task-url-text").count() == 1
+
+        card.locator(".task-url-page .btn-copy").click()
+        expect(page.locator("#toast-container .toast").last).to_have_text("Page URL copied")
+        card.locator(".task-url-stream .btn-copy").click()
+        expect(page.locator("#toast-container .toast").last).to_have_text("Stream URL copied")
+        assert page.evaluate("window.__copied") == ["https://site.example.com/watch?v=1&t=2", stream]
+
+        # With the Clipboard API refusing and the fallback failing too, the user is told.
+        page.evaluate("window.__clipboardBroken = true")
+        card.locator(".task-url-stream .btn-copy").click()
+        expect(page.locator("#toast-container .toast.error").last).to_have_text("Could not copy to the clipboard")
+    finally:
+        page.close()

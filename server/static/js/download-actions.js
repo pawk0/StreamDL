@@ -1,4 +1,4 @@
-import { apiError, showToast } from './ui.js';
+import { apiError, copyText, showToast } from './ui.js';
 
 // Task card buttons and the endpoint each posts to; `ok` is the toast on success.
 const TASK_ACTIONS = [
@@ -64,8 +64,16 @@ export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilt
     return true;
   }
 
-  // Delegated event listener for task cards (clear, pause/resume, retry, cancel, open file, map provider)
+  // Delegated event listener for task cards (clear, pause/resume, retry, cancel, open file,
+  // copy URL, map provider)
   tasksContainer.addEventListener('click', async (e) => {
+    const copyBtn = e.target.closest('.btn-copy');
+    if (copyBtn) {
+      const copied = await copyText(copyBtn.dataset.copy || '');
+      showToast(copied ? `${copyBtn.dataset.what} copied` : 'Could not copy to the clipboard', copied ? 'info' : 'error');
+      return;
+    }
+
     for (const { selector, action, ...messages } of TASK_ACTIONS) {
       const btn = e.target.closest(selector);
       if (!btn) continue;

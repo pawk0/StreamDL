@@ -39,6 +39,7 @@ def test_dashboard_xss_sanitization(browser_context):
             "id": "task-downloading",
             "title": '<img src=x onerror="window.__xss_title = true"> Malicious Title',
             "url": '"><img src=x onerror="window.__xss_url = true">https://example.com/stream',
+            "page_url": 'https://example.com/"><img src=x onerror="window.__xss_page = true">',
             "thumbnail": 'x" onerror="window.__xss_thumb = true"',
             "quality": "1080p",
             "format": "mp4",
@@ -55,6 +56,7 @@ def test_dashboard_xss_sanitization(browser_context):
             "id": "task-failed",
             "title": "Failed Task",
             "url": "https://example.com/fail",
+            "page_url": "javascript:window.__xss_page_js = true",
             "thumbnail": "javascript:window.__xss_js_url = true",
             "quality": "720p",
             "format": "mkv",
@@ -114,6 +116,9 @@ def test_dashboard_xss_sanitization(browser_context):
     assert page.evaluate("window.__xss_error") is None, "XSS executed via task.error_message!"
     assert page.evaluate("window.__xss_filename") is None, "XSS executed via task.filename!"
     assert page.evaluate("window.__xss_provider") is None, "XSS executed via task.provider!"
+    assert page.evaluate("window.__xss_page") is None, "XSS executed via task.page_url!"
+    assert page.evaluate("window.__xss_page_js") is None, "XSS executed via task.page_url javascript: scheme!"
+    assert page.locator('a[href^="javascript:"]').count() == 0
 
     # Verify that the text is rendered as safe text content rather than unescaped HTML tags
     title_text = page.locator(".task-title").first.inner_text()

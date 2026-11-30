@@ -73,6 +73,34 @@ def test_download_accepts_http_urls(client, manager, url, stored):
 
 
 @pytest.mark.parametrize(
+    ("page_url", "stored"),
+    [
+        ("https://www.example.com/watch/123", "https://www.example.com/watch/123"),
+        ("  http://example.com/page?id=1#t=30\n", "http://example.com/page?id=1#t=30"),
+        (None, None),
+        ("", None),
+        ("   ", None),
+        ("javascript:alert(1)", None),
+        ("chrome://newtab/", None),
+        ("file:///home/user/page.html", None),
+        ("https://", None),
+        (123, None),
+        (["https://example.com/"], None),
+    ],
+)
+def test_download_page_url_is_kept_or_dropped(client, manager, page_url, stored):
+    # The page URL is display only: an unusable one never blocks the download.
+    response = client.post("/api/download", json={"url": "https://cdn.example.com/master.m3u8", "page_url": page_url})
+    assert response.status_code == 200
+    body = response.json()["task"]
+    task = manager.tasks[body["id"]]
+    assert task.page_url == stored
+    assert body["page_url"] == stored
+    assert "Referer" not in task.headers
+    assert [t["page_url"] for t in client.get("/api/queue").json()["tasks"]] == [stored]
+
+
+@pytest.mark.parametrize(
     ("field", "value"),
     [
         ("max_concurrent", 0),

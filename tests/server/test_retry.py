@@ -50,7 +50,7 @@ def test_retry_requeues_failed_task_with_same_output(client, manager, monkeypatc
 
 @pytest.mark.manual_dispatch
 def test_retry_waits_for_a_free_slot_at_the_end_of_the_queue(manager):
-    task = DownloadTask("failed", "https://example.com/a.mp4", title="My Clip")
+    task = DownloadTask("failed", "https://example.com/a.mp4", title="My Clip", page_url="https://example.com/watch")
     task.status = "failed"
     task.error_message = "boom"
     task.completed_at = time.time()
@@ -62,6 +62,7 @@ def test_retry_waits_for_a_free_slot_at_the_end_of_the_queue(manager):
     assert manager.retry_task(task.id)
     assert manager.task_order == [later.id, task.id]
     assert task.to_dict()["status"] == "queued"
+    assert task.to_dict()["page_url"] == "https://example.com/watch"
     assert task.completed_at is None
     assert task.file_size is None
     assert manager._reserved_names[task.id] == "my clip"

@@ -98,6 +98,7 @@ def test_download_keeps_selected_stream(browser, providers):
 
         payload = page.evaluate("window.__sentDownloads[0]")
         assert payload["url"] == chosen
+        assert payload["page_url"] == "https://site.example.com/watch"
         assert payload["headers"]["User-Agent"] == "CapturedUA"
         assert page.input_value("#select-stream-choice") == chosen
         assert page.text_content("#stream-url-text") == chosen
@@ -128,6 +129,7 @@ def test_page_download_leaves_header_filling_to_background(browser):
         payload = page.evaluate("window.__sentDownloads[0]")
         assert payload["url"] == "https://site.example.com/watch"
         assert payload["referer"] == "https://site.example.com/watch"
+        assert payload["page_url"] == "https://site.example.com/watch"
         assert payload["headers"] == {}
         assert page.text_content("#message-banner") == "Queued: Video (queued)"
     finally:
