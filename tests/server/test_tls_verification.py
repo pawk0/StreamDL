@@ -5,6 +5,7 @@ import urllib.request
 
 import pytest
 import yt_dlp
+from yt_dlp.utils import DownloadError
 
 from server.config import (
     DEFAULT_SETTINGS,
@@ -464,7 +465,7 @@ def test_tls_fallback_warning_redacts_url_query(monkeypatch, caplog):
 
         def extract_info(self, url, download=True):
             if not self.params.get("nocheckcertificate"):
-                raise yt_dlp.utils.DownloadError(
+                raise DownloadError(
                     f"Unable to download webpage {url}?sig=error-secret: "
                     "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed"
                 )
