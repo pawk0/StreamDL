@@ -323,6 +323,23 @@ function deriveOriginFromReferer(referer) {
 }
 
 /**
+ * Headers for a download request: the captured ones, plus Referer, an Origin derived from
+ * the Referer, and User-Agent wherever the capture lacks them (in any letter case).
+ */
+function fillRequestHeaders(captured, { referer = "", userAgent = "" } = {}) {
+  const headers = { ...(captured || {}) };
+  const keyOf = (name) => Object.keys(headers).find((key) => key.toLowerCase() === name.toLowerCase());
+  const fill = (name, value) => {
+    if (value && !keyOf(name)) headers[name] = value;
+  };
+  fill("Referer", referer);
+  const refererKey = keyOf("Referer");
+  fill("Origin", refererKey ? deriveOriginFromReferer(headers[refererKey]) : "");
+  fill("User-Agent", userAgent);
+  return headers;
+}
+
+/**
  * Matches a provider pattern against the host of a URL, the same way the server's
  * _find_provider in server/config.py does: "*dood.to*" matches dood.to and its
  * subdomains, and a pattern without a dot, such as "*dood*", matches by site name.
@@ -431,6 +448,7 @@ if (typeof globalThis !== "undefined") {
     analyzeStreamUrl,
     extractHeaders,
     deriveOriginFromReferer,
+    fillRequestHeaders,
     DOODSTREAM_DOMAINS,
     doodstreamRequestFilters,
     isDomainOrSubdomain,
@@ -455,6 +473,7 @@ if (typeof module !== "undefined" && module.exports) {
     analyzeStreamUrl,
     extractHeaders,
     deriveOriginFromReferer,
+    fillRequestHeaders,
     DOODSTREAM_DOMAINS,
     doodstreamRequestFilters,
     isDomainOrSubdomain,

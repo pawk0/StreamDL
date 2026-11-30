@@ -275,6 +275,28 @@ def test_derive_origin_from_referer(browser_page, referer: str | None, expected_
     assert res == expected_origin
 
 
+@pytest.mark.parametrize(
+    ("captured", "referer", "expected"),
+    [
+        ({}, "https://p.example.com/embed?id=1",
+         {"Referer": "https://p.example.com/embed?id=1", "Origin": "https://p.example.com", "User-Agent": "UA"}),
+        ({"referer": "https://a.example.com/x"}, "https://b.example.com/y",
+         {"referer": "https://a.example.com/x", "Origin": "https://a.example.com", "User-Agent": "UA"}),
+        ({"Origin": "https://o.example.com", "user-agent": "Captured"}, "https://p.example.com/",
+         {"Origin": "https://o.example.com", "user-agent": "Captured", "Referer": "https://p.example.com/"}),
+        ({}, "", {"User-Agent": "UA"}),
+        (None, "not a url", {"Referer": "not a url", "User-Agent": "UA"}),
+    ],
+    ids=["fills-all", "keeps-captured-referer", "keeps-captured-origin-and-ua", "no-referer", "bad-referer"],
+)
+def test_fill_request_headers(browser_page, captured, referer, expected):
+    result = browser_page.evaluate(
+        "([captured, referer]) => StreamDLUtils.fillRequestHeaders(captured, {referer, userAgent: 'UA'})",
+        [captured, referer],
+    )
+    assert result == expected
+
+
 LULUSTREAM_PROVIDER = {"id": "lulustream", "name": "LuluStream", "patterns": ["*cdn-tnmr.org*", "*lulustream.com*"]}
 
 
