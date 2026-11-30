@@ -32,6 +32,7 @@ from yt_dlp.networking.exceptions import HTTPError, RequestError
 
 from server.engine import build_ydl_options
 from server.resolvers import (
+    find_pass_md5_path,
     is_doodstream_embed_url,
     open_url_with_tls_policy,
     resolve_doodstream,
@@ -51,9 +52,9 @@ USER_AGENT = (
 PROBE_BYTES = 1024
 ORIGIN_VARIANTS = ["absent", "same-site", "cross-site"]
 
-# The patterns resolve_doodstream tries, in its order (server/resolvers.py, step 2), and its token pattern.
-RESOLVER_PASS_PATTERN = re.compile(r"(/pass_md5/[a-zA-Z0-9_\-]+)")
-RESOLVER_GET_PATTERN = re.compile(r"\$\.get\('(/pass_md5/[^']+)'")
+# Only the path's first segment: what the resolver used to request, which Doodstream answers 404.
+FIRST_SEGMENT_PATTERN = re.compile(r"(/pass_md5/[a-zA-Z0-9_\-]+)")
+# The token pattern resolve_doodstream uses (server/resolvers.py, step 5).
 RESOLVER_TOKEN_PATTERN = re.compile(r"token=['\"]?([a-zA-Z0-9]+)")
 # Every pass_md5 path in the page, whatever quotes or call surround it.
 ANY_PASS_PATH = re.compile(r"/pass_md5/[^'\"\s<>()]+")
@@ -112,7 +113,7 @@ def _base(url: str) -> str:
 
 
 def test_pass_md5_diagnostics(embed_url):
-    """Reports why pass_md5 fails, if it does: path extraction, a redirect, or missing cookies."""
+    """Reports how pass_md5 answers each candidate path, host and cookie set, without asserting."""
     page_url = re.sub(r"/d/", "/e/", embed_url)  # as resolve_doodstream does
     status, final_url, headers, body = _fetch(page_url, {"User-Agent": USER_AGENT, "Referer": page_url})
     html = body.decode("utf-8", errors="ignore")
@@ -126,16 +127,16 @@ def test_pass_md5_diagnostics(embed_url):
         f"pass_md5 paths in page: {[_path_shape(p) for p in dict.fromkeys(ANY_PASS_PATH.findall(html))]}",
     ]
 
-    first = RESOLVER_PASS_PATTERN.search(html)
-    get_call = RESOLVER_GET_PATTERN.search(html)
+    resolver_path = find_pass_md5_path(html)
+    first = FIRST_SEGMENT_PATTERN.search(html)
     token = RESOLVER_TOKEN_PATTERN.search(html)
-    lines.append(f"resolver's first pattern takes: {_path_shape(first.group(1)) if first else None}")
-    lines.append(f"resolver's $.get pattern takes: {_path_shape(get_call.group(1)) if get_call else None}")
+    lines.append(f"resolver takes: {_path_shape(resolver_path) if resolver_path else None}")
+    lines.append(f"first segment only: {_path_shape(first.group(1)) if first else None}")
     lines.append(f"token= value: {_shape(token.group(1)) if token else None}")
-    if get_call and token:
-        lines.append(f"$.get path ends with the token= value: {get_call.group(1).endswith('/' + token.group(1))}")
+    if resolver_path and token:
+        lines.append(f"resolver's path ends with the token= value: {resolver_path.endswith('/' + token.group(1))}")
 
-    paths = {"first-pattern": first.group(1) if first else None, "$.get-pattern": get_call.group(1) if get_call else None}
+    paths = {"resolver": resolver_path, "first-segment": first.group(1) if first else None}
     pages = {"original host": page_url, "redirect host": final_url if redirected else None}
     cookie_modes = {"no cookies": "", "embed cookies": "; ".join(cookies) if cookies else None}
     tried: set[tuple[str, str, str]] = set()

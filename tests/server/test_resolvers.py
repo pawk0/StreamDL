@@ -10,6 +10,7 @@ from server.resolvers import (
     ResolvedStream,
     ResolverRegistry,
     default_resolver_registry,
+    find_pass_md5_path,
     is_doodstream_embed_url,
     is_doodstream_url,
     register_resolver,
@@ -125,6 +126,25 @@ def test_is_doodstream_url_does_not_depend_on_provider_settings(providers):
 ])
 def test_is_doodstream_embed_url(url, expected):
     assert is_doodstream_embed_url(url) is expected
+
+
+# The shape of a live player's pass_md5 path: /pass_md5/<id>-<n>-<n>-<timestamp>-<hash>/<token>.
+REAL_PASS_PATH = "/pass_md5/123456789-101-202-1764460800-0123456789abcdef0123456789abcdef/abcdefghijklmnopqrstuvwx"
+
+
+@pytest.mark.parametrize("html, expected", [
+    (f"$.get('{REAL_PASS_PATH}', function(data) {{ makePlay(); }});", REAL_PASS_PATH),
+    (f'$.get( "{REAL_PASS_PATH}" , cb);', REAL_PASS_PATH),
+    (f"<a href='/pass_md5/decoy'>x</a><script>$.get('{REAL_PASS_PATH}', cb);</script>", REAL_PASS_PATH),
+    (f"var u = '{REAL_PASS_PATH}';", REAL_PASS_PATH),
+    ('<script src="/pass_md5/xyz"></script>', "/pass_md5/xyz"),
+    ("$.get('/pass_md5/abc-1/tok?x=1', cb);", "/pass_md5/abc-1/tok"),
+    ("$.get('/pass_md5/abc-1/../../admin', cb);", "/pass_md5/abc-1"),
+    ("<html>no player here</html>", None),
+], ids=["get-call", "get-call-double-quotes", "get-call-beats-earlier-text", "bare-path",
+        "single-segment", "stops-at-query", "stops-at-dot-segment", "none"])
+def test_find_pass_md5_path(html, expected):
+    assert find_pass_md5_path(html) == expected
 
 
 # =========================================================================
@@ -255,6 +275,42 @@ def test_resolve_doodstream_custom_user_agent_propagation(monkeypatch):
     assert len(captured_requests) == 2
     for r in captured_requests:
         assert r.get_header("User-agent") == custom_ua
+
+
+def test_resolve_doodstream_requests_full_pass_md5_path(monkeypatch):
+    """A live player's two-segment pass_md5 path is requested whole; a truncated one answers 404."""
+    token = REAL_PASS_PATH.rsplit("/", 1)[1]
+    html = (
+        f"<script>$.get('{REAL_PASS_PATH}', function(data) {{ makePlay(); }});</script>"
+        f"<script>var t = 'token={token}&expiry=';</script>"
+    ).encode()
+    requested = []
+
+    def mock_urlopen(req, timeout=12):
+        requested.append(req.full_url)
+        if "/pass_md5/" in req.full_url and not req.full_url.endswith(REAL_PASS_PATH):
+            raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)  # pyrefly: ignore [bad-argument-type] - mock HTTPError
+
+        class MockResp:
+            def read(self):
+                return b"https://rs1.cloudatacdn.com/abc/" if "/pass_md5/" in req.full_url else html
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
+        return MockResp()
+
+    monkeypatch.setattr("urllib.request.urlopen", mock_urlopen)
+
+    resolved = resolve_doodstream("https://playmogo.com/d/abc123")
+
+    assert requested == ["https://playmogo.com/e/abc123", f"https://playmogo.com{REAL_PASS_PATH}"]
+    assert resolved is not None
+    assert resolved.url.startswith("https://rs1.cloudatacdn.com/abc/")
+    assert f"?token={token}&expiry=" in resolved.url
 
 
 def test_resolve_doodstream_case_insensitive_user_agent(monkeypatch):
