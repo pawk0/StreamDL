@@ -12,7 +12,7 @@ import uvicorn
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.sse import EventSourceResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -163,6 +163,12 @@ FORM_LIMITS = {
 def index(request: Request):
     settings = load_settings()
     return templates.TemplateResponse(request, "index.html", {"settings": settings, "limits": FORM_LIMITS})
+
+
+@router.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    # Browsers probe /favicon.ico regardless of <link rel="icon">; point them at the static copy.
+    return RedirectResponse("/static/favicon.ico", status_code=308)
 
 
 @router.get("/api/status", response_model=StatusResponse)

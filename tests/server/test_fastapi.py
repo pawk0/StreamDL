@@ -457,7 +457,9 @@ def test_domain_error_docs_and_request_examples(client):
     assert schema["components"]["schemas"]["SettingsPatch"]["examples"]
 
 
-@pytest.mark.parametrize("path", ["/static/css/style.css", "/static/js/app.js", "/static/js/ui.js"])
+@pytest.mark.parametrize(
+    "path", ["/static/css/style.css", "/static/js/app.js", "/static/js/ui.js", "/static/favicon.ico"]
+)
 def test_static_assets_require_revalidation(client, path):
     response = client.get(path)
     assert response.status_code == 200
@@ -468,3 +470,12 @@ def test_static_assets_require_revalidation(client, path):
     assert revalidated.status_code == 304
     assert revalidated.headers["cache-control"] == "no-cache"
     assert revalidated.headers["etag"] == etag
+
+
+def test_root_favicon_redirects_to_static_icon(client):
+    response = client.get("/favicon.ico")
+    assert response.status_code == 200
+    assert response.history[0].status_code == 308
+    assert str(response.url).endswith("/static/favicon.ico")
+    assert response.content.startswith(b"\x00\x00\x01\x00")  # ICO header
+    assert '<link rel="icon" href="/static/favicon.ico"' in client.get("/").text
