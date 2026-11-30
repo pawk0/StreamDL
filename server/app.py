@@ -111,11 +111,11 @@ Manager = Annotated[DownloadManager, Depends(get_manager)]
 def open_with_default_app(path: str) -> None:
     """Open an absolute file or folder path in the OS's default app or file manager."""
     if os.name == "nt":
-        os.startfile(path)
+        os.startfile(path)  # noqa: S606 - absolute path, contained in the download dir by callers
     elif sys.platform == "darwin":
-        subprocess.Popen(["open", path])
+        subprocess.Popen(["open", path])  # noqa: S603, S607 - fixed OS opener, absolute contained path
     else:
-        subprocess.Popen(["xdg-open", path])
+        subprocess.Popen(["xdg-open", path])  # noqa: S603, S607 - fixed OS opener, absolute contained path
 
 
 SAFE_MEDIA_EXTENSIONS = frozenset(

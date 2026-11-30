@@ -59,22 +59,25 @@ def open_url_with_tls_policy(
       - 'strict': uses verified SSL context with zero fallback.
     Never monkeypatches process-wide SSL contexts.
     """
+    # urlopen also serves file:, ftp: and data: URLs; only web requests may leave this helper.
+    if not is_valid_http_url(req.full_url):
+        raise urllib.error.URLError(f"unsupported URL scheme for {redact_url(req.full_url)}")
     if tls_mode is None:
         tls_mode = load_settings()["tls_mode"]
 
     def _safe_urlopen(r: urllib.request.Request, to: int, ctx: ssl.SSLContext | None) -> Any:
         try:
             if ctx is not None:
-                return urllib.request.urlopen(r, timeout=to, context=ctx)
-            return urllib.request.urlopen(r, timeout=to)
+                return urllib.request.urlopen(r, timeout=to, context=ctx)  # noqa: S310 - scheme checked by open_url_with_tls_policy
+            return urllib.request.urlopen(r, timeout=to)  # noqa: S310 - scheme checked by open_url_with_tls_policy
         except TypeError as te:
             if "context" in str(te):
-                return urllib.request.urlopen(r, timeout=to)
+                return urllib.request.urlopen(r, timeout=to)  # noqa: S310 - scheme checked by open_url_with_tls_policy
             raise
 
     # 1. Permissive mode: scoped unverified context
     if tls_mode == "permissive":
-        ctx = ssl._create_unverified_context()
+        ctx = ssl._create_unverified_context()  # noqa: S323 - the user opted into tls_mode "permissive"
         return _safe_urlopen(req, timeout, ctx)
 
     # 2. Auto or Strict mode: try verified context first
@@ -90,7 +93,7 @@ def open_url_with_tls_policy(
                     f"TLS certificate verification failed for {redact_url(req_url)} ({e}); "
                     f"falling back to unverified TLS for matched provider '{pname}' rotating domain."
                 )
-                unverified_ctx = ssl._create_unverified_context()
+                unverified_ctx = ssl._create_unverified_context()  # noqa: S323 - auto mode, matched provider only
                 return _safe_urlopen(req, timeout, unverified_ctx)
         raise
 
@@ -133,7 +136,7 @@ def _forwarded_headers(custom_headers: dict[str, str] | None, own: dict[str, str
 
 # A pass_md5 path keeps every segment: players request /pass_md5/<id>-...-<hash>/<token>,
 # and the path without its last segment answers 404.
-_PASS_MD5_PATH = r"/pass_md5/[A-Za-z0-9_\-]+(?:/[A-Za-z0-9_\-]+)*"
+_PASS_MD5_PATH = r"/pass_md5/[A-Za-z0-9_\-]+(?:/[A-Za-z0-9_\-]+)*"  # noqa: S105 - URL regex, not a password
 _PASS_MD5_GET_CALL = re.compile(r"\$\.get\(\s*['\"](" + _PASS_MD5_PATH + r")['\"]")
 _PASS_MD5_ANYWHERE = re.compile("(" + _PASS_MD5_PATH + ")")
 
@@ -188,7 +191,11 @@ def resolve_doodstream(
         headers = _forwarded_headers(custom_headers, {"User-Agent": user_agent, "Referer": embed_url})
 
         # 1. Fetch embed page HTML
-        html = _fetch_text(urllib.request.Request(embed_url, headers=headers), "embed page", safe_url)
+        html = _fetch_text(
+            urllib.request.Request(embed_url, headers=headers),  # noqa: S310 - url validated as http(s) above
+            "embed page",
+            safe_url,
+        )
         if html is None:
             return None
 
@@ -204,7 +211,11 @@ def resolve_doodstream(
             return None
 
         # 3. Fetch pass_url to get base stream URL prefix
-        pass_body = _fetch_text(urllib.request.Request(pass_url, headers=headers), "pass URL", safe_url)
+        pass_body = _fetch_text(
+            urllib.request.Request(pass_url, headers=headers),  # noqa: S310 - pass_url validated as http(s) above
+            "pass URL",
+            safe_url,
+        )
         if pass_body is None:
             return None
         stream_base = pass_body.strip()
@@ -221,7 +232,7 @@ def resolve_doodstream(
         token = token_match.group(1) if token_match else "undefined"
 
         # 6. Generate random 10 characters as required by Doodstream player
-        rand_chars = ''.join(random.choices(string.ascii_letters + string.digits, k=10))
+        rand_chars = ''.join(random.choices(string.ascii_letters + string.digits, k=10))  # noqa: S311 - player nonce, not a secret
         expiry = int(time.time() * 1000)
 
         direct_url = f"{stream_base}{rand_chars}?token={token}&expiry={expiry}"

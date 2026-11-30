@@ -600,3 +600,14 @@ def test_execute_download_no_tls_retry_for_media_host_on_provider_page(monkeypat
     assert attempt_opts[0].get("nocheckcertificate") is False
     assert task.error_message is not None
     assert "SSL_ERROR" in task.error_message
+
+
+@pytest.mark.parametrize("url", ["file:///etc/passwd", "ftp://example.com/x", "data:text/plain,hi"])
+def test_open_url_rejects_non_http_schemes(monkeypatch, url):
+    """Only http(s) requests reach urlopen, whatever URL a caller builds."""
+    calls: list[str] = []
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, **kw: calls.append(req.full_url))
+
+    with pytest.raises(urllib.error.URLError, match="unsupported URL scheme"):
+        open_url_with_tls_policy(urllib.request.Request(url), tls_mode="strict")
+    assert calls == []
