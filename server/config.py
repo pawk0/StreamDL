@@ -1,3 +1,4 @@
+import contextlib
 import copy
 import json
 import logging
@@ -228,11 +229,11 @@ def _provider_id(raw_id: object, name: str) -> str:
 def _normalize_provider(raw: object) -> ProviderConfig | None:
     """A provider entry in its stored shape, or None when it has no usable name."""
     if not isinstance(raw, dict):
-        logger.warning(f"Ignoring provider entry that is not an object: {raw!r}")
+        logger.warning("Ignoring provider entry that is not an object: %r", raw)
         return None
     name = raw.get("name")
     if not isinstance(name, str) or not name.strip():
-        logger.warning(f"Ignoring provider entry without a name: {raw!r}")
+        logger.warning("Ignoring provider entry without a name: %r", raw)
         return None
     name = name.strip()
     return {
@@ -342,23 +343,23 @@ def load_settings(force_reload: bool = False) -> Settings:
         stored: dict[str, Any] = {}
         if file_exists:
             try:
-                with open(settings_file, "r", encoding="utf-8") as f:
+                with settings_file.open(encoding="utf-8") as f:
                     data = json.load(f)
                 if isinstance(data, dict):
                     stored = data
                 else:
-                    logger.error(f"Error loading settings: {settings_file} must contain a JSON object")
-            except (OSError, json.JSONDecodeError) as e:
-                logger.error(f"Error loading settings: {e}")
+                    logger.error("Error loading settings: %s must contain a JSON object", settings_file)
+            except (OSError, json.JSONDecodeError):
+                logger.exception("Error loading settings")
 
         settings = _settings_from_stored(stored)
 
         # Ensure download directory exists
         download_dir = settings["download_dir"]
         try:
-            os.makedirs(download_dir, exist_ok=True)
+            Path(download_dir).mkdir(parents=True, exist_ok=True)
         except OSError as e:
-            logger.warning(f"Could not create download directory {download_dir}: {e}")
+            logger.warning("Could not create download directory %s: %s", download_dir, e)
 
         _cached_settings = copy.deepcopy(settings)
         _cached_path = settings_file
@@ -376,9 +377,9 @@ def save_settings(new_settings: Mapping[str, Any]) -> Settings:
             folder = str(new_settings["download_dir"]).strip()
             if folder:
                 try:
-                    os.makedirs(folder, exist_ok=True)
+                    Path(folder).mkdir(parents=True, exist_ok=True)
                 except OSError as e:
-                    logger.warning(f"Could not create download directory {folder}: {e}")
+                    logger.warning("Could not create download directory %s: %s", folder, e)
                 settings["download_dir"] = folder
         if _coerce_int(new_settings.get("max_concurrent")) is not None:
             settings["max_concurrent"] = clamp_concurrency(new_settings["max_concurrent"], MIN_CONCURRENT)
@@ -416,15 +417,13 @@ def save_settings(new_settings: Mapping[str, Any]) -> Settings:
         temp_file = settings_file.parent / f".{settings_file.name}.{os.getpid()}_{threading.get_ident()}.tmp"
         try:
             settings_file.parent.mkdir(parents=True, exist_ok=True)
-            with open(temp_file, "w", encoding="utf-8") as f:
+            with temp_file.open("w", encoding="utf-8") as f:
                 json.dump(settings, f, indent=2)
-            os.replace(temp_file, settings_file)
+            temp_file.replace(settings_file)
         except OSError as e:
-            logger.error(f"Error saving settings: {e}")
-            try:
+            logger.exception("Error saving settings")
+            with contextlib.suppress(OSError):
                 temp_file.unlink(missing_ok=True)
-            except OSError:
-                pass
             # Leave the cache alone: callers must not see values that never reached disk.
             raise SettingsSaveError(f"Could not save settings: {e}") from e
 

@@ -12,7 +12,7 @@ def make_task(status: str, *, cancel=False, pause=False, resume=False) -> Downlo
     return task
 
 
-@pytest.mark.parametrize("current, flags, reported, expected_status, accepted", [
+@pytest.mark.parametrize(("current", "flags", "reported", "expected_status", "accepted"), [
     # Normal progress through a download.
     ("queued", {}, "downloading", "downloading", True),
     ("downloading", {}, "processing", "processing", True),

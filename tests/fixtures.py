@@ -1,5 +1,6 @@
 import json
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -31,7 +32,7 @@ def isolated_env(tmp_path, monkeypatch, request):
     initial_settings["download_dir"] = str(test_download_dir)
     initial_settings["providers"] = [dict(p) for p in DEFAULT_PROVIDERS]
 
-    with open(test_settings_file, "w", encoding="utf-8") as f:
+    with Path(test_settings_file).open("w", encoding="utf-8") as f:
         json.dump(initial_settings, f, indent=2)
 
     monkeypatch.setenv("VIDEO_DL_SETTINGS_FILE", str(test_settings_file))

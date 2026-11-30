@@ -1,6 +1,6 @@
 import logging
-import os
 import time
+from pathlib import Path
 
 from server.config import match_provider
 from server.utils import format_bytes, get_header
@@ -117,19 +117,19 @@ class DownloadTask:
 
     def track(self, path: str) -> None:
         """Remember a file the download wrote, so cleanup can find it."""
-        self.tracked_files.add(os.path.abspath(path))
+        self.tracked_files.add(str(Path(path).absolute()))
 
     def set_output(self, path: str) -> None:
         """Record the file the task's download produces."""
-        self.filepath = os.path.abspath(path)
-        self.filename = os.path.basename(path)
+        self.filepath = str(Path(path).absolute())
+        self.filename = Path(path).name
 
     def record_file_size(self) -> None:
         """Store the size of the finished output file, or None when it cannot be read."""
         try:
-            self.file_size = os.path.getsize(self.filepath) if self.filepath else None
+            self.file_size = Path(self.filepath).stat().st_size if self.filepath else None
         except OSError as err:
-            logger.debug(f"Could not read size of {self.filepath}: {err}")
+            logger.debug("Could not read size of %s: %s", self.filepath, err)
             self.file_size = None
 
     def to_dict(self) -> dict:

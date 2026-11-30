@@ -1,9 +1,10 @@
+import contextlib
 import logging
-import os
 import threading
 import time
 import uuid
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from server.cleanup import cleanup_task_files
@@ -259,10 +260,10 @@ class DownloadManager:
             worker = self._active_threads.get(task_id)
             if worker is None:
                 task.completed_at = time.time()
-                logger.info(f"Queued task {task_id} cancelled.")
+                logger.info("Queued task %s cancelled.", task_id)
             else:
                 # The progress hook raises on its next call; the worker then cleans up on exit.
-                logger.info(f"Cancellation requested for active task {task_id}.")
+                logger.info("Cancellation requested for active task %s.", task_id)
 
         if worker is not None:
             # Wait briefly so callers usually see the files gone, but never clean up under a
@@ -287,10 +288,9 @@ class DownloadManager:
         """
         if self._active_threads:
             return
-        try:
-            os.rmdir(staging_dir(load_settings()["download_dir"]))
-        except OSError:
-            pass  # Missing, or still holds partial files that a resume or retry needs.
+        # Missing, or still holds partial files that a resume or retry needs.
+        with contextlib.suppress(OSError):
+            Path(staging_dir(load_settings()["download_dir"])).rmdir()
 
     def _remove_finished_task_locked(self, task_id: str) -> DownloadTask | None:
         """Drop a finished task; return it if its files still need cleanup outside the lock.
@@ -333,7 +333,7 @@ class DownloadManager:
             if task:
                 cleanup_task_files(task)
         self._prune_staging()
-        logger.info(f"Cleared {len(to_remove)} finished tasks.")
+        logger.info("Cleared %s finished tasks.", len(to_remove))
 
     def get_all_tasks(self) -> list[dict]:
         with self._lock:

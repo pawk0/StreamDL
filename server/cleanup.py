@@ -1,10 +1,10 @@
 import gc
 import io
 import logging
-import os
 import re
 import time
 from collections.abc import Iterable
+from pathlib import Path
 
 from server.config import load_settings
 from server.task import DownloadTask
@@ -21,21 +21,31 @@ def _is_format_stream_of(stem: str, filename: str) -> bool:
     return re.match(re.escape(stem) + FORMAT_STREAM_SUFFIX + r"\." + _STREAM_EXTENSIONS + r"(?:\.|$)", filename) is not None
 
 
-def _is_task_file(candidate_abs: str, targets: set) -> bool:
-    """Checks whether candidate_abs strictly matches any tracked target path or its partial/format variants."""
-    if not targets:
-        return False
+def _absolute(path: str | Path) -> Path:
+    """
+    An absolute path with its folder resolved but its final name kept, so a symlink is
+    matched (and removed) as itself rather than as the file it points to.
+    """
+    p = Path(path)
+    return p.parent.resolve() / p.name
 
-    cand_lower = os.path.abspath(candidate_abs).lower()
-    cand_dir = os.path.dirname(cand_lower)
-    cand_fn = os.path.basename(cand_lower)
 
-    for t in targets:
-        t_lower = os.path.abspath(t).lower()
-        t_dir = os.path.dirname(t_lower)
-        if cand_dir != t_dir:
+def _lower(path: str | Path) -> Path:
+    """The lower-cased form of a path, for case-insensitive comparisons."""
+    return Path(str(path).lower())
+
+
+def _is_task_file(cand: Path, targets: Iterable[Path]) -> bool:
+    """
+    Checks whether a candidate path strictly matches any tracked target path or its
+    partial/format variants. Both sides must already be absolute and lower-cased.
+    """
+    cand_fn = cand.name
+
+    for t_lower in targets:
+        if cand.parent != t_lower.parent:
             continue
-        t_fn = os.path.basename(t_lower)
+        t_fn = t_lower.name
 
         # 1. Exact match
         if cand_fn == t_fn:
@@ -46,7 +56,7 @@ def _is_task_file(candidate_abs: str, targets: set) -> bool:
             return True
 
         # 3. Base stream variants (e.g. format streams target.f137.mp4.part or target.temp.mp4)
-        base_fn, _ = os.path.splitext(t_fn)
+        base_fn = t_lower.stem
         if base_fn and cand_fn.startswith(base_fn + "."):
             if cand_fn.startswith(base_fn + ".temp.") or cand_fn == (base_fn + ".temp"):
                 return True
@@ -57,7 +67,7 @@ def _is_task_file(candidate_abs: str, targets: set) -> bool:
 
 
 def release_file_handles(
-    task_filepaths: Iterable[str] | None = None,
+    task_filepaths: Iterable[str | Path] | None = None,
     scan_heap: bool = True,
 ) -> int:
     """
@@ -81,11 +91,7 @@ def release_file_handles(
         gc.collect()
         return closed_count
 
-    targets = set()
-    if task_filepaths:
-        for p in task_filepaths:
-            if p:
-                targets.add(os.path.abspath(p).lower())
+    targets = {_lower(_absolute(p)) for p in task_filepaths or () if p}
 
     if not targets:
         gc.collect()
@@ -95,23 +101,21 @@ def release_file_handles(
         try:
             if isinstance(obj, io.IOBase) and not obj.closed:
                 name = getattr(obj, "name", None)
-                if name and isinstance(name, str):
-                    abs_name = os.path.abspath(name).lower()
-                    if _is_task_file(abs_name, targets):
-                        try:
-                            obj.close()
-                            closed_count += 1
-                        except (OSError, ValueError) as close_err:
-                            logger.debug(f"Failed to close handle {name}: {close_err}")
+                if name and isinstance(name, str) and _is_task_file(_lower(_absolute(name)), targets):
+                    try:
+                        obj.close()
+                        closed_count += 1
+                    except (OSError, ValueError) as close_err:
+                        logger.debug("Failed to close handle %s: %s", name, close_err)
         except (AttributeError, TypeError, ValueError, OSError) as inspect_err:
-            logger.debug(f"Handle inspection skipped object: {inspect_err}")
+            logger.debug("Handle inspection skipped object: %s", inspect_err)
 
     gc.collect()
     return closed_count
 
 
 def remove_file_with_retry(
-    filepath: str,
+    filepath: str | Path,
     max_retries: int = 5,
     delay: float = 0.1,
     scan_heap: bool = True,
@@ -129,16 +133,17 @@ def remove_file_with_retry(
     """
     for attempt in range(max_retries):
         try:
-            if os.path.exists(filepath):
-                os.remove(filepath)
-                logger.info(f"Removed temporary file: {filepath}")
+            path = Path(filepath)
+            if path.exists():
+                path.unlink()
+                logger.info("Removed temporary file: %s", filepath)
             return True
         except (OSError, PermissionError) as e:
             if attempt < max_retries - 1:
                 time.sleep(delay)
                 release_file_handles([filepath], scan_heap=scan_heap)
             else:
-                logger.warning(f"Could not remove file {filepath}: {e}")
+                logger.warning("Could not remove file %s: %s", filepath, e)
                 return False
     return True
 
@@ -167,74 +172,70 @@ def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> l
         settings = load_settings()
         download_dir = settings.get("download_dir")
 
-    if not download_dir or not os.path.exists(download_dir):
+    if not download_dir or not Path(download_dir).exists():
         return []
+    download_path = Path(download_dir)
 
-    target_filename = task.filename or (os.path.basename(task.filepath) if task.filepath else None)
+    target_filename = task.filename or (Path(task.filepath).name if task.filepath else None)
     clean_title = title_stem(task.title)
     task_started_at = task.started_at or task.created_at
 
     # Build comprehensive target paths for this task
-    all_tracked = set()
-    for f in task.tracked_files:
-        if f:
-            all_tracked.add(os.path.abspath(f))
+    all_tracked: set[Path] = {_absolute(f) for f in task.tracked_files if f}
     if task.filepath:
-        all_tracked.add(os.path.abspath(task.filepath))
+        all_tracked.add(_absolute(task.filepath))
     elif target_filename:
-        all_tracked.add(os.path.abspath(os.path.join(download_dir, target_filename)))
+        all_tracked.add(_absolute(download_path / target_filename))
     elif clean_title:
-        all_tracked.add(os.path.abspath(os.path.join(download_dir, clean_title)))
+        all_tracked.add(_absolute(download_path / clean_title))
 
     # The same names may sit in the staging folder (unfinished) or the download folder
     # (finished, or left there by versions without a staging folder).
-    staging = staging_dir(download_dir)
-    task_dirs = {os.path.normcase(os.path.abspath(d)) for d in (download_dir, staging)}
+    staging = Path(staging_dir(download_dir))
+    download_abs, staging_abs = download_path.resolve(), staging.resolve()
+    # Path equality and hashing follow the platform's case rules, as os.path.normcase did.
+    task_dirs = {download_abs, staging_abs}
     for f in list(all_tracked):
-        if os.path.normcase(os.path.dirname(f)) in task_dirs:
-            name = os.path.basename(f)
-            all_tracked.add(os.path.abspath(os.path.join(download_dir, name)))
-            all_tracked.add(os.path.abspath(os.path.join(staging, name)))
+        if f.parent in task_dirs:
+            all_tracked.add(download_abs / f.name)
+            all_tracked.add(staging_abs / f.name)
 
     # Close Python file streams belonging to THIS task that its finished worker leaked.
     release_file_handles(all_tracked)
 
-    deleted = []
+    tracked_lower = {_lower(t) for t in all_tracked}
+
+    deleted: list[str] = []
     try:
-        entries = [(download_dir, fn, False) for fn in os.listdir(download_dir)]
-    except OSError as e:
-        logger.error(f"Failed to list download directory {download_dir}: {e}")
+        entries = [(fp, download_abs, False) for fp in download_path.iterdir()]
+    except OSError:
+        logger.exception("Failed to list download directory %s", download_dir)
         return []
     try:
-        entries += [(staging, fn, True) for fn in os.listdir(staging)]
+        entries += [(fp, staging_abs, True) for fp in staging.iterdir()]
     except FileNotFoundError:
         pass
-    except OSError as e:
-        logger.error(f"Failed to list staging directory {staging}: {e}")
+    except OSError:
+        logger.exception("Failed to list staging directory %s", staging)
 
-    for directory, fn, staged in entries:
-        fp = os.path.join(directory, fn)
-        if not os.path.isfile(fp):
+    for fp, folder_abs, staged in entries:
+        if not fp.is_file():
             continue
 
         should_remove = False
-        fp_abs = os.path.abspath(fp)
-        fn_lower = fn.lower()
+        fp_lower = _lower(folder_abs / fp.name)
+        fn_lower = fp_lower.name
 
         try:
-            mtime = os.path.getmtime(fp)
+            mtime = fp.stat().st_mtime
         except OSError:
             mtime = 0
 
         # Check if the file strictly belongs to this task
-        if _is_task_file(fp_abs, all_tracked):
+        if _is_task_file(fp_lower, tracked_lower):
             # If it is the exact finished output file, only delete if modified during this task run
             # to avoid deleting pre-existing completed files.
-            is_exact_output = False
-            for t in all_tracked:
-                if fp_abs.lower() == os.path.abspath(t).lower():
-                    is_exact_output = True
-                    break
+            is_exact_output = fp_lower in tracked_lower
 
             # Anything in the staging folder is unfinished, so only the download folder
             # can hold a completed file that predates this task.
@@ -269,10 +270,11 @@ def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> l
                     should_remove = True
 
         if should_remove and remove_file_with_retry(fp, scan_heap=False):
-            deleted.append(fp)
+            deleted.append(str(fp))
 
     gc.collect()
     if deleted:
-        logger.info(f"Task {task.id} cleanup deleted {len(deleted)} file(s): {[os.path.basename(f) for f in deleted]}")
+        names = [Path(f).name for f in deleted]
+        logger.info("Task %s cleanup deleted %d file(s): %s", task.id, len(deleted), names)
     return deleted
 

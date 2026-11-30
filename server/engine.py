@@ -1,12 +1,12 @@
 import gc
 import http.cookiejar
 import logging
-import os
 import re
 import threading
 import time
 import urllib.parse
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any, cast
 
 import yt_dlp
@@ -154,10 +154,7 @@ def build_ydl_options(
     clean_base = title_stem(task.title)
 
     # Relative to paths["home"]: an absolute template would make yt-dlp ignore the staging folder.
-    if clean_base:
-        out_template = f"{clean_base}.%(ext)s"
-    else:
-        out_template = "%(title).150s.%(ext)s"
+    out_template = f"{clean_base}.%(ext)s" if clean_base else "%(title).150s.%(ext)s"
 
     if tls_mode is None or concurrent_fragments is None:
         settings = load_settings()
@@ -410,7 +407,7 @@ class ProgressTracker:
             try:
                 progress = float(re.sub(r'[^\d.]', '', d["_percent_str"]))
             except (ValueError, TypeError) as e:
-                logger.debug(f"Failed to parse percent string {d.get('_percent_str')}: {e}")
+                logger.debug("Failed to parse percent string %s: %s", d.get("_percent_str"), e)
 
         if stream_key:
             if downloaded > self._high_water.get(stream_key, 0):
@@ -433,7 +430,8 @@ class ProgressTracker:
 
 def _is_staged(path: str, staging: str) -> bool:
     """True when path is directly inside the (absolute) staging folder."""
-    return os.path.normcase(os.path.dirname(os.path.abspath(path))) == os.path.normcase(staging)
+    # Path equality follows the platform's case rules, as os.path.normcase did.
+    return Path(path).absolute().parent == Path(staging)
 
 
 def _settle_output(task: DownloadTask, info: Mapping[str, Any], staging: str) -> None:
@@ -477,8 +475,8 @@ def _settle_output(task: DownloadTask, info: Mapping[str, Any], staging: str) ->
     # yt-dlp only warns when it cannot move the result out of the staging folder
     # (a file with that name appeared in the download folder meanwhile).
     if task.filepath:
-        left_behind = os.path.join(staging, os.path.basename(task.filepath))
-        if os.path.exists(left_behind):
+        left_behind = Path(staging) / Path(task.filepath).name
+        if left_behind.exists():
             raise DownloadError(
                 f"Finished file was kept in {staging} because "
                 f"{task.filepath} already exists. Move or rename one of them."
@@ -507,7 +505,7 @@ class _DownloadJob:
         self.min_free_bytes = min_free_space_bytes(settings)
         self.claim_name = claim_name
         self.tracker = tracker
-        self.staging = os.path.abspath(staging_dir(download_dir))
+        self.staging = str(Path(staging_dir(download_dir)).absolute())
         # Kept from an earlier run when a later pre-extraction yields no estimate.
         self.space_estimate: SpaceEstimate | None = None
 
@@ -614,7 +612,7 @@ class _DownloadJob:
             planned_fn = ydl.prepare_filename(info)
             if not planned_fn:
                 return
-            planned_stem = os.path.splitext(os.path.basename(planned_fn))[0]
+            planned_stem = Path(planned_fn).stem
             unique_stem = (
                 planned_stem if task.output_template
                 else self.claim_name(task, self.download_dir, planned_stem)
@@ -627,7 +625,7 @@ class _DownloadJob:
 
             # Pin the resolved name; relative so the staging folder still applies.
             task.output_template = (
-                os.path.splitext(os.path.basename(planned_fn))[0].replace("%", "%%") + ".%(ext)s"
+                Path(planned_fn).stem.replace("%", "%%") + ".%(ext)s"
             )
             if isinstance(ydl.params.get("outtmpl"), dict):
                 ydl.params["outtmpl"]["default"] = task.output_template
@@ -635,7 +633,7 @@ class _DownloadJob:
             if not task.filepath:
                 task.set_output(planned_fn)
         except (KeyError, ValueError, TypeError, AttributeError, OSError) as plan_err:
-            logger.debug(f"Planned filename estimation non-fatal warning: {plan_err}")
+            logger.debug("Planned filename estimation non-fatal warning: %s", plan_err)
 
 
 def _begin(task: DownloadTask, report_status: StatusReporter) -> bool:
@@ -643,7 +641,7 @@ def _begin(task: DownloadTask, report_status: StatusReporter) -> bool:
     # Verify cancellation state before transitioning to downloading to prevent
     # thread startup race conditions from overwriting user cancellation.
     if task.cancel_requested or task.status == "cancelled":
-        logger.info(f"Task {task.id} was cancelled before download began.")
+        logger.info("Task %s was cancelled before download began.", task.id)
         report_status(task, "cancelled", None)
         return False
 
@@ -652,7 +650,7 @@ def _begin(task: DownloadTask, report_status: StatusReporter) -> bool:
         return False
 
     if not report_status(task, "downloading", None):
-        logger.info(f"Task {task.id} was cancelled before download began.")
+        logger.info("Task %s was cancelled before download began.", task.id)
         report_status(task, "cancelled", None)
         return False
     return True
@@ -687,7 +685,7 @@ def _report_completed(task: DownloadTask, report_status: StatusReporter) -> None
     task.eta = "00:00"
     if not report_status(task, "completed", None):
         raise DownloadCancelledError("Download cancelled by user.")
-    logger.info(f"Task {task.id} completed successfully: {task.filename}")
+    logger.info("Task %s completed successfully: %s", task.id, task.filename)
 
 
 def _report_error(
@@ -714,7 +712,7 @@ def _report_error(
             logger.error("Task %s failed: %s", task.id, console_safe(error_message))
     if is_cancelled:
         report_status(task, "cancelled", None)
-        logger.info(f"Task {task.id} was cancelled; its temporary files are removed once the worker exits.")
+        logger.info("Task %s was cancelled; its temporary files are removed once the worker exits.", task.id)
 
 
 def execute_download(
@@ -755,7 +753,7 @@ def execute_download(
     """
     settings = load_settings()
     download_dir = download_dir or settings["download_dir"]
-    os.makedirs(download_dir, exist_ok=True)
+    Path(download_dir).mkdir(parents=True, exist_ok=True)
 
     if not _begin(task, report_status):
         return
@@ -772,7 +770,7 @@ def execute_download(
         download_dir=download_dir,
         progress_hook=tracker.on_progress,
         postprocessor_hook=tracker.on_postprocess,
-        custom_headers=download_headers if download_headers else None,
+        custom_headers=download_headers or None,
         tls_mode=settings["tls_mode"],
         concurrent_fragments=resolve_fragment_limit(settings, task.provider_id),
     )

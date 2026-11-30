@@ -1,7 +1,7 @@
 import math
-import os
 import struct
 import zlib
+from pathlib import Path
 
 
 def create_png(width, height, pixels):
@@ -12,7 +12,7 @@ def create_png(width, height, pixels):
         for x in range(width):
             r, g, b, a = pixels[y * width + x]
             raw_data.extend([r, g, b, a])
-    
+
     def chunk(tag, data):
         return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
 
@@ -37,7 +37,7 @@ def generate_icon(size):
             dx = x - center_x
             dy = y - center_y
             dist = math.sqrt(dx * dx + dy * dy)
-            
+
             # Corner rounded rectangle / circle mask
             if dist <= radius:
                 # Gradient background (Violet to Cyan)
@@ -55,7 +55,7 @@ def generate_icon(size):
                 # Triangle pointing right: nx >= -0.5, ny >= -0.7*(nx + 0.8), ny <= 0.7*(nx + 0.8), nx <= 0.7
                 if -0.35 <= nx <= 0.6 and abs(ny) <= 0.9 * (0.6 - nx):
                     r, g, b, a = 255, 255, 255, 255
-                
+
                 pixels.append((r, g, b, a))
             else:
                 # Transparent outside
@@ -63,10 +63,9 @@ def generate_icon(size):
 
     return create_png(size, size, pixels)
 
-os.makedirs("extension/icons", exist_ok=True)
+icons_dir = Path("extension/icons")
+icons_dir.mkdir(parents=True, exist_ok=True)
 for s in [16, 48, 128]:
-    png_data = generate_icon(s)
-    path = f"extension/icons/icon{s}.png"
-    with open(path, "wb") as f:
-        f.write(png_data)
+    path = icons_dir / f"icon{s}.png"
+    path.write_bytes(generate_icon(s))
     print(f"Generated {path} ({s}x{s})")

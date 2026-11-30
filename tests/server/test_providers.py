@@ -59,7 +59,7 @@ def test_referer_matching():
     assert pname == "Doodstream"
 
 
-@pytest.mark.parametrize("url, referer, expected", [
+@pytest.mark.parametrize(("url", "referer", "expected"), [
     ("https://sub.cdn.vidsource.org/stream.m3u8", None, "vidsource.org"),
     # Sites under a country second-level domain are not all lumped into "co.uk".
     ("https://media.bbc.co.uk/a.m3u8", None, "bbc.co.uk"),
@@ -135,7 +135,7 @@ def test_load_settings_corrupted_json(tmp_path, monkeypatch):
     assert "download_dir" in settings
 
 
-@pytest.mark.parametrize("raw_provider, expected_patterns, expected_limit", [
+@pytest.mark.parametrize(("raw_provider", "expected_patterns", "expected_limit"), [
     (
         {"name": "StringPatterns", "patterns": "alpha.com, beta.com", "max_concurrent": "invalid"},
         ["alpha.com", "beta.com"],
@@ -193,7 +193,7 @@ def test_save_settings_skips_invalid_providers(invalid_item):
     )
 
 
-@pytest.mark.parametrize("url, provider_config, expected_pid", [
+@pytest.mark.parametrize(("url", "provider_config", "expected_pid"), [
     ("http://localhost:8080/stream.m3u8", None, "localhost"),
     (
         "https://sub.plainword.net/video.mp4",
@@ -235,15 +235,16 @@ DEFAULT_DOMAINS = [
 ]
 
 
-@pytest.mark.parametrize("provider_id, domain", DEFAULT_DOMAINS, ids=[d for _, d in DEFAULT_DOMAINS])
+@pytest.mark.parametrize(("provider_id", "domain"), DEFAULT_DOMAINS, ids=[d for _, d in DEFAULT_DOMAINS])
 def test_default_patterns_are_exact_domains(provider_id, domain):
     """Shipped patterns name domains, so they get exact domain-or-subdomain matching."""
-    assert "." in domain and "*" not in domain
+    assert "." in domain
+    assert "*" not in domain
     for url in (f"https://{domain}/e/x", f"https://cdn.{domain}/v.m3u8", f"https://{domain.upper()}./e/x"):
         assert match_provider(url, settings={"providers": DEFAULT_PROVIDERS})[0] == provider_id
 
 
-@pytest.mark.parametrize("url, referer", [
+@pytest.mark.parametrize(("url", "referer"), [
     pytest.param("https://doodle.com/x", None, id="name-starting-with-dood"),
     pytest.param("https://dood.co.uk/e/x", None, id="unlisted-dood-tld"),
     pytest.param("https://doodstream.net/e/x", None, id="listed-name-other-tld"),
@@ -268,7 +269,7 @@ def test_default_patterns_match_listed_referer():
 WILDCARD_SETTINGS = {"providers": [{"id": "custom", "name": "Custom", "patterns": ["*dood*"]}]}
 
 
-@pytest.mark.parametrize("url, referer, matches", [
+@pytest.mark.parametrize(("url", "referer", "matches"), [
     pytest.param("https://dood.to/e/x", None, True, id="site-name"),
     pytest.param("https://cdn.dood.re/v.mp4", None, True, id="subdomain"),
     pytest.param("https://doodstream.com/d/x", None, True, id="name-prefix"),

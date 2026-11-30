@@ -93,9 +93,9 @@ def test_merged_download_only_shows_finished_file(manager, tmp_path, monkeypatch
     staged_before_merge: list[str] = []
 
     def snapshot(d):
-        visible.update(os.listdir(download_dir))
+        visible.update(p.name for p in download_dir.iterdir())
         if d.get("postprocessor") == "Merger" and d.get("status") == "started":
-            staged_before_merge.extend(sorted(os.listdir(staging)) if staging.exists() else [])
+            staged_before_merge.extend(sorted(p.name for p in staging.iterdir()) if staging.exists() else [])
 
     wrap_hooks(monkeypatch, on_progress=snapshot, on_postprocess=snapshot)
     with serve_directory(media) as base:
@@ -111,7 +111,7 @@ def test_merged_download_only_shows_finished_file(manager, tmp_path, monkeypatch
     assert all(name.startswith("Merged Clip.f") for name in staged_before_merge)
     assert visible <= {STAGING_DIR_NAME, "Merged Clip.mp4"}
     # Once nothing else is downloading, the empty staging folder is removed.
-    assert os.listdir(download_dir) == ["Merged Clip.mp4"]
+    assert [p.name for p in download_dir.iterdir()] == ["Merged Clip.mp4"]
 
 
 @pytest.mark.manual_dispatch
@@ -167,8 +167,8 @@ def test_cleanup_removes_staged_files_and_keeps_others(tmp_path):
 
     deleted = cleanup_task_files(task, str(download_dir))
 
-    assert sorted(os.path.basename(p) for p in deleted) == sorted(own)
-    assert os.listdir(staging) == ["Other Video.mp4.part"]
+    assert sorted(Path(p).name for p in deleted) == sorted(own)
+    assert [p.name for p in staging.iterdir()] == ["Other Video.mp4.part"]
     assert earlier.read_bytes() == b"finished earlier"
 
 

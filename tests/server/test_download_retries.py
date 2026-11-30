@@ -86,7 +86,7 @@ def test_truncated_response_resumes(truncating_server, tmp_path, monkeypatch):
     assert task.status == "completed", task.error_message
     assert task.progress == 100.0
     assert task.filepath is not None
-    with open(task.filepath, "rb") as f:
+    with Path(task.filepath).open("rb") as f:
         assert f.read() == PAYLOAD
     # The resume offset is however many bytes reached the client before the cut,
     # which varies by OS socket buffering, so only require a mid-file resume.
@@ -166,7 +166,7 @@ def test_resumes_past_retry_budget_while_progressing(chunking_server, ydl_runs, 
     assert task.status == "completed", task.error_message
     assert task.progress == 100.0
     assert task.filepath is not None
-    with open(task.filepath, "rb") as f:
+    with Path(task.filepath).open("rb") as f:
         assert f.read() == PAYLOAD
     # 16 dropped connections cannot fit in one run of 3 attempts.
     assert len(ydl_runs) > 1
@@ -205,9 +205,11 @@ def test_non_transfer_error_is_not_rerun(chunking_server, ydl_runs, tmp_path):
 def _download_error_caused_by(cause: Exception) -> DownloadError:
     try:
         raise cause
-    except Exception as e:  # noqa: BLE001 - re-wraps whichever cause the test case passes in
-        assert e.__traceback__ is not None
-        return DownloadError("ERROR: download failed", (type(e), e, e.__traceback__))
+    except Exception as e:  # re-wraps whichever cause the test case passes in
+        tb = e.__traceback__
+        if tb is None:
+            raise AssertionError("a raised exception always carries a traceback") from e
+        return DownloadError("ERROR: download failed", (type(e), e, tb))
 
 
 @pytest.mark.parametrize(

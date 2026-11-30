@@ -17,7 +17,7 @@ def create_mock_task(manager, filepath: str | None = None) -> DownloadTask:
     return task
 
 
-@pytest.mark.parametrize("target, allow_base, expected", [
+@pytest.mark.parametrize(("target", "allow_base", "expected"), [
     ("downloads/video.mp4", True, None),
     ("downloads/sub/clip.mkv", False, None),
     ("downloads", True, None),
@@ -182,7 +182,7 @@ def test_open_folder_subfolder_success(client, isolated_env, monkeypatch):
     assert Path(opened[0]).resolve() == sub.resolve()
 
 
-@pytest.mark.parametrize("os_name, platform, expected", [
+@pytest.mark.parametrize(("os_name", "platform", "expected"), [
     ("nt", "win32", ("startfile", "/media/video.mp4")),
     ("posix", "darwin", ("popen", ["open", "/media/video.mp4"])),
     ("posix", "linux", ("popen", ["xdg-open", "/media/video.mp4"])),

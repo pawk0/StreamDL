@@ -38,7 +38,7 @@ def with_download_dir(isolated_env, **fields) -> dict:
 
 
 @pytest.mark.parametrize(
-    "key, raw, expected",
+    ("key", "raw", "expected"),
     [
         ("max_concurrent", 0, 1),
         ("max_concurrent", 50, MAX_CONCURRENT),
