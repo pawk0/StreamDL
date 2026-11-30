@@ -335,11 +335,11 @@ class DownloadManager:
         self._prune_staging()
         logger.info("Cleared %s finished tasks.", len(to_remove))
 
-    def get_all_tasks(self) -> list[dict]:
+    def get_all_tasks(self) -> list[dict[str, Any]]:
         with self._lock:
             return [self.tasks[tid].to_dict() for tid in self.task_order if tid in self.tasks]
 
-    def get_task(self, task_id: str) -> dict | None:
+    def get_task(self, task_id: str) -> dict[str, Any] | None:
         with self._lock:
             task = self.tasks.get(task_id)
             return task.to_dict() if task else None

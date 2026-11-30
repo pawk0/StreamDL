@@ -4,6 +4,7 @@ import sys
 import threading
 import types
 from pathlib import Path
+from typing import override
 
 import yt_dlp
 import yt_dlp.utils
@@ -112,6 +113,7 @@ class MockMediaServer:
                     handler_self.end_headers()
                     handler_self.wfile.write(b"M" * 256)
 
+            @override
             def log_message(handler_self, format, *args):  # noqa: N805 - handler_self keeps the enclosing MockMediaServer's self in scope
                 pass
 
@@ -238,5 +240,5 @@ def test_patch_rebinds_only_yt_dlp_determine_ext(monkeypatch):
 
     apply_ytdlp_patches()
 
-    assert importer.determine_ext is yt_dlp.utils.determine_ext  # pyrefly: ignore [missing-attribute] - synthetic module attribute
-    assert bystander.determine_ext is unrelated  # pyrefly: ignore [missing-attribute] - synthetic module attribute
+    assert importer.determine_ext is yt_dlp.utils.determine_ext
+    assert bystander.determine_ext is unrelated

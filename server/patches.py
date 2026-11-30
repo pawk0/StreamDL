@@ -7,7 +7,7 @@ from typing import Any, cast
 import yt_dlp
 import yt_dlp.utils
 import yt_dlp.utils._utils
-from yt_dlp.networking.common import RequestHandler
+from yt_dlp.networking.common import Request, RequestHandler, Response
 from yt_dlp.networking.exceptions import HTTPError
 
 from server.diagnostics import redact_url, summarize_headers
@@ -89,7 +89,7 @@ def apply_ytdlp_patches() -> None:
 
     cast(Any, smart_determine_ext)._video_dl_patched = True
     yt_dlp.utils.determine_ext = smart_determine_ext  # pyrefly: ignore [bad-assignment] - patched function returns str | None
-    yt_dlp.utils._utils.determine_ext = smart_determine_ext  # pyrefly: ignore [bad-argument-type, bad-assignment] - dynamic patch
+    yt_dlp.utils._utils.determine_ext = smart_determine_ext  # pyrefly: ignore [bad-assignment] - dynamic patch
 
     # Rebind modules that imported yt-dlp's determine_ext (or an earlier patched copy);
     # unrelated functions that merely share the name are left alone.
@@ -112,7 +112,8 @@ def _patch_http_headers() -> None:
     original_send = handler_type.send
 
     @wraps(original)
-    def get_headers(self, request):
+    # self is Any: the logger and helpers used below are private and absent from the stubs.
+    def get_headers(self: Any, request: Request) -> dict[str, str]:
         headers = original(self, request)
         for name in list(headers):
             if name.lower() == "accept-language" and not headers[name]:
@@ -129,7 +130,7 @@ def _patch_http_headers() -> None:
         return headers
 
     @wraps(original_send)
-    def send(self, request):
+    def send(self: Any, request: Request) -> Response:
         try:
             response = original_send(self, request)
         except HTTPError as exc:

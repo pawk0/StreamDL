@@ -2,7 +2,7 @@ import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, override
 
 import pytest
 from yt_dlp.networking.exceptions import (
@@ -49,6 +49,7 @@ def truncating_server():
             # Responses from offset zero close the connection after CUT_AT bytes.
             self.wfile.write(PAYLOAD[start:] if start else PAYLOAD[:CUT_AT])
 
+        @override
         def log_message(self, format, *args):
             pass
 
@@ -127,6 +128,7 @@ def chunking_server():
             self.wfile.flush()
             self.close_connection = True
 
+        @override
         def log_message(self, format, *args):
             pass
 
