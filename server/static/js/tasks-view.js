@@ -5,6 +5,26 @@ const ACTIVE_STATUSES = ['downloading', 'processing', 'pausing', 'resuming'];
 const LIVE_STATUSES = ['queued', 'paused', ...ACTIVE_STATUSES];
 const FINAL_STATUSES = ['completed', 'failed', 'cancelled'];
 
+// Queue reordering buttons; `to` is the position sent to /api/move/{id}?to=...
+const MOVE_BUTTONS = [
+  { to: 'top', label: 'Move to top of queue', path: 'M5 4h14M12 20V9M6 14l6-6 6 6' },
+  { to: 'up', label: 'Move up in queue', path: 'M12 19V5M6 11l6-6 6 6' },
+  { to: 'down', label: 'Move down in queue', path: 'M12 5v14M6 13l6 6 6-6' },
+  { to: 'bottom', label: 'Move to bottom of queue', path: 'M5 20h14M12 4v11M6 10l6 6 6-6' },
+];
+
+// Move buttons for the queued task at `position` (1-based) of `queuedCount`; the ends are disabled.
+function moveButtonsHtml(taskId, position, queuedCount) {
+  if (queuedCount < 2) return '';
+  const buttons = MOVE_BUTTONS.map(({ to, label, path }) => {
+    const atEnd = (to === 'top' || to === 'up') ? position === 1 : position === queuedCount;
+    return `<button class="btn btn-ghost btn-sm btn-move" data-id="${escapeHtml(taskId)}" data-to="${to}" title="${label}" aria-label="${label}"${atEnd ? ' disabled' : ''}>`
+      + `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"></path></svg>`
+      + '</button>';
+  });
+  return `<span class="queue-moves" role="group" aria-label="Queue position">${buttons.join('')}</span>`;
+}
+
 // Owns task rendering, filtering, and DOM reconciliation.
 export function createTasksView() {
   // DOM Elements
@@ -169,6 +189,8 @@ export function createTasksView() {
     });
 
     let queuePositionCounter = 1;
+    // Every queued task is shown whenever any is: the Completed and Failed tabs show none.
+    const queuedCount = tasks.filter(t => t.status === 'queued').length;
     let previousCard = null;
     const selection = window.getSelection();
 
@@ -184,8 +206,9 @@ export function createTasksView() {
       // Status badge and styling
       let statusBadgeClass = `badge-${escapeHtml(task.status)}`;
       let statusLabel = task.status.charAt(0).toUpperCase() + task.status.slice(1);
+      const queuePosition = task.status === 'queued' ? queuePositionCounter++ : null;
       if (task.status === 'queued') {
-        statusLabel = `Queued #${queuePositionCounter++}`;
+        statusLabel = `Queued #${queuePosition}`;
       } else if (task.status === 'downloading') {
         statusLabel = 'Downloading';
       } else if (task.status === 'processing') {
@@ -228,7 +251,8 @@ export function createTasksView() {
       }
 
       if (task.status === 'queued') {
-        actionButtons = `<button class="btn btn-secondary btn-sm btn-start" data-id="${escapeHtml(task.id)}" title="Start now, ignoring concurrency limits" aria-label="Start download now">Start now</button>` + actionButtons;
+        actionButtons = moveButtonsHtml(task.id, queuePosition, queuedCount)
+          + `<button class="btn btn-secondary btn-sm btn-start" data-id="${escapeHtml(task.id)}" title="Start now, ignoring concurrency limits" aria-label="Start download now">Start now</button>` + actionButtons;
       }
 
       if (task.status === 'failed') {

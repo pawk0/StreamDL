@@ -5,7 +5,7 @@ import time
 import uuid
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from server.cleanup import cleanup_task_files
 from server.config import load_settings, match_provider, resolve_provider_limit
@@ -39,6 +39,9 @@ def _title_key(title: str | None) -> str | None:
     stem = title_stem(title)
     return stem.lower() if stem else None
 
+
+# Where move_task can put a queued task, relative to the other queued tasks.
+QueueMove = Literal["top", "up", "down", "bottom"]
 
 # How long cancel_task waits for an active worker to unwind and clean up before returning.
 CANCEL_WAIT_SECONDS = 1.5
@@ -210,6 +213,40 @@ class DownloadManager:
                 return False
             self._start_task_locked(task)
         logger.info("Task %s force-started past queue limits", task_id)
+        return True
+
+    def move_task(self, task_id: str, to: QueueMove) -> bool:
+        """Change where a queued task waits; False if the task is not queued.
+
+        Positions count queued tasks only, so running and finished tasks keep their places:
+        "top" puts the task before the first queued task, giving it the next free slot its
+        provider allows; "up" and "down" swap it with the nearest queued task; "bottom" puts
+        it at the end, like a new task. Moving past either end is a successful no-op, so a
+        click based on a slightly stale view never shows an error.
+        """
+        with self._lock:
+            task = self.tasks.get(task_id)
+            if not task or task.status != "queued":
+                return False
+            queued = [
+                tid for tid in self.task_order
+                if (t := self.tasks.get(tid)) and t.status == "queued"
+            ]
+            index = queued.index(task_id)
+            if to == "bottom":
+                if index < len(queued) - 1:
+                    self._append_to_queue_locked(task)
+            elif to == "top":
+                if index > 0:
+                    self.task_order.remove(task_id)
+                    self.task_order.insert(self.task_order.index(queued[0]), task_id)
+            else:
+                neighbour = index - 1 if to == "up" else index + 1
+                if 0 <= neighbour < len(queued):
+                    a = self.task_order.index(task_id)
+                    b = self.task_order.index(queued[neighbour])
+                    self.task_order[a], self.task_order[b] = self.task_order[b], self.task_order[a]
+        logger.info("Task %s moved %s in the queue", task_id, to)
         return True
 
     def retry_task(self, task_id: str) -> bool:

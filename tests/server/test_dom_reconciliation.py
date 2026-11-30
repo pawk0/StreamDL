@@ -888,3 +888,64 @@ def test_settings_form_saves_provider_id_and_clamped_reserve(browser_context):
         assert settings["min_free_space_mb"] == FORM_LIMITS["free_space_mb"]["min"]
     finally:
         page.close()
+
+
+def test_queue_move_buttons_reorder_queued_tasks(browser_context):
+    from playwright.sync_api import expect
+
+    def task(task_id, status):
+        return {"id": task_id, "title": task_id, "url": f"https://example.com/{task_id}.mp4", "status": status,
+                "quality": "best", "format": "mp4", "progress": 0}
+
+    tasks = [task("running", "downloading"), task("q1", "queued"), task("q2", "queued"),
+             task("q3", "queued"), task("done", "completed")]
+    page = open_rendered_dashboard(browser_context, tasks)
+    requests = []
+
+    def move(route):
+        requests.append(route.request.url)
+        # The mocked /api/queue serves this same list, so the refresh shows the new order.
+        tasks.insert(1, tasks.pop(3))
+        route.fulfill(json={"success": True, "task": tasks[1]})
+
+    page.route(f"{BASE_TEST_URL}/api/move/*", move)
+
+    def card(task_id):
+        return page.locator(f'.task-item[data-id="{task_id}"]')
+
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        expect(card("q3")).to_be_visible()
+        assert card("running").locator(".btn-move").count() == 0
+        assert card("done").locator(".btn-move").count() == 0
+        for task_id, disabled in [("q1", ["top", "up"]), ("q2", []), ("q3", ["down", "bottom"])]:
+            moves = card(task_id).locator(".btn-move")
+            assert moves.evaluate_all("bs => bs.map(b => b.dataset.to)") == ["top", "up", "down", "bottom"]
+            assert moves.evaluate_all("bs => bs.filter(b => b.disabled).map(b => b.dataset.to)") == disabled
+        expect(card("q3").get_by_role("button", name="Move to top of queue")).to_be_enabled()
+
+        card("q3").get_by_role("button", name="Move to top of queue").click()
+        expect(card("q3").locator(".badge-queued")).to_have_text("Queued #1")
+        assert requests == [f"{BASE_TEST_URL}/api/move/q3?to=top"]
+        assert page.locator(".task-item").evaluate_all("cs => cs.map(c => c.dataset.id)") == \
+            ["running", "q3", "q1", "q2", "done"]
+        expect(card("q2").locator(".badge-queued")).to_have_text("Queued #3")
+        expect(card("q3").get_by_role("button", name="Move up in queue")).to_be_disabled()
+        expect(card("q2").get_by_role("button", name="Move to bottom of queue")).to_be_disabled()
+        expect(page.locator("#toast-container .toast")).to_have_count(0)
+    finally:
+        page.close()
+
+
+def test_single_queued_task_has_no_move_buttons(browser_context):
+    from playwright.sync_api import expect
+
+    task = {"id": "only", "title": "Only", "url": "https://example.com/only.mp4", "status": "queued",
+            "quality": "best", "format": "mp4", "progress": 0}
+    page = open_rendered_dashboard(browser_context, [task])
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        expect(page.locator('.task-item[data-id="only"] .btn-start')).to_be_visible()
+        assert page.locator(".btn-move").count() == 0
+    finally:
+        page.close()

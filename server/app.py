@@ -37,7 +37,7 @@ from server.config import (
 )
 from server.diagnostics import console_safe, debug_enabled
 from server.diskspace import disk_summary
-from server.downloader import DownloadManager, DuplicateTaskError
+from server.downloader import DownloadManager, DuplicateTaskError, QueueMove
 from server.events import QueuePublisher
 from server.models import (
     ActionResponse,
@@ -275,6 +275,18 @@ def resume_task(task_id: str, manager: Manager):
 )
 def start_task(task_id: str, manager: Manager):
     if manager.start_task(task_id):
+        return {"success": True, "task": manager.get_task(task_id)}
+    return error_response("Task not found or not queued", 409)
+
+
+@router.post(
+    "/api/move/{task_id}",
+    response_model=ActionResponse,
+    response_model_exclude_unset=True,
+    responses=error_responses(409),
+)
+def move_task(task_id: str, to: QueueMove, manager: Manager):
+    if manager.move_task(task_id, to):
         return {"success": True, "task": manager.get_task(task_id)}
     return error_response("Task not found or not queued", 409)
 
