@@ -88,9 +88,9 @@ We provide automated 1-click Windows batch scripts:
 3. Open your browser and navigate to:
    **[http://localhost:7921](http://localhost:7921)** to view the Web UI dashboard.
 
-Console logging uses `INFO` by default. Download progress updates remain available in the Web UI;
-per-update console progress is disabled. To enable detailed yt-dlp diagnostics and console progress,
-set `VIDEO_DL_DEBUG=1` before starting the server:
+Console logging uses `INFO` by default. Download progress is shown only in the Web UI, never as
+per-update console lines, even in debug mode. To enable detailed yt-dlp diagnostics, set
+`VIDEO_DL_DEBUG=1` before starting the server (or run `run_server_debug.bat`):
 
 ```powershell
 $env:VIDEO_DL_DEBUG = "1"
