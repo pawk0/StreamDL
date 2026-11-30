@@ -229,11 +229,11 @@ def _provider_id(raw_id: object, name: str) -> str:
 def _normalize_provider(raw: object) -> ProviderConfig | None:
     """A provider entry in its stored shape, or None when it has no usable name."""
     if not isinstance(raw, dict):
-        logger.warning(f"Ignoring provider entry that is not an object: {raw!r}")
+        logger.warning("Ignoring provider entry that is not an object: %r", raw)
         return None
     name = raw.get("name")
     if not isinstance(name, str) or not name.strip():
-        logger.warning(f"Ignoring provider entry without a name: {raw!r}")
+        logger.warning("Ignoring provider entry without a name: %r", raw)
         return None
     name = name.strip()
     return {
@@ -348,7 +348,7 @@ def load_settings(force_reload: bool = False) -> Settings:
                 if isinstance(data, dict):
                     stored = data
                 else:
-                    logger.error(f"Error loading settings: {settings_file} must contain a JSON object")
+                    logger.error("Error loading settings: %s must contain a JSON object", settings_file)
             except (OSError, json.JSONDecodeError):
                 logger.exception("Error loading settings")
 
@@ -359,7 +359,7 @@ def load_settings(force_reload: bool = False) -> Settings:
         try:
             os.makedirs(download_dir, exist_ok=True)
         except OSError as e:
-            logger.warning(f"Could not create download directory {download_dir}: {e}")
+            logger.warning("Could not create download directory %s: %s", download_dir, e)
 
         _cached_settings = copy.deepcopy(settings)
         _cached_path = settings_file
@@ -379,7 +379,7 @@ def save_settings(new_settings: Mapping[str, Any]) -> Settings:
                 try:
                     os.makedirs(folder, exist_ok=True)
                 except OSError as e:
-                    logger.warning(f"Could not create download directory {folder}: {e}")
+                    logger.warning("Could not create download directory %s: %s", folder, e)
                 settings["download_dir"] = folder
         if _coerce_int(new_settings.get("max_concurrent")) is not None:
             settings["max_concurrent"] = clamp_concurrency(new_settings["max_concurrent"], MIN_CONCURRENT)

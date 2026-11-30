@@ -407,7 +407,7 @@ class ProgressTracker:
             try:
                 progress = float(re.sub(r'[^\d.]', '', d["_percent_str"]))
             except (ValueError, TypeError) as e:
-                logger.debug(f"Failed to parse percent string {d.get('_percent_str')}: {e}")
+                logger.debug("Failed to parse percent string %s: %s", d.get("_percent_str"), e)
 
         if stream_key:
             if downloaded > self._high_water.get(stream_key, 0):
@@ -632,7 +632,7 @@ class _DownloadJob:
             if not task.filepath:
                 task.set_output(planned_fn)
         except (KeyError, ValueError, TypeError, AttributeError, OSError) as plan_err:
-            logger.debug(f"Planned filename estimation non-fatal warning: {plan_err}")
+            logger.debug("Planned filename estimation non-fatal warning: %s", plan_err)
 
 
 def _begin(task: DownloadTask, report_status: StatusReporter) -> bool:
@@ -640,7 +640,7 @@ def _begin(task: DownloadTask, report_status: StatusReporter) -> bool:
     # Verify cancellation state before transitioning to downloading to prevent
     # thread startup race conditions from overwriting user cancellation.
     if task.cancel_requested or task.status == "cancelled":
-        logger.info(f"Task {task.id} was cancelled before download began.")
+        logger.info("Task %s was cancelled before download began.", task.id)
         report_status(task, "cancelled", None)
         return False
 
@@ -649,7 +649,7 @@ def _begin(task: DownloadTask, report_status: StatusReporter) -> bool:
         return False
 
     if not report_status(task, "downloading", None):
-        logger.info(f"Task {task.id} was cancelled before download began.")
+        logger.info("Task %s was cancelled before download began.", task.id)
         report_status(task, "cancelled", None)
         return False
     return True
@@ -684,7 +684,7 @@ def _report_completed(task: DownloadTask, report_status: StatusReporter) -> None
     task.eta = "00:00"
     if not report_status(task, "completed", None):
         raise DownloadCancelledError("Download cancelled by user.")
-    logger.info(f"Task {task.id} completed successfully: {task.filename}")
+    logger.info("Task %s completed successfully: %s", task.id, task.filename)
 
 
 def _report_error(
@@ -711,7 +711,7 @@ def _report_error(
             logger.error("Task %s failed: %s", task.id, console_safe(error_message))
     if is_cancelled:
         report_status(task, "cancelled", None)
-        logger.info(f"Task {task.id} was cancelled; its temporary files are removed once the worker exits.")
+        logger.info("Task %s was cancelled; its temporary files are removed once the worker exits.", task.id)
 
 
 def execute_download(

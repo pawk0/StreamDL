@@ -90,8 +90,11 @@ def open_url_with_tls_policy(
             pname = tls_fallback_provider_name(req_url)
             if pname is not None:
                 logger.warning(
-                    f"TLS certificate verification failed for {redact_url(req_url)} ({e}); "
-                    f"falling back to unverified TLS for matched provider '{pname}' rotating domain."
+                    "TLS certificate verification failed for %s (%s); "
+                    "falling back to unverified TLS for matched provider '%s' rotating domain.",
+                    redact_url(req_url),
+                    e,
+                    pname,
                 )
                 unverified_ctx = ssl._create_unverified_context()  # noqa: S323 - auto mode, matched provider only
                 return _safe_urlopen(req, timeout, unverified_ctx)
@@ -154,13 +157,13 @@ def _fetch_text(req: urllib.request.Request, what: str, safe_url: str) -> str | 
         with open_url_with_tls_policy(req, timeout=12) as resp:
             return resp.read().decode("utf-8", errors="ignore")
     except urllib.error.HTTPError as e:
-        logger.warning(f"Doodstream HTTP {e.code} ({e.reason}) fetching {what} for {safe_url}")
+        logger.warning("Doodstream HTTP %s (%s) fetching %s for %s", e.code, e.reason, what, safe_url)
     except urllib.error.URLError as e:
-        logger.warning(f"Doodstream network error fetching {what} for {safe_url}: {e.reason}")
+        logger.warning("Doodstream network error fetching %s for %s: %s", what, safe_url, e.reason)
     except TimeoutError:
-        logger.warning(f"Doodstream timeout fetching {what} for {safe_url}")
+        logger.warning("Doodstream timeout fetching %s for %s", what, safe_url)
     except OSError as e:
-        logger.warning(f"Doodstream OS/socket error fetching {what} for {safe_url}: {e}")
+        logger.warning("Doodstream OS/socket error fetching %s for %s: %s", what, safe_url, e)
     return None
 
 
@@ -175,7 +178,7 @@ def resolve_doodstream(
     # Logs name the page URL without its query; the pass_md5 path and stream URL are tokens.
     safe_url = redact_url(url)
     if not is_valid_http_url(url):
-        logger.warning(f"Doodstream resolver received invalid embed URL: '{safe_url}'")
+        logger.warning("Doodstream resolver received invalid embed URL: '%s'", safe_url)
         return None
 
     try:
@@ -202,12 +205,12 @@ def resolve_doodstream(
         # 2. Find pass_md5 path: /pass_md5/...
         pass_path = find_pass_md5_path(html)
         if pass_path is None:
-            logger.warning(f"Doodstream resolver failed to find pass_md5 path in embed HTML for {safe_url}")
+            logger.warning("Doodstream resolver failed to find pass_md5 path in embed HTML for %s", safe_url)
             return None
 
         pass_url = f"{base_domain}{pass_path}"
         if not is_valid_http_url(pass_url):
-            logger.warning(f"Doodstream resolver derived an invalid pass URL for {safe_url}")
+            logger.warning("Doodstream resolver derived an invalid pass URL for %s", safe_url)
             return None
 
         # 3. Fetch pass_url to get base stream URL prefix
@@ -222,9 +225,7 @@ def resolve_doodstream(
 
         # 4. Validate stream_base scheme (SSRF prevention)
         if not is_valid_http_url(stream_base):
-            logger.warning(
-                f"Doodstream resolver received an invalid stream base URI for {safe_url}"
-            )
+            logger.warning("Doodstream resolver received an invalid stream base URI for %s", safe_url)
             return None
 
         # 5. Extract token from JS
@@ -237,20 +238,18 @@ def resolve_doodstream(
 
         direct_url = f"{stream_base}{rand_chars}?token={token}&expiry={expiry}"
         if not is_valid_http_url(direct_url):
-            logger.warning(
-                f"Doodstream resolver constructed an invalid direct stream URL for {safe_url}"
-            )
+            logger.warning("Doodstream resolver constructed an invalid direct stream URL for %s", safe_url)
             return None
 
         # 7. Construct stream headers
         stream_headers = _forwarded_headers(custom_headers, {"User-Agent": user_agent, "Referer": f"{base_domain}/"})
 
         stream_host = urllib.parse.urlsplit(direct_url).hostname
-        logger.info(f"Resolved Doodstream embed URL {safe_url} to a direct stream on {stream_host}")
+        logger.info("Resolved Doodstream embed URL %s to a direct stream on %s", safe_url, stream_host)
         return ResolvedStream(direct_url, stream_headers)
 
     except (ValueError, IndexError) as e:
-        logger.warning(f"Doodstream resolver exception for {safe_url}: {e}")
+        logger.warning("Doodstream resolver exception for %s: %s", safe_url, e)
         return None
 
 
@@ -268,7 +267,7 @@ class StreamResolver:
         try:
             return bool(self.matcher(url))
         except Exception as e:  # noqa: BLE001 - third-party resolver matcher plugins may raise arbitrary exceptions
-            logger.debug(f"Resolver matcher error for '{self.name}' on {redact_url(url)}: {e}")
+            logger.debug("Resolver matcher error for '%s' on %s: %s", self.name, redact_url(url), e)
             return False
 
     def resolve(
@@ -340,7 +339,7 @@ class ResolverRegistry:
                     if res is not None:
                         return ResolvedStream(*res)
                 except Exception as e:  # noqa: BLE001 - third-party resolver plugins may raise arbitrary exceptions during resolution
-                    logger.warning(f"Resolver '{r.name}' error resolving {redact_url(url)}: {e}")
+                    logger.warning("Resolver '%s' error resolving %s: %s", r.name, redact_url(url), e)
         return None
 
     def clear(self) -> None:

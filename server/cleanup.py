@@ -102,9 +102,9 @@ def release_file_handles(
                             obj.close()
                             closed_count += 1
                         except (OSError, ValueError) as close_err:
-                            logger.debug(f"Failed to close handle {name}: {close_err}")
+                            logger.debug("Failed to close handle %s: %s", name, close_err)
         except (AttributeError, TypeError, ValueError, OSError) as inspect_err:
-            logger.debug(f"Handle inspection skipped object: {inspect_err}")
+            logger.debug("Handle inspection skipped object: %s", inspect_err)
 
     gc.collect()
     return closed_count
@@ -131,14 +131,14 @@ def remove_file_with_retry(
         try:
             if os.path.exists(filepath):
                 os.remove(filepath)
-                logger.info(f"Removed temporary file: {filepath}")
+                logger.info("Removed temporary file: %s", filepath)
             return True
         except (OSError, PermissionError) as e:
             if attempt < max_retries - 1:
                 time.sleep(delay)
                 release_file_handles([filepath], scan_heap=scan_heap)
             else:
-                logger.warning(f"Could not remove file {filepath}: {e}")
+                logger.warning("Could not remove file %s: %s", filepath, e)
                 return False
     return True
 
@@ -203,14 +203,14 @@ def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> l
     try:
         entries = [(download_dir, fn, False) for fn in os.listdir(download_dir)]
     except OSError:
-        logger.exception(f"Failed to list download directory {download_dir}")
+        logger.exception("Failed to list download directory %s", download_dir)
         return []
     try:
         entries += [(staging, fn, True) for fn in os.listdir(staging)]
     except FileNotFoundError:
         pass
     except OSError:
-        logger.exception(f"Failed to list staging directory {staging}")
+        logger.exception("Failed to list staging directory %s", staging)
 
     for directory, fn, staged in entries:
         fp = os.path.join(directory, fn)
@@ -273,6 +273,7 @@ def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> l
 
     gc.collect()
     if deleted:
-        logger.info(f"Task {task.id} cleanup deleted {len(deleted)} file(s): {[os.path.basename(f) for f in deleted]}")
+        names = [os.path.basename(f) for f in deleted]
+        logger.info("Task %s cleanup deleted %d file(s): %s", task.id, len(deleted), names)
     return deleted
 

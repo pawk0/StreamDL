@@ -82,7 +82,7 @@ def apply_ytdlp_patches() -> None:
                         if val_ext and val_ext.lower() in yt_dlp.utils.KNOWN_EXTENSIONS:
                             return val_ext
         except (ValueError, TypeError, AttributeError) as e:
-            logger.debug(f"Failed to inspect query parameters for extension: {e}")
+            logger.debug("Failed to inspect query parameters for extension: %s", e)
 
         # Return default_ext (e.g. None so GenericIE falls back to urlhandle_detect_ext / Content-Type)
         return default_ext
@@ -99,7 +99,7 @@ def apply_ytdlp_patches() -> None:
             try:
                 mod.determine_ext = smart_determine_ext  # pyrefly: ignore [missing-attribute] - dynamically patching already-loaded modules
             except (AttributeError, TypeError) as mod_err:
-                logger.debug(f"Could not patch determine_ext on module {getattr(mod, '__name__', mod)}: {mod_err}")
+                logger.debug("Could not patch determine_ext on module %s: %s", getattr(mod, "__name__", mod), mod_err)
 
 
 def _patch_http_headers() -> None:
@@ -120,7 +120,7 @@ def _patch_http_headers() -> None:
         path = urllib.parse.urlsplit(request.url).path.lower()
         prefix = "" if path.endswith((".m3u8", ".mpd")) else "[debug] "
         self._logger.info(
-            f"{prefix}[http] {request.method} {redact_url(request.url)} "
+            f"{prefix}[http] {request.method} {redact_url(request.url)} "  # noqa: G004 - yt-dlp's _YDLLogger takes one preformatted message, not %-args
             f"via {self.RH_NAME}; headers={summarize_headers(headers)}; "
             f"Accept-Language={'present' if any(k.lower() == 'accept-language' for k in headers) else 'absent'}; "
             f"cookie_jar={'present' if len(self._get_cookiejar(request)) else 'empty'}; "
@@ -139,13 +139,13 @@ def _patch_http_headers() -> None:
                 if name in exc.response.headers
             }
             self._logger.warning(
-                f"[http] HTTP {exc.status} {request.method} {redact_url(request.url)} "
+                f"[http] HTTP {exc.status} {request.method} {redact_url(request.url)} "  # noqa: G004 - yt-dlp's _YDLLogger takes one preformatted message, not %-args
                 f"via {self.RH_NAME}; response_url={redact_url(exc.response.url)}; "
                 f"response_headers={summarize_headers(response_headers)}"
             )
             raise
         if urllib.parse.urlsplit(request.url).path.lower().endswith((".m3u8", ".mpd")):
-            self._logger.info(f"[http] HTTP {response.status} {redact_url(response.url)} via {self.RH_NAME}")
+            self._logger.info(f"[http] HTTP {response.status} {redact_url(response.url)} via {self.RH_NAME}")  # noqa: G004 - see above
         return response
 
     cast(Any, get_headers)._video_dl_patched = True

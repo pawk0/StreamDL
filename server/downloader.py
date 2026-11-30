@@ -260,10 +260,10 @@ class DownloadManager:
             worker = self._active_threads.get(task_id)
             if worker is None:
                 task.completed_at = time.time()
-                logger.info(f"Queued task {task_id} cancelled.")
+                logger.info("Queued task %s cancelled.", task_id)
             else:
                 # The progress hook raises on its next call; the worker then cleans up on exit.
-                logger.info(f"Cancellation requested for active task {task_id}.")
+                logger.info("Cancellation requested for active task %s.", task_id)
 
         if worker is not None:
             # Wait briefly so callers usually see the files gone, but never clean up under a
@@ -333,7 +333,7 @@ class DownloadManager:
             if task:
                 cleanup_task_files(task)
         self._prune_staging()
-        logger.info(f"Cleared {len(to_remove)} finished tasks.")
+        logger.info("Cleared %s finished tasks.", len(to_remove))
 
     def get_all_tasks(self) -> list[dict]:
         with self._lock:

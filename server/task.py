@@ -129,7 +129,7 @@ class DownloadTask:
         try:
             self.file_size = os.path.getsize(self.filepath) if self.filepath else None
         except OSError as err:
-            logger.debug(f"Could not read size of {self.filepath}: {err}")
+            logger.debug("Could not read size of %s: %s", self.filepath, err)
             self.file_size = None
 
     def to_dict(self) -> dict:
