@@ -279,7 +279,7 @@ def test_open_folder_success(client, monkeypatch, tmp_path):
 
 
 def test_open_folder_not_found(client, monkeypatch):
-    monkeypatch.setattr("os.path.exists", lambda p: False)
+    monkeypatch.setattr(Path, "exists", lambda self, **kwargs: False)
     res_missing = client.post("/api/open-folder")
     assert res_missing.status_code == 404
     assert res_missing.json()["success"] is False

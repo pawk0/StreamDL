@@ -1,12 +1,12 @@
 import gc
 import http.cookiejar
 import logging
-import os
 import re
 import threading
 import time
 import urllib.parse
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any, cast
 
 import yt_dlp
@@ -430,7 +430,8 @@ class ProgressTracker:
 
 def _is_staged(path: str, staging: str) -> bool:
     """True when path is directly inside the (absolute) staging folder."""
-    return os.path.normcase(os.path.dirname(os.path.abspath(path))) == os.path.normcase(staging)
+    # Path equality follows the platform's case rules, as os.path.normcase did.
+    return Path(path).absolute().parent == Path(staging)
 
 
 def _settle_output(task: DownloadTask, info: Mapping[str, Any], staging: str) -> None:
@@ -474,8 +475,8 @@ def _settle_output(task: DownloadTask, info: Mapping[str, Any], staging: str) ->
     # yt-dlp only warns when it cannot move the result out of the staging folder
     # (a file with that name appeared in the download folder meanwhile).
     if task.filepath:
-        left_behind = os.path.join(staging, os.path.basename(task.filepath))
-        if os.path.exists(left_behind):
+        left_behind = Path(staging) / Path(task.filepath).name
+        if left_behind.exists():
             raise DownloadError(
                 f"Finished file was kept in {staging} because "
                 f"{task.filepath} already exists. Move or rename one of them."
@@ -504,7 +505,7 @@ class _DownloadJob:
         self.min_free_bytes = min_free_space_bytes(settings)
         self.claim_name = claim_name
         self.tracker = tracker
-        self.staging = os.path.abspath(staging_dir(download_dir))
+        self.staging = str(Path(staging_dir(download_dir)).absolute())
         # Kept from an earlier run when a later pre-extraction yields no estimate.
         self.space_estimate: SpaceEstimate | None = None
 
@@ -611,7 +612,7 @@ class _DownloadJob:
             planned_fn = ydl.prepare_filename(info)
             if not planned_fn:
                 return
-            planned_stem = os.path.splitext(os.path.basename(planned_fn))[0]
+            planned_stem = Path(planned_fn).stem
             unique_stem = (
                 planned_stem if task.output_template
                 else self.claim_name(task, self.download_dir, planned_stem)
@@ -624,7 +625,7 @@ class _DownloadJob:
 
             # Pin the resolved name; relative so the staging folder still applies.
             task.output_template = (
-                os.path.splitext(os.path.basename(planned_fn))[0].replace("%", "%%") + ".%(ext)s"
+                Path(planned_fn).stem.replace("%", "%%") + ".%(ext)s"
             )
             if isinstance(ydl.params.get("outtmpl"), dict):
                 ydl.params["outtmpl"]["default"] = task.output_template
@@ -752,7 +753,7 @@ def execute_download(
     """
     settings = load_settings()
     download_dir = download_dir or settings["download_dir"]
-    os.makedirs(download_dir, exist_ok=True)
+    Path(download_dir).mkdir(parents=True, exist_ok=True)
 
     if not _begin(task, report_status):
         return

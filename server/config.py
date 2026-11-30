@@ -343,7 +343,7 @@ def load_settings(force_reload: bool = False) -> Settings:
         stored: dict[str, Any] = {}
         if file_exists:
             try:
-                with open(settings_file, encoding="utf-8") as f:
+                with settings_file.open(encoding="utf-8") as f:
                     data = json.load(f)
                 if isinstance(data, dict):
                     stored = data
@@ -357,7 +357,7 @@ def load_settings(force_reload: bool = False) -> Settings:
         # Ensure download directory exists
         download_dir = settings["download_dir"]
         try:
-            os.makedirs(download_dir, exist_ok=True)
+            Path(download_dir).mkdir(parents=True, exist_ok=True)
         except OSError as e:
             logger.warning("Could not create download directory %s: %s", download_dir, e)
 
@@ -377,7 +377,7 @@ def save_settings(new_settings: Mapping[str, Any]) -> Settings:
             folder = str(new_settings["download_dir"]).strip()
             if folder:
                 try:
-                    os.makedirs(folder, exist_ok=True)
+                    Path(folder).mkdir(parents=True, exist_ok=True)
                 except OSError as e:
                     logger.warning("Could not create download directory %s: %s", folder, e)
                 settings["download_dir"] = folder
@@ -417,9 +417,9 @@ def save_settings(new_settings: Mapping[str, Any]) -> Settings:
         temp_file = settings_file.parent / f".{settings_file.name}.{os.getpid()}_{threading.get_ident()}.tmp"
         try:
             settings_file.parent.mkdir(parents=True, exist_ok=True)
-            with open(temp_file, "w", encoding="utf-8") as f:
+            with temp_file.open("w", encoding="utf-8") as f:
                 json.dump(settings, f, indent=2)
-            os.replace(temp_file, settings_file)
+            temp_file.replace(settings_file)
         except OSError as e:
             logger.exception("Error saving settings")
             with contextlib.suppress(OSError):

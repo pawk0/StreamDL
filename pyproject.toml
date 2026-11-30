@@ -62,7 +62,7 @@ select = [
     "LOG", "G", "TRY400", "TRY401",
     # Tests, naming, imports, security
     "PT", "N", "TID", "S",
-    # "PTH",  # TODO: enable once os.path calls are migrated to pathlib (~170 hits)
+    "PTH",
 ]
 ignore = [
     "E501",  # line-too-long - long strings and URLs are not wrapped by hand

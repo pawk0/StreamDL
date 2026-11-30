@@ -8,12 +8,12 @@ same free bytes.
 
 import errno
 import logging
-import os
 import shutil
 import threading
 import time
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from server.utils import format_bytes
@@ -54,14 +54,13 @@ class SpaceEstimate:
     peak_extra: int = 0
 
 
-def _existing_ancestor(path: str) -> str | None:
+def _existing_ancestor(path: str) -> Path | None:
     """The path itself, or its closest existing parent (the folder may not exist yet)."""
-    current = os.path.abspath(path)
-    while not os.path.isdir(current):
-        parent = os.path.dirname(current)
-        if parent == current:
+    current = Path(path).absolute()
+    while not current.is_dir():
+        if current.parent == current:
             return None
-        current = parent
+        current = current.parent
     return current
 
 
@@ -74,7 +73,7 @@ def probe_disk(path: str) -> DiskUsage | None:
         return None
     try:
         usage = shutil.disk_usage(target)
-        device = os.stat(target).st_dev
+        device = target.stat().st_dev
     except OSError as err:
         logger.debug("Could not read disk usage for %s: %s", target, err)
         return None
@@ -187,7 +186,7 @@ def bytes_on_disk(paths: Iterable[str]) -> int:
     total = 0
     for path in list(paths):
         try:
-            total += os.path.getsize(path)
+            total += Path(path).stat().st_size
         except OSError:
             continue
     return total

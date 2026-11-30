@@ -6,6 +6,7 @@ import socketserver
 import subprocess
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from yt_dlp.postprocessor.ffmpeg import FFmpegExtractAudioPP, FFmpegPostProcessorError
@@ -543,16 +544,16 @@ def test_remove_file_with_retry_without_heap_scan(tmp_path, monkeypatch):
     monkeypatch.setattr(gc, "get_objects", lambda: pytest.fail("retries must not scan the heap"))
 
     # Emulate Windows sharing semantics: the first two removals fail as if the file were locked.
-    real_remove = os.remove
+    real_unlink = Path.unlink
     attempts = []
 
-    def locked_remove(path, *args, **kwargs):
+    def locked_unlink(path, *args, **kwargs):
         attempts.append(path)
         if len(attempts) <= 2:
-            raise PermissionError(32, "The process cannot access the file because it is being used", path)
-        return real_remove(path, *args, **kwargs)
+            raise PermissionError(32, "The process cannot access the file because it is being used", str(path))
+        return real_unlink(path, *args, **kwargs)
 
-    monkeypatch.setattr(os, "remove", locked_remove)
+    monkeypatch.setattr(Path, "unlink", locked_unlink)
 
     assert remove_file_with_retry(str(test_file), max_retries=3, delay=0.01, scan_heap=False) is True
     assert not test_file.exists()

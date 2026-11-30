@@ -331,20 +331,17 @@ def open_folder(body: FolderRequest | None = None):
     base_dir = os.path.realpath(load_settings()["download_dir"])
     req_folder = (body.folder or "").strip() if body else ""
     if req_folder:
-        target_path = (
-            os.path.realpath(os.path.join(base_dir, req_folder))
-            if not os.path.isabs(req_folder)
-            else os.path.realpath(req_folder)
-        )
+        # An absolute req_folder replaces base_dir in the join; containment is checked below.
+        target_path = os.path.realpath(Path(base_dir) / req_folder)
         refused = containment_error(base_dir, target_path, "path")
         if refused:
             return error_response(refused, 403)
     else:
         target_path = base_dir
 
-    if not os.path.exists(target_path):
+    if not Path(target_path).exists():
         return error_response("Folder does not exist", 404)
-    if not os.path.isdir(target_path):
+    if not Path(target_path).is_dir():
         return error_response("Target path is not a directory", 400)
 
     try:
@@ -375,12 +372,12 @@ def open_file(task_id: str, manager: Manager):
     if refused:
         return error_response(refused, 403)
 
-    ext = os.path.splitext(norm_fp)[1].lstrip(".").lower()
+    ext = Path(norm_fp).suffix.lstrip(".").lower()
     if ext not in SAFE_MEDIA_EXTENSIONS:
         return error_response(f"Access denied: unsafe file extension '{ext}'", 403)
-    if not os.path.exists(norm_fp):
+    if not Path(norm_fp).exists():
         return error_response(f"File does not exist: {fp}", 404)
-    if not os.path.isfile(norm_fp):
+    if not Path(norm_fp).is_file():
         return error_response("Target path is not a regular file", 400)
 
     try:

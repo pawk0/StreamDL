@@ -1,10 +1,10 @@
 import ipaddress
-import os
 import re
 import ssl
 import urllib.error
 import urllib.parse
 from collections.abc import Mapping
+from pathlib import Path
 
 from yt_dlp.utils.networking import std_headers
 
@@ -23,7 +23,7 @@ FORMAT_STREAM_SUFFIX = r"\.f(?:\d+|ba|bv|hls|dash|audio|video)[a-zA-Z0-9_-]*"
 
 def staging_dir(download_dir: str) -> str:
     """Return the folder that holds a download folder's unfinished files."""
-    return os.path.join(download_dir, STAGING_DIR_NAME)
+    return str(Path(download_dir) / STAGING_DIR_NAME)
 
 
 def format_bytes(b: float | None) -> str:
@@ -130,7 +130,7 @@ def get_unique_base(
     if download_dir:
         for directory in (download_dir, staging_dir(download_dir)):
             try:
-                disk_entries.update(f.lower() for f in os.listdir(directory))
+                disk_entries.update(f.name.lower() for f in Path(directory).iterdir())
             except OSError:
                 continue
 
@@ -143,9 +143,10 @@ def get_unique_base(
                 return True
             # Strip fragment suffixes like -Frag0.part or .part-Frag0.part
             base_f = re.sub(r"-frag\d+.*$", "", f_lower, flags=re.IGNORECASE)
+            # Strip by the last dot: a bare ".part" has no stem, so splitting it would loop forever.
             while base_f.endswith((".part", ".ytdl", ".temp")):
-                base_f = os.path.splitext(base_f)[0]
-            stem, _ = os.path.splitext(base_f)
+                base_f = base_f[: base_f.rfind(".")]
+            stem = Path(base_f).stem
             # Merge and fixup outputs: name.temp.mp4
             stem = stem.removesuffix(".temp")
             if stem == c_lower:

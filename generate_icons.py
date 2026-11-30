@@ -1,7 +1,7 @@
 import math
-import os
 import struct
 import zlib
+from pathlib import Path
 
 
 def create_png(width, height, pixels):
@@ -63,10 +63,9 @@ def generate_icon(size):
 
     return create_png(size, size, pixels)
 
-os.makedirs("extension/icons", exist_ok=True)
+icons_dir = Path("extension/icons")
+icons_dir.mkdir(parents=True, exist_ok=True)
 for s in [16, 48, 128]:
-    png_data = generate_icon(s)
-    path = f"extension/icons/icon{s}.png"
-    with open(path, "wb") as f:
-        f.write(png_data)
+    path = icons_dir / f"icon{s}.png"
+    path.write_bytes(generate_icon(s))
     print(f"Generated {path} ({s}x{s})")

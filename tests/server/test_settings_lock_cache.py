@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import time
+from pathlib import Path
 
 import pytest
 
@@ -175,14 +176,14 @@ def test_logging_used_instead_of_print(tmp_path, monkeypatch, caplog):
 
 def _fail_settings_replace(monkeypatch, settings_file):
     """Make the atomic rename onto settings.json fail, as on a read-only or locked file."""
-    real_replace = os.replace
+    real_replace = Path.replace
 
     def failing_replace(src, dst):
         if os.fspath(dst) == os.fspath(settings_file):
             raise PermissionError(13, "Permission denied", os.fspath(dst))
         return real_replace(src, dst)
 
-    monkeypatch.setattr("server.config.os.replace", failing_replace)
+    monkeypatch.setattr(Path, "replace", failing_replace)
 
 
 def test_failed_save_raises_and_keeps_previous_settings(isolated_env, monkeypatch):
