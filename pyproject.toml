@@ -52,40 +52,32 @@ line-length = 120
 
 [tool.ruff.lint]
 select = [
-    "UP",
-    "PGH",
-    "BLE",
-    "DTZ",
-    "C4",
-    "TID",
-    "PTH",
-    "FURB",
-    "RET",
-    "N",
-    "PT",
-    "LOG",
-    "G",
-    "ASYNC",
-    "PERF",
-    "S",
-    "E",
-    "F",
-    "UP",
-    "RUF",
-    "I",
-    "B",
-    "SIM",
-    "W",
+    # Baseline: pycodestyle, pyflakes, isort, pyupgrade
+    "E", "W", "F", "I", "UP",
+    # Bug finders
+    "B", "BLE", "DTZ", "PGH", "PLE", "RUF", "ASYNC", "FAST", "T10",
+    # Simplification and idioms
+    "C4", "SIM", "RET", "PIE", "FURB", "PERF", "FLY", "RSE", "ISC",
+    # Logging
+    "LOG", "G", "TRY400", "TRY401",
+    # Tests, naming, imports, security
+    "PT", "N", "TID", "S",
+    # "PTH",  # TODO: enable once os.path calls are migrated to pathlib (~170 hits)
 ]
-
 ignore = [
-    "E501",  # line-too-long (handled by formatting/layout, strings not auto-wrapped)
+    "E501",  # line-too-long - long strings and URLs are not wrapped by hand
+    "G004",  # TODO: remove once logging calls use %-style args instead of f-strings (43 hits)
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = [
+"tests/**" = [
     "S101",  # asserts are standard pytest idiom
     "S104",  # binding to 0.0.0.0 in test addresses
+    "S105",  # fake secrets and token paths in fixtures
+    "S108",  # /tmp literals in test data
+    "S310",  # urlopen against local test servers
+    "S603",  # subprocess with a fixed argv
+    "S607",  # partial executable paths (e.g. "php") in subprocess calls
 ]
 
 # Checks pyright's strict mode had that Pyrefly's strict preset leaves off.
