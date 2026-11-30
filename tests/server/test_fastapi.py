@@ -58,7 +58,7 @@ def test_download_rejects_non_http_urls(client, manager, url, path):
 
 
 @pytest.mark.parametrize(
-    "url,stored",
+    ("url", "stored"),
     [
         ("https://example.com/master.m3u8", "https://example.com/master.m3u8"),
         ("http://127.0.0.1:8080/video.mp4", "http://127.0.0.1:8080/video.mp4"),
@@ -73,7 +73,7 @@ def test_download_accepts_http_urls(client, manager, url, stored):
 
 
 @pytest.mark.parametrize(
-    "field,value",
+    ("field", "value"),
     [
         ("max_concurrent", 0),
         ("max_concurrent", 11),
@@ -94,7 +94,7 @@ def test_settings_validation(client, field, value):
 
 
 @pytest.mark.parametrize(
-    "field,value",
+    ("field", "value"),
     [
         ("max_concurrent", 1),
         ("max_concurrent", 10),
@@ -131,7 +131,7 @@ def test_provider_patterns_and_partial_settings(client, patterns):
 
 
 @pytest.mark.parametrize("alias", ["tls_verify", "check_certificate"])
-@pytest.mark.parametrize("value, mode", [(False, "permissive"), (True, "auto")])
+@pytest.mark.parametrize(("value", "mode"), [(False, "permissive"), (True, "auto")])
 def test_legacy_tls_alias(client, alias, value, mode):
     if value:
         client.post("/api/settings", json={"tls_mode": "permissive"})
@@ -227,7 +227,8 @@ def test_publisher_latest_only_idle_and_recovery():
         second = await publisher.subscribe()
         assert await second.get() == {"value": 0}
         await asyncio.sleep(0.025)
-        assert first.empty() and second.empty()
+        assert first.empty()
+        assert second.empty()
         fail = True
         await asyncio.sleep(0.025)
         fail = False
@@ -342,7 +343,8 @@ def test_sse_wire_snapshot_change_heartbeat_reconnect(streaming_server):
             assert response.headers["x-accel-buffering"] == "no"
             lines = response.iter_lines()
             event = next_event(lines)
-            assert "event: queue" in event and "retry: 3000" in event
+            assert "event: queue" in event
+            assert "retry: 3000" in event
             assert (
                 json.loads(
                     next(line[6:] for line in event if line.startswith("data: "))
@@ -430,7 +432,8 @@ def test_shutdown_join_budget_preserves_partials(isolated_env, caplog):
         started = time.monotonic()
         manager.stop(timeout=0.05)
         assert time.monotonic() - started < 0.5
-        assert task.pause_requested and not task.cancel_requested
+        assert task.pause_requested
+        assert not task.cancel_requested
         assert not task.resume_requested
         assert partial.read_bytes() == b"partial data"
         assert "timed out" in caplog.text

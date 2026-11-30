@@ -153,7 +153,7 @@ def test_clear_task_rejects_unfinished_or_missing(client, manager, monkeypatch, 
     assert (task.id in manager.tasks) == (status is not None)
 
 
-@pytest.mark.parametrize("action, initial_status", [
+@pytest.mark.parametrize(("action", "initial_status"), [
     ("cancel", "queued"),
     ("cancel", "paused"),
     ("clear_task", "cancelled"),
@@ -205,7 +205,7 @@ def test_title_sanitization_and_generic_check():
     assert is_generic_title("Eliota Intelligence Analysis") is False
 
 
-@pytest.mark.parametrize("url,expected", [
+@pytest.mark.parametrize(("url", "expected"), [
     ("https://dood.re/e/xyz123", True),
     ("https://doodstream.com/d/abc456", True),
     ("https://dood.to/e/789", True),
@@ -375,7 +375,7 @@ def test_importing_server_modules_leaves_logging_unconfigured():
     assert result.stdout.split() == ["0", str(logging.NOTSET)]
 
 
-@pytest.mark.parametrize("debug_env, expected_level", [
+@pytest.mark.parametrize(("debug_env", "expected_level"), [
     ("", logging.INFO),
     ("0", logging.INFO),
     ("1", logging.DEBUG),

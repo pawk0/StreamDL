@@ -54,7 +54,8 @@ def test_reproduce_duplicate_filename_collision_and_fix(manager, isolated_env, v
     assert t1.title == "vid_example"
     execute_download(t1, download_dir=str(download_dir))
     assert t1.status == "completed"
-    assert t1.filepath and os.path.exists(t1.filepath)
+    assert t1.filepath
+    assert os.path.exists(t1.filepath)
 
     # 2. Simulate file being locked in-use (e.g. by Windows Explorer thumbnailing or a media player)
     with open(t1.filepath, "rb"):
@@ -79,7 +80,8 @@ def test_reproduce_duplicate_filename_collision_and_fix(manager, isolated_env, v
         # Execute t2: downloads cleanly to vid_example (1).mp4 alongside locked file without collision or error
         execute_download(t2, download_dir=str(download_dir))
         assert t2.status == "completed"
-        assert t2.filepath and os.path.exists(t2.filepath)
+        assert t2.filepath
+        assert os.path.exists(t2.filepath)
         assert os.path.basename(t2.filepath).startswith("vid_example (1)")
 
 
@@ -189,7 +191,7 @@ def test_same_name_different_url_disambiguated(manager, client):
     assert data3["task"]["title"] == "Shared Title (2)"
 
 
-@pytest.mark.parametrize("title_a, title_b", [
+@pytest.mark.parametrize(("title_a", "title_b"), [
     ("vid:example?", "vid/example*"),
     ("<vid>|example", "videxample"),
     ("  my video  ", "my video"),
@@ -274,7 +276,7 @@ def test_disk_file_preserves_unavailability(isolated_env, manager):
     assert t.title == "already_done (1)"
 
 
-@pytest.mark.parametrize("existing_names, target_base, expected", [
+@pytest.mark.parametrize(("existing_names", "target_base", "expected"), [
     ([], "video", "video"),
     (["video.mp4"], "video", "video (1)"),
     (["video.mp4", "video (1).mp4"], "video", "video (2)"),
@@ -297,7 +299,7 @@ def test_get_unique_base_boundaries(tmp_path, existing_names, target_base, expec
     assert result == expected
 
 
-@pytest.mark.parametrize("title, expected", [
+@pytest.mark.parametrize(("title", "expected"), [
     ("My Clip", "My Clip"),
     ('Clip: "Part 2"?', "Clip Part 2"),
     (None, None),
@@ -329,7 +331,7 @@ def test_long_title_truncation_collision(manager):
     assert t2.title != t1.title
 
 
-@pytest.mark.parametrize("url_a, url_b", [
+@pytest.mark.parametrize(("url_a", "url_b"), [
     ("https://example.com/video/", "https://example.com/video"),
     ("HTTPS://EXAMPLE.COM/video", "https://example.com/video"),
     ("https://example.com/watch?v=123", "HTTPS://EXAMPLE.COM/watch?v=123"),
@@ -444,7 +446,8 @@ def test_extracted_title_collision_prevention(isolated_env, video_server):
         assert task.status == "completed"
         # Must have disambiguated to video (1) and avoided colliding with locked video.mp4
         assert task.title == "video (1)"
-        assert task.filepath and os.path.exists(task.filepath)
+        assert task.filepath
+        assert os.path.exists(task.filepath)
         assert os.path.basename(task.filepath).startswith("video (1)")
 
 
@@ -474,7 +477,8 @@ def test_extracted_title_avoids_name_reserved_by_queued_task(manager, isolated_e
 
     assert untitled.status == "completed"
     assert untitled.title == "clip (1)"
-    assert untitled.filepath and os.path.basename(untitled.filepath) == "clip (1).mp4"
+    assert untitled.filepath
+    assert os.path.basename(untitled.filepath) == "clip (1).mp4"
     assert manager._reserved_names[reserved.id] == "clip"
     assert manager._reserved_names[untitled.id] == "clip (1)"
 

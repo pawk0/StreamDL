@@ -94,7 +94,7 @@ def reset_mock_ydl():
 # Unit Tests for Helper Functions
 # =========================================================================
 
-@pytest.mark.parametrize("input_bytes, expected", [
+@pytest.mark.parametrize(("input_bytes", "expected"), [
     (None, "0 B"),
     (0, "0 B"),
     (-10, "0 B"),
@@ -109,7 +109,7 @@ def test_format_bytes(input_bytes, expected):
     assert format_bytes(input_bytes) == expected
 
 
-@pytest.mark.parametrize("seconds, expected", [
+@pytest.mark.parametrize(("seconds", "expected"), [
     (None, "--:--"),
     (-5, "--:--"),
     (0, "00:00"),
@@ -124,7 +124,7 @@ def test_format_eta(seconds, expected):
     assert format_eta(seconds) == expected
 
 
-@pytest.mark.parametrize("raw_title, max_length, expected", [
+@pytest.mark.parametrize(("raw_title", "max_length", "expected"), [
     ("", 150, "video"),
     (None, 150, "video"),
     ('A/B\\C:D*E?F"G<H>I|J', 150, "ABCDEFGHIJ"),
@@ -142,7 +142,7 @@ def test_sanitize_filename(raw_title, max_length, expected):
     assert sanitize_filename(raw_title, max_length=max_length) == expected
 
 
-@pytest.mark.parametrize("title, is_generic", [
+@pytest.mark.parametrize(("title", "is_generic"), [
     (None, True),
     ("", True),
     ("   ", True),
@@ -173,7 +173,7 @@ def test_is_generic_title(title, is_generic):
     assert is_generic_title(title) is is_generic
 
 
-@pytest.mark.parametrize("url, is_dood", [
+@pytest.mark.parametrize(("url", "is_dood"), [
     ("", False),
     (None, False),
     ("https://youtube.com/watch?v=123", False),
@@ -318,7 +318,7 @@ def test_mock_ytdlp_extract_title_override_generic(manager, monkeypatch):
     assert task.thumbnail == "https://example.com/thumb.jpg"
 
 
-@pytest.mark.parametrize("quality, fmt, expected_format, expected_merge_fmt, expected_postproc", [
+@pytest.mark.parametrize(("quality", "fmt", "expected_format", "expected_merge_fmt", "expected_postproc"), [
     ("audio", "mp3", "bestaudio/best", None, "FFmpegExtractAudio"),
     ("1080p", "mp4", "bestvideo[height<=1080]+bestaudio/best[height<=1080]/best", "mp4", None),
     ("720p", "mkv", "bestvideo[height<=720]+bestaudio/best[height<=720]/best", "mkv", None),

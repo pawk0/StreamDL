@@ -33,7 +33,7 @@ def reset_registry():
 # 1. URL Validation Tests (SSRF & Scheme Defense)
 # =========================================================================
 
-@pytest.mark.parametrize("url, expected", [
+@pytest.mark.parametrize(("url", "expected"), [
     ("http://example.com", True),
     ("https://example.com/video.mp4", True),
     ("https://dood.to/e/abcdef123456", True),
@@ -59,7 +59,7 @@ def test_is_valid_http_url(url, expected):
 # 2. Provider Decoupling & Doodstream URL Detection
 # =========================================================================
 
-@pytest.mark.parametrize("url, expected", [
+@pytest.mark.parametrize(("url", "expected"), [
     ("https://dood.to/e/abcd123", True),
     ("https://doodstream.com/d/xyz", True),
     ("https://dood.video/e/xyz", True),
@@ -115,7 +115,7 @@ def test_is_doodstream_url_does_not_depend_on_provider_settings(providers):
     assert is_doodstream_embed_url("https://dood.to/e/abc", settings=settings) is True
 
 
-@pytest.mark.parametrize("url, expected", [
+@pytest.mark.parametrize(("url", "expected"), [
     ("https://dood.to/e/abcdef", True),
     ("https://dood.to/d/abcdef", True),
     ("https://dood.to/pass_md5/token123", False),
@@ -132,7 +132,7 @@ def test_is_doodstream_embed_url(url, expected):
 REAL_PASS_PATH = "/pass_md5/123456789-101-202-1764460800-0123456789abcdef0123456789abcdef/abcdefghijklmnopqrstuvwx"
 
 
-@pytest.mark.parametrize("html, expected", [
+@pytest.mark.parametrize(("html", "expected"), [
     (f"$.get('{REAL_PASS_PATH}', function(data) {{ makePlay(); }});", REAL_PASS_PATH),
     (f'$.get( "{REAL_PASS_PATH}" , cb);', REAL_PASS_PATH),
     (f"<a href='/pass_md5/decoy'>x</a><script>$.get('{REAL_PASS_PATH}', cb);</script>", REAL_PASS_PATH),

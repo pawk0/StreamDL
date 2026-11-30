@@ -190,7 +190,7 @@ def test_downloader_diagnostics_require_debug(caplog, level, message):
     assert "secret" not in caplog.text
 
 
-@pytest.mark.parametrize("method, level", [("warning", logging.WARNING), ("error", logging.ERROR)])
+@pytest.mark.parametrize(("method", "level"), [("warning", logging.WARNING), ("error", logging.ERROR)])
 def test_downloader_problems_remain_visible(caplog, method, level):
     with caplog.at_level(logging.INFO, logger="video_dl"):
         getattr(YtdlpLogger("problem"), method)("HTTP failure")

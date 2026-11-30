@@ -28,7 +28,7 @@ from server.utils import (
 # 1. Exact Suffix Hostname Matching Tests
 # =========================================================================
 
-@pytest.mark.parametrize("hostname, domain, expected", [
+@pytest.mark.parametrize(("hostname", "domain", "expected"), [
     ("doodstream.com", "doodstream.com", True),
     ("sub.doodstream.com", "doodstream.com", True),
     ("cdn.video.doodstream.com", "doodstream.com", True),
@@ -53,7 +53,7 @@ def test_is_domain_or_subdomain(hostname, domain, expected):
     assert is_domain_or_subdomain(hostname, domain) is expected
 
 
-@pytest.mark.parametrize("hostname, expected", [
+@pytest.mark.parametrize(("hostname", "expected"), [
     ("dood.to", "dood"),
     ("cdn.dood.re", "dood"),
     ("a.b.c.doodstream.com", "doodstream"),
@@ -79,7 +79,7 @@ def test_site_label(hostname, expected):
     assert site_label(hostname) == expected
 
 
-@pytest.mark.parametrize("hostname, expected", [
+@pytest.mark.parametrize(("hostname", "expected"), [
     ("cdn.example.com", "example.com"),
     ("example.com", "example.com"),
     ("www.example.co.uk", "example.co.uk"),
@@ -141,7 +141,7 @@ def test_default_settings_tls_mode():
     assert settings.get("tls_mode") == "auto"
 
 
-@pytest.mark.parametrize("raw, mode", [
+@pytest.mark.parametrize(("raw", "mode"), [
     ("auto", "auto"),
     ("strict", "strict"),
     ("permissive", "permissive"),
@@ -353,7 +353,7 @@ def test_resolver_tls_fallback_on_matched_provider(monkeypatch, caplog):
     assert any("falling back to unverified TLS" in record.message for record in caplog.records)
 
 
-@pytest.mark.parametrize("url, falls_back", [
+@pytest.mark.parametrize(("url", "falls_back"), [
     ("https://dood.to/e/x", True),
     ("https://cdn.doodstream.com/e/x", True),
     ("https://dood.to.attacker.net/e/x", False),
@@ -382,7 +382,8 @@ def test_auto_tls_fallback_only_for_real_provider_hosts(monkeypatch, url, falls_
         with pytest.raises(urllib.error.URLError):
             open_url_with_tls_policy(request, tls_mode="auto")
         assert len(contexts) == 1
-    assert contexts[0] is not None and contexts[0].check_hostname
+    assert contexts[0] is not None
+    assert contexts[0].check_hostname
 
 
 def test_resolver_no_fallback_in_strict_mode(monkeypatch, caplog):
@@ -546,7 +547,7 @@ def test_execute_download_strict_mode_fails_on_ssl(monkeypatch):
     assert "Try Permissive Mode" in task.error_message
 
 
-@pytest.mark.parametrize("url, expected", [
+@pytest.mark.parametrize(("url", "expected"), [
     ("https://dood.to/e/x", "Doodstream"),
     ("https://node1.cloudatacdn.com/v.mp4", "Doodstream"),
     ("https://media.example.net/v.mp4", None),

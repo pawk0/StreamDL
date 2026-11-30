@@ -147,7 +147,8 @@ def test_probe_disk_reads_real_filesystem(tmp_path):
     assert 0 <= usage.free <= usage.total
     # A folder that does not exist yet reports its closest existing parent's filesystem.
     nested = probe_disk(str(tmp_path / "not" / "created" / "yet"))
-    assert nested is not None and nested.device == usage.device
+    assert nested is not None
+    assert nested.device == usage.device
     assert probe_disk("") is None
 
 
@@ -161,7 +162,8 @@ def test_disk_summary_flags_low_space(monkeypatch):
     assert summary["used_percent"] == 75.0
     assert summary["low"] is True
     other = disk_summary("/elsewhere", min_free_bytes=0)
-    assert other is not None and other["low"] is False
+    assert other is not None
+    assert other["low"] is False
 
     monkeypatch.setattr(diskspace, "probe_disk", lambda path: None)
     assert disk_summary("/unreadable", min_free_bytes=0) is None
@@ -190,7 +192,8 @@ def test_ledger_refuses_download_that_does_not_fit(monkeypatch, tmp_path):
         ledger.claim("second", str(tmp_path), SpaceEstimate(200 * MIB), set(), min_free_bytes=500 * MIB)
     message = str(excinfo.value)
     assert "Not enough disk space" in message
-    assert "200.0 MB" in message and "500.0 MB" in message
+    assert "200.0 MB" in message
+    assert "500.0 MB" in message
     assert "set aside for other running downloads" in message
 
     ledger.release("fits")

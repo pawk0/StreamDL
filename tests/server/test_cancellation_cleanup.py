@@ -442,7 +442,7 @@ def test_cancellation_does_not_interrupt_concurrent_downloads(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "cancelled_name,similar_name",
+    ("cancelled_name", "similar_name"),
     [
         ("2025.mp4", "2025_1.mp4"),
         ("2025.mp4", "2025_2.mp4"),
@@ -608,7 +608,8 @@ def test_cancel_leaves_running_worker_files_until_it_exits(manager, isolated_env
         # The worker outlived the wait: its file stays open and on disk while it runs.
         assert task.status == "cancelled"
         assert task.id in manager._active_threads
-        assert engine.handle is not None and not engine.handle.closed
+        assert engine.handle is not None
+        assert not engine.handle.closed
         assert (download_dir / "Slow.mp4.part").exists()
     finally:
         engine.release.set()

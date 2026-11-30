@@ -659,7 +659,7 @@ def test_sse_status_reconnect_lifecycle_and_stale_refresh(browser_context):
         page.close()
 
 
-@pytest.mark.parametrize("body,expected", [
+@pytest.mark.parametrize(("body", "expected"), [
     (None, "Fallback"),
     ({"error": "Domain error"}, "Domain error"),
     ({"detail": "Request error"}, "Request error"),
