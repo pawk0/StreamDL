@@ -147,6 +147,20 @@ def test_invalid_download_request_hides_exception_text(client, manager, monkeypa
     assert "secret" not in caplog.text
 
 
+def test_refused_download_log_stays_on_one_line(client, caplog):
+    """A title with line breaks cannot forge extra log lines."""
+    body = {"url": "https://example.com/clip.mp4", "title": "Clip\nINFO forged entry"}
+    assert client.post("/api/download", json=body).status_code == 200
+
+    with caplog.at_level(logging.INFO, logger="video_dl.app"):
+        assert client.post("/api/download", json=body).status_code == 409
+
+    refused = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Refused duplicate download")]
+    assert len(refused) == 1
+    assert "\n" not in refused[0]
+    assert "forged entry" in refused[0]
+
+
 def test_same_name_different_url_disambiguated(manager, client):
     """Same name + different URL must be renamed to f'{base_name} (1)', (2), etc."""
     title = "Shared Title"
