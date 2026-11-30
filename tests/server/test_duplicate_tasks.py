@@ -1,6 +1,7 @@
 import concurrent.futures
 import http.server
 import json
+import logging
 import os
 import sys
 import threading
@@ -103,9 +104,8 @@ def test_same_name_same_url_rejected(manager, client):
         headers={"Content-Type": "application/json"}
     )
     assert res2.status_code == 409
-    data2 = res2.json()
-    assert data2["success"] is False
-    assert "already queued or downloading" in data2["error"]
+    # A fixed message: the captured title and URL are not echoed back.
+    assert res2.json() == {"success": False, "error": "This download is already queued or downloading"}
 
     # Verify direct call to manager.add_task also raises DuplicateTaskError
     with pytest.raises(DuplicateTaskError):
@@ -129,7 +129,22 @@ def test_generic_title_same_url_rejected(manager, client):
         headers={"Content-Type": "application/json"}
     )
     assert res2.status_code == 409
-    assert "already queued or downloading" in res2.json()["error"]
+    assert res2.json()["error"] == "This download is already queued or downloading"
+
+
+def test_invalid_download_request_hides_exception_text(client, manager, monkeypatch, caplog):
+    def reject(**_):
+        raise ValueError("bad input https://example.com/v.mp4?token=secret")
+    monkeypatch.setattr(manager, "add_task", reject)
+
+    with caplog.at_level(logging.WARNING, logger="video_dl.app"):
+        res = client.post("/api/download", json={"url": "https://example.com/v.mp4?token=secret"})
+
+    assert res.status_code == 400
+    assert res.json() == {"success": False, "error": "Invalid download request; see the server log for details"}
+    # The reason is logged for the user, with the URL's query redacted.
+    assert "bad input" in caplog.text
+    assert "secret" not in caplog.text
 
 
 def test_same_name_different_url_disambiguated(manager, client):

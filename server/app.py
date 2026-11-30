@@ -28,7 +28,7 @@ from server.config import (
     min_free_space_bytes,
     save_settings,
 )
-from server.diagnostics import debug_enabled
+from server.diagnostics import debug_enabled, redact_message
 from server.diskspace import disk_summary
 from server.downloader import DownloadManager, DuplicateTaskError
 from server.events import QueuePublisher
@@ -187,10 +187,13 @@ def queue_download(body: DownloadRequest, manager: Manager):
             headers=headers,
             provider_name=body.provider,
         )
+    # Exception text stays in the log (redacted): responses carry only fixed messages.
     except DuplicateTaskError as e:
-        return error_response(str(e), 409)
+        logger.info("Refused duplicate download: %s", redact_message(str(e)))
+        return error_response("This download is already queued or downloading", 409)
     except ValueError as e:
-        return error_response(str(e), 400)
+        logger.warning("Refused download request: %s", redact_message(str(e)))
+        return error_response("Invalid download request; see the server log for details", 400)
 
     return {
         "success": True,
@@ -251,7 +254,10 @@ def retry_task(task_id: str, manager: Manager):
     try:
         retried = manager.retry_task(task_id)
     except DuplicateTaskError as e:
-        return error_response(str(e), 409)
+        logger.info("Refused retry of task %s: %s", task_id, redact_message(str(e)))
+        return error_response(
+            "Another download with the same name or URL is already queued or downloading", 409
+        )
     if retried:
         return {"success": True, "task": manager.get_task(task_id)}
     return error_response("Task not found or has not failed", 409)

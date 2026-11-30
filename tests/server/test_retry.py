@@ -99,7 +99,7 @@ def test_retry_rejects_live_duplicates(client, manager, conflict):
 
     response = client.post(f"/api/retry/{failed.id}")
     assert response.status_code == 409
-    assert "already" in response.json()["error"]
+    assert response.json()["error"] == "Another download with the same name or URL is already queued or downloading"
     assert failed.status == "failed"
     assert failed.error_message == "boom"
     assert failed.id not in manager._reserved_names
