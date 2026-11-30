@@ -45,6 +45,8 @@ from server.task import ACTIVE_STATUSES
 from server.utils import get_header
 from server.version import APP_VERSION
 
+logger = logging.getLogger("video_dl.app")
+
 router = APIRouter()
 
 
@@ -328,7 +330,9 @@ def open_folder(body: FolderRequest | None = None):
         open_with_default_app(target_path)
         return {"success": True, "path": target_path}
     except OSError as e:
-        return error_response(str(e), 500)
+        # The OS message can name local paths; keep it in the server log, not the response.
+        logger.warning("Could not open folder %s: %s", target_path, e)
+        return error_response("Could not open the folder; see the server log for details", 500)
 
 
 @router.post(
@@ -362,7 +366,8 @@ def open_file(task_id: str, manager: Manager):
         open_with_default_app(norm_fp)
         return {"success": True, "file": norm_fp}
     except OSError as e:
-        return error_response(str(e), 500)
+        logger.warning("Could not open file %s: %s", norm_fp, e)
+        return error_response("Could not open the file; see the server log for details", 500)
 
 
 def create_app(manager: DownloadManager | None = None) -> FastAPI:
