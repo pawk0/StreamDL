@@ -537,8 +537,9 @@ class _DownloadJob:
             if provider_display is None:
                 raise tls_verification_error(self.url, first_err, strict=False) from first_err
             logger.warning(
-                f"TLS certificate verification failed for task {task.id} ({self.url}): {first_err}. "
-                f"Retrying with TLS verification bypassed for matched provider '{provider_display}' rotating domain."
+                "TLS certificate verification failed for task %s (%s): %s. "
+                "Retrying with TLS verification bypassed for matched provider '%s' rotating domain.",
+                task.id, redact_url(self.url), redact_message(str(first_err)), provider_display,
             )
             retry_opts = dict(opts)
             retry_opts["nocheckcertificate"] = True
