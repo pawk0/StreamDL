@@ -68,6 +68,7 @@ def test_build_ydl_options_enables_retries(tmp_path):
     assert opts["retries"] == DOWNLOAD_RETRIES
     assert opts["fragment_retries"] == DOWNLOAD_RETRIES
     assert opts["continuedl"] is True
+    assert opts["skip_unavailable_fragments"] is False
     assert opts["retry_sleep_functions"]["http"] is retry_backoff
     assert opts["retry_sleep_functions"]["fragment"] is retry_backoff
 
@@ -142,10 +143,13 @@ def chunking_server():
             worker.join(timeout=2)
 
 
+DOWNLOAD_RETRIES_IN_FIXTURE = 2
+
+
 @pytest.fixture
 def ydl_runs(monkeypatch):
     """Use a tiny per-run retry budget and count how many yt-dlp runs the engine starts."""
-    monkeypatch.setattr(engine, "DOWNLOAD_RETRIES", 2)
+    monkeypatch.setattr(engine, "DOWNLOAD_RETRIES", DOWNLOAD_RETRIES_IN_FIXTURE)
     monkeypatch.setattr(engine, "retry_backoff", lambda n: 0)
     runs = []
     real_ydl = engine.yt_dlp.YoutubeDL
@@ -202,6 +206,82 @@ def test_non_transfer_error_is_not_rerun(chunking_server, ydl_runs, tmp_path):
 
     assert task.status == "failed"
     assert len(ydl_runs) == 1
+
+
+SEGMENTS = [bytes([index]) * 188 * 64 for index in range(6)]
+
+
+@pytest.fixture
+def expiring_hls_server():
+    """Serve a six-segment HLS stream; segments in `expired` answer 403 for their next `fail_times` requests."""
+    state: dict = {"expired": set(), "fail_times": float("inf"), "hits": {}}
+    manifest = (
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n"
+        + "".join(f"#EXTINF:1,\n{index}.ts\n" for index in range(len(SEGMENTS)))
+        + "#EXT-X-ENDLIST\n"
+    ).encode()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            name = self.path.strip("/")
+            if name == "index.m3u8":
+                body = manifest
+            else:
+                index = int(name.removesuffix(".ts"))
+                hits = state["hits"][index] = state["hits"].get(index, 0) + 1
+                if index in state["expired"] and hits <= state["fail_times"]:
+                    self.send_error(403)
+                    return
+                body = SEGMENTS[index]
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        @override
+        def log_message(self, format, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as srv:
+        worker = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{srv.server_port}/index.m3u8", state
+        finally:
+            srv.shutdown()
+            worker.join(timeout=2)
+
+
+def test_expired_hls_fragments_fail_instead_of_completing_truncated(expiring_hls_server, ydl_runs, tmp_path):
+    url, state = expiring_hls_server
+    state["expired"] = {3, 4, 5}
+    task = DownloadTask("expired-hls", url, title="Expired HLS")
+
+    execute_download(task, str(tmp_path), resolver=lambda *_: None)
+
+    assert task.status == "failed"
+    assert "403" in (task.error_message or "")
+    # yt-dlp stops at the first expired segment rather than skipping it and moving on.
+    assert 4 not in state["hits"]
+    # The first run fetched segments 0-2, so the engine resumed once; the second made no progress.
+    assert len(ydl_runs) == 2
+    assert not (tmp_path / "Expired HLS.mp4").exists()
+
+
+def test_hls_fragment_failing_one_run_resumes_to_full_file(expiring_hls_server, ydl_runs, tmp_path):
+    url, state = expiring_hls_server
+    state["expired"] = {2}
+    state["fail_times"] = DOWNLOAD_RETRIES_IN_FIXTURE + 1  # exactly one run's attempts
+    task = DownloadTask("recovered-hls", url, title="Recovered HLS")
+
+    execute_download(task, str(tmp_path), resolver=lambda *_: None)
+
+    assert task.status == "completed", task.error_message
+    assert task.progress == 100.0
+    assert (tmp_path / "Recovered HLS.mp4").read_bytes() == b"".join(SEGMENTS)
+    assert len(ydl_runs) == 2
+    # The resumed run kept the fragments the first run had already written.
+    assert state["hits"][0] == 1
 
 
 def _download_error_caused_by(cause: Exception) -> DownloadError:
