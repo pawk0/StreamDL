@@ -16,7 +16,7 @@ from server.config import save_settings
 from server.diskspace import SpaceEstimate
 from server.engine import execute_download, probe_download_size
 from server.models import MAX_SIZE_HINT_BYTES
-from server.task import DownloadTask
+from server.task import DownloadTask, remaining_bytes
 from tests.waiting import run_dispatch_pass, wait_until
 
 GIB = 1024 ** 3
@@ -304,8 +304,6 @@ def test_queued_sizes_reach_the_queue_api(client, manager, monkeypatch):
     data = client.get("/api/queue").json()
     by_title = {t["title"]: t for t in data["tasks"]}
     assert data["queued_count"] == 4
-    assert data["queued_bytes"] == GIB + 512 * 1024 ** 2
-    assert data["queued_size_str"] == "1.5 GB"
     assert (by_title["big"]["estimated_bytes"], by_title["big"]["estimated_str"]) == (GIB, "1.0 GB")
     assert (by_title["big"]["estimate_kind"], by_title["small"]["estimate_kind"]) == ("exact", "bitrate")
     for title in ["broken", "unknown"]:
@@ -314,8 +312,34 @@ def test_queued_sizes_reach_the_queue_api(client, manager, monkeypatch):
     assert by_title["running"]["size_checked"] is False
     assert all(t.status == "queued" for t in tasks.values())
 
+    # Queued sizes add up; the running task's size is unknown too, so it only counts as unknown.
+    assert (data["remaining_bytes"], data["remaining_size_str"]) == (GIB + 512 * 1024 ** 2, "1.5 GB")
+    assert data["remaining_unknown_count"] == 3
+
     status = client.get("/api/status").json()
-    assert (status["queued_bytes"], status["queued_size_str"]) == (GIB + 512 * 1024 ** 2, "1.5 GB")
+    assert (status["remaining_bytes"], status["remaining_unknown_count"]) == (GIB + 512 * 1024 ** 2, 3)
+
+
+@pytest.mark.parametrize(
+    ("task", "left"),
+    [
+        ({"status": "queued", "estimated_bytes": 1000}, 1000),
+        # A retried or resumed task's partial file is already on disk, whether or not the source can resume.
+        ({"status": "queued", "estimated_bytes": 1000, "downloaded_bytes": 300}, 700),
+        ({"status": "downloading", "estimated_bytes": 1000, "downloaded_bytes": 400, "total_bytes": 900}, 600),
+        ({"status": "paused", "estimated_bytes": 1000, "downloaded_bytes": 250}, 750),
+        # Without an estimate, the size the running download reports counts.
+        ({"status": "downloading", "downloaded_bytes": 400, "total_bytes": 900.5}, 500),
+        ({"status": "processing", "estimated_bytes": 1000, "downloaded_bytes": 1200}, 0),
+        ({"status": "queued", "estimated_bytes": None, "total_bytes": 0}, None),
+        ({"status": "resuming"}, None),
+        ({"status": "completed", "estimated_bytes": 1000}, 0),
+        ({"status": "failed", "estimated_bytes": 1000, "downloaded_bytes": 10}, 0),
+        ({"status": "cancelled"}, 0),
+    ],
+)
+def test_remaining_bytes(task, left):
+    assert remaining_bytes(task) == left
 
 
 RANKED = ["exact", "measured", "approx", "bitrate", "hint"]
@@ -419,33 +443,29 @@ def queued_task(task_id: str, **size: Any) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize(
-    ("tasks", "queued_size_str", "card_sizes", "note"),
+    ("tasks", "card_sizes"),
     [
         (
             [queued_task("known", estimated_bytes=GIB, estimated_str="1.0 GB", estimate_kind="approx", size_checked=True),
              queued_task("unknown", size_checked=True),
              queued_task("pending")],
-            "1.0 GB",
             {"known": ("≈ 1.0 GB", "Approximate download size reported by the source"),
              "unknown": ("Size unknown", None), "pending": None},
-            "≈ 1.0 GB to download + 2 unknown",
         ),
         (
             # Exact and measured sizes need no "≈"; a hint shows before any lookup ran.
             [queued_task("exact", estimated_bytes=GIB, estimated_str="1.0 GB", estimate_kind="exact", size_checked=True),
              queued_task("measured", estimated_bytes=GIB, estimated_str="1.0 GB", estimate_kind="measured"),
              queued_task("hint", estimated_bytes=GIB, estimated_str="1.0 GB", estimate_kind="hint")],
-            "3.0 GB",
             {"exact": ("1.0 GB", "Download size reported by the source"),
              "measured": ("1.0 GB", "Download size measured from the server response"),
              "hint": ("≈ 1.0 GB", "Size the browser saw; the download may pick another version")},
-            "≈ 3.0 GB to download",
         ),
-        ([queued_task("pending")], None, {"pending": None}, "Waiting for slots"),
+        ([queued_task("pending")], {"pending": None}),
     ],
     ids=["mixed", "all-known", "none-known"],
 )
-def test_dashboard_shows_queued_sizes(browser, tasks, queued_size_str, card_sizes, note):
+def test_dashboard_shows_queued_sizes(browser, tasks, card_sizes):
     from playwright.sync_api import expect
 
     root = Path(__file__).resolve().parents[2] / "server"
@@ -466,11 +486,11 @@ def test_dashboard_shows_queued_sizes(browser, tasks, queued_size_str, card_size
         content_type="application/javascript",
         body=(root / "static" / "js" / route.request.url.rsplit("/", 1)[-1]).read_text(encoding="utf-8")))
     page.route(f"{base}/api/queue", lambda route: route.fulfill(json={
-        "tasks": tasks, "providers": [], "queued_count": len(tasks), "queued_size_str": queued_size_str,
+        "tasks": tasks, "providers": [], "queued_count": len(tasks),
     }))
     try:
         page.goto(f"{base}/")
-        expect(page.locator("#stat-queued-note")).to_have_text(note)
+        expect(page.locator("#stat-queued")).to_have_text(str(len(tasks)))
         for task_id, size in card_sizes.items():
             estimate = page.locator(f'.task-item[data-id="{task_id}"] .task-size-estimate')
             if size is None:
@@ -480,5 +500,71 @@ def test_dashboard_shows_queued_sizes(browser, tasks, queued_size_str, card_size
             expect(estimate).to_have_text(text)
             if title:
                 expect(estimate).to_have_attribute("title", title)
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize(
+    ("queue", "note", "short"),
+    [
+        ({"remaining_bytes": GIB, "remaining_size_str": "1.0 GB", "remaining_unknown_count": 0},
+         "≈ 1.0 GB more needed", False),
+        ({"remaining_bytes": GIB, "remaining_size_str": "1.0 GB", "remaining_unknown_count": 2},
+         "≈ 1.0 GB more needed + 2 unknown", False),
+        ({"remaining_bytes": 0, "remaining_size_str": None, "remaining_unknown_count": 1},
+         "1 unfinished download of unknown size", False),
+        # 1.0 GB plus the 500 MB reserve does not fit in 1.2 GB.
+        ({"remaining_bytes": GIB, "remaining_size_str": "1.0 GB", "remaining_unknown_count": 0,
+          "free_bytes": int(1.2 * GIB)},
+         "≈ 1.0 GB more needed", True),
+        ({}, None, False),
+    ],
+    ids=["known", "mixed", "unknown-only", "does-not-fit", "nothing-left"],
+)
+def test_dashboard_shows_remaining_download_size(browser, queue, note, short):
+    from playwright.sync_api import expect
+
+    free_bytes = queue.pop("free_bytes", 100 * GIB)
+    disk = {
+        "path": "D:/Videos", "free_bytes": free_bytes, "total_bytes": 200 * GIB, "free_str": "free",
+        "total_str": "200.0 GB", "used_percent": 50.0, "min_free_bytes": 500 * 1024 ** 2,
+        "min_free_str": "500.0 MB", "low": False,
+    }
+    root = Path(__file__).resolve().parents[2] / "server"
+    base = "http://localhost:17921"
+    page = browser.new_page()
+    page.add_init_script("""
+        window.EventSource = class {
+            addEventListener(name, callback) {
+                if (name === 'queue') fetch('/api/queue').then(r => r.json()).then(data => callback({ data: JSON.stringify(data) }));
+            }
+            close() {}
+        };
+    """)
+    page.route("**/*", lambda route: route.abort())
+    page.route(f"{base}/", lambda route: route.fulfill(
+        content_type="text/html", body=(root / "templates" / "index.html").read_text(encoding="utf-8")))
+    page.route(f"{base}/static/js/*.js", lambda route: route.fulfill(
+        content_type="application/javascript",
+        body=(root / "static" / "js" / route.request.url.rsplit("/", 1)[-1]).read_text(encoding="utf-8")))
+    page.route(f"{base}/api/queue", lambda route: route.fulfill(json={
+        "tasks": [], "providers": [], "disk": disk, **queue,
+    }))
+    try:
+        page.goto(f"{base}/")
+        expect(page.locator("#stat-disk-note")).to_have_text("of 200.0 GB · 50% used")
+        pending = page.locator("#stat-disk-pending")
+        if note is None:
+            expect(pending).to_be_hidden()
+            return
+        expect(pending).to_have_text(note)
+        expect(pending).to_be_visible()
+        if short:
+            expect(pending).to_have_class("stat-footer disk-pending disk-short")
+            expect(pending).to_have_attribute(
+                "title", "Unfinished downloads need more than the free space above the reserve")
+        else:
+            expect(pending).to_have_class("stat-footer disk-pending")
+            expect(pending).to_have_attribute("title", "Disk space unfinished downloads still need")
     finally:
         page.close()

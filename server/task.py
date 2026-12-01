@@ -1,6 +1,7 @@
 import logging
 import threading
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,25 @@ ACTIVE_STATUSES = frozenset({"downloading", "processing", "pausing", "resuming"}
 LIVE_STATUSES = frozenset({"queued", "paused", *ACTIVE_STATUSES})
 # Statuses a download worker may report; everything else is set by the manager.
 WORKER_STATUSES = frozenset({"downloading", "processing", "pausing", *FINAL_STATUSES})
+
+
+def remaining_bytes(task: Mapping[str, Any]) -> int | None:
+    """Extra disk space an unfinished task (a ``to_dict`` snapshot) still needs; None when unknown.
+
+    The task's size estimate, else the size the running download reports, minus the bytes
+    already downloaded. This is disk space, not bytes still to transfer: a failed or paused
+    task keeps its partial file, so a source that can resume adds only the rest, and one
+    that cannot overwrites the partial file and grows it to full size, which adds the same
+    amount. Final tasks need nothing. When video and audio download separately, the
+    downloaded bytes cover only the current part, so the result can run high, never low.
+    The temporary second copy that merging or an HLS remux writes is not counted.
+    """
+    if task.get("status") not in LIVE_STATUSES:
+        return 0
+    size = task.get("estimated_bytes") or task.get("total_bytes") or 0
+    if size <= 0:
+        return None
+    return max(0, int(size) - int(task.get("downloaded_bytes") or 0))
 
 
 def apply_worker_status(task: "DownloadTask", status: str, error_message: str | None = None) -> bool:

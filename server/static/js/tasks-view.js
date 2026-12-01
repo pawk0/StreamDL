@@ -69,11 +69,16 @@ function sizeEstimateHtml(task) {
   return '';
 }
 
-// Footer of the "In Queue" card: the estimated total, and how many sizes are unknown.
-function queuedNoteText(queuedSizeStr, unknownCount) {
-  if (!queuedSizeStr) return 'Waiting for slots';
-  const unknown = unknownCount > 0 ? ` + ${unknownCount} unknown` : '';
-  return `≈ ${queuedSizeStr} to download${unknown}`;
+// Second footer of the "Free Space" card: the extra disk space unfinished tasks (queued,
+// running, paused) still need. Empty when nothing is unfinished.
+function pendingNoteText(remainingSizeStr, unknownCount) {
+  if (remainingSizeStr) {
+    return `≈ ${remainingSizeStr} more needed${unknownCount > 0 ? ` + ${unknownCount} unknown` : ''}`;
+  }
+  if (!unknownCount) return '';
+  return unknownCount === 1
+    ? '1 unfinished download of unknown size'
+    : `${unknownCount} unfinished downloads of unknown size`;
 }
 
 // Owns task rendering, filtering, and DOM reconciliation.
@@ -82,7 +87,6 @@ export function createTasksView() {
   const statActive = document.getElementById('stat-active');
   const statActiveSpeed = document.getElementById('stat-active-speed');
   const statQueued = document.getElementById('stat-queued');
-  const statQueuedNote = document.getElementById('stat-queued-note');
   const statCompleted = document.getElementById('stat-completed');
   const statConcurrency = document.getElementById('stat-concurrency');
   const diskCard = document.getElementById('stat-disk-card');
@@ -90,6 +94,7 @@ export function createTasksView() {
   const diskMeter = document.getElementById('stat-disk-meter');
   const diskFill = document.getElementById('stat-disk-fill');
   const diskNote = document.getElementById('stat-disk-note');
+  const diskPending = document.getElementById('stat-disk-pending');
 
   const countAll = document.getElementById('count-all');
   const countActive = document.getElementById('count-active');
@@ -110,7 +115,6 @@ export function createTasksView() {
     let totalSpeedRaw = 0;
     let activeTasks = 0;
     let queuedTasks = 0;
-    let queuedUnknownSizes = 0;
     let completedTasks = 0;
     let failedTasks = 0;
 
@@ -120,7 +124,6 @@ export function createTasksView() {
         totalSpeedRaw += (t.speed_raw || 0);
       } else if (t.status === 'queued') {
         queuedTasks++;
-        if (!t.estimated_bytes) queuedUnknownSizes++;
       } else if (t.status === 'completed') {
         completedTasks++;
       } else if (t.status === 'failed') {
@@ -131,11 +134,11 @@ export function createTasksView() {
     // Update Stats
     statActive.textContent = activeTasks;
     statQueued.textContent = queuedTasks;
-    if (statQueuedNote) statQueuedNote.textContent = queuedNoteText(data.queued_size_str, queuedUnknownSizes);
     statCompleted.textContent = completedTasks;
     statConcurrency.textContent = maxConcurrent;
 
     updateDisk(data.disk);
+    updatePending(data);
 
     statActiveSpeed.textContent = totalSpeedRaw > 0
       ? `${formatSpeed(totalSpeedRaw)} total speed`
@@ -179,6 +182,21 @@ export function createTasksView() {
       ? `Below ${disk.min_free_str} reserve · new downloads refused`
       : `of ${disk.total_str} · ${Math.round(used)}% used`;
     diskCard.title = disk.path || '';
+  }
+
+  // Disk space unfinished tasks still need; flagged when it would eat into the free-space reserve.
+  function updatePending(data) {
+    if (!diskPending) return;
+    const text = pendingNoteText(data.remaining_size_str, data.remaining_unknown_count || 0);
+    diskPending.textContent = text;
+    diskPending.hidden = !text;
+    const disk = data.disk;
+    const short = Boolean(text && disk && typeof disk.free_bytes === 'number'
+      && (data.remaining_bytes || 0) + (disk.min_free_bytes || 0) > disk.free_bytes);
+    diskPending.classList.toggle('disk-short', short);
+    diskPending.title = short
+      ? 'Unfinished downloads need more than the free space above the reserve'
+      : 'Disk space unfinished downloads still need';
   }
 
   function formatSpeed(bytesPerSec) {

@@ -217,9 +217,11 @@ class QueueResponse(BaseModel):
     tasks: list[TaskResponse]
     active_count: int
     queued_count: int
-    # Estimated bytes the queued tasks with a known size will download.
-    queued_bytes: int = 0
-    queued_size_str: str | None = None
+    # Estimated extra disk space all unfinished tasks (queued, running, paused) still need,
+    # and how many of them have no known size.
+    remaining_bytes: int = 0
+    remaining_size_str: str | None = None
+    remaining_unknown_count: int = 0
     max_concurrent: int
     max_concurrent_per_provider: int
     providers: list[ProviderResponse]
@@ -232,9 +234,11 @@ class StatusResponse(BaseModel):
     version: str
     active_count: int
     queued_count: int
-    # Estimated bytes the queued tasks with a known size will download.
-    queued_bytes: int = 0
-    queued_size_str: str | None = None
+    # Estimated extra disk space all unfinished tasks (queued, running, paused) still need,
+    # and how many of them have no known size.
+    remaining_bytes: int = 0
+    remaining_size_str: str | None = None
+    remaining_unknown_count: int = 0
     completed_count: int
     total_tasks: int
     max_concurrent: int

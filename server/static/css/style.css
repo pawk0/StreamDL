@@ -310,6 +310,8 @@ body {
 .disk-card.disk-low .stat-footer { color: var(--color-rose); }
 .disk-card.disk-low .stat-icon-wrap { background: rgba(244, 63, 94, 0.15); color: var(--color-rose); }
 .disk-card.disk-low .disk-meter-fill { background: var(--color-rose); }
+.disk-pending { margin-top: 2px; }
+.disk-pending.disk-short { color: var(--color-amber); }
 
 .stat-value {
   font-size: 1.9rem;
