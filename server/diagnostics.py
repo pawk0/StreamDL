@@ -53,9 +53,18 @@ def summarize_headers(headers: Mapping[str, str]) -> dict[str, str]:
 _RETRIES_EXHAUSTED = re.compile(r"\[download\] Got error: .*Giving up after \d+ retries", re.DOTALL)
 
 
+# ANSI escape sequences: CSI (colors, cursor moves) and OSC (window titles, hyperlinks).
+_TERMINAL_CODES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?)")
+
+
+def strip_terminal_codes(message: str) -> str:
+    """The message without terminal escape sequences, such as yt-dlp's colored "ERROR:"."""
+    return _TERMINAL_CODES.sub("", message)
+
+
 def console_safe(message: str) -> str:
     # yt-dlp embeds "\r" in some errors, which would overwrite the log prefix on a console.
-    return " ".join(redact_message(message).split())
+    return " ".join(redact_message(strip_terminal_codes(message)).split())
 
 
 class YtdlpLogger:
