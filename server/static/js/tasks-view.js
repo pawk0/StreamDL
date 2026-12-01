@@ -69,14 +69,16 @@ function sizeEstimateHtml(task) {
   return '';
 }
 
-// Second footer of the "Free Space" card: what unfinished tasks (queued, running, paused)
-// still have to download. Empty when nothing is unfinished.
+// Second footer of the "Free Space" card: the extra disk space unfinished tasks (queued,
+// running, paused) still need. Empty when nothing is unfinished.
 function pendingNoteText(remainingSizeStr, unknownCount) {
   if (remainingSizeStr) {
-    return `≈ ${remainingSizeStr} left to download${unknownCount > 0 ? ` + ${unknownCount} unknown` : ''}`;
+    return `≈ ${remainingSizeStr} more needed${unknownCount > 0 ? ` + ${unknownCount} unknown` : ''}`;
   }
   if (!unknownCount) return '';
-  return `Left to download: ${unknownCount === 1 ? '1 unknown size' : `${unknownCount} unknown sizes`}`;
+  return unknownCount === 1
+    ? '1 unfinished download of unknown size'
+    : `${unknownCount} unfinished downloads of unknown size`;
 }
 
 // Owns task rendering, filtering, and DOM reconciliation.
@@ -182,7 +184,7 @@ export function createTasksView() {
     diskCard.title = disk.path || '';
   }
 
-  // Remaining download size; flagged when it would eat into the free-space reserve.
+  // Disk space unfinished tasks still need; flagged when it would eat into the free-space reserve.
   function updatePending(data) {
     if (!diskPending) return;
     const text = pendingNoteText(data.remaining_size_str, data.remaining_unknown_count || 0);
@@ -192,7 +194,9 @@ export function createTasksView() {
     const short = Boolean(text && disk && typeof disk.free_bytes === 'number'
       && (data.remaining_bytes || 0) + (disk.min_free_bytes || 0) > disk.free_bytes);
     diskPending.classList.toggle('disk-short', short);
-    diskPending.title = short ? 'More than the free space above the reserve' : '';
+    diskPending.title = short
+      ? 'Unfinished downloads need more than the free space above the reserve'
+      : 'Disk space unfinished downloads still need';
   }
 
   function formatSpeed(bytesPerSec) {

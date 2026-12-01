@@ -324,7 +324,7 @@ def test_queued_sizes_reach_the_queue_api(client, manager, monkeypatch):
     ("task", "left"),
     [
         ({"status": "queued", "estimated_bytes": 1000}, 1000),
-        # A retried or resumed task keeps the bytes it already downloaded.
+        # A retried or resumed task's partial file is already on disk, whether or not the source can resume.
         ({"status": "queued", "estimated_bytes": 1000, "downloaded_bytes": 300}, 700),
         ({"status": "downloading", "estimated_bytes": 1000, "downloaded_bytes": 400, "total_bytes": 900}, 600),
         ({"status": "paused", "estimated_bytes": 1000, "downloaded_bytes": 250}, 750),
@@ -508,15 +508,15 @@ def test_dashboard_shows_queued_sizes(browser, tasks, card_sizes):
     ("queue", "note", "short"),
     [
         ({"remaining_bytes": GIB, "remaining_size_str": "1.0 GB", "remaining_unknown_count": 0},
-         "≈ 1.0 GB left to download", False),
+         "≈ 1.0 GB more needed", False),
         ({"remaining_bytes": GIB, "remaining_size_str": "1.0 GB", "remaining_unknown_count": 2},
-         "≈ 1.0 GB left to download + 2 unknown", False),
+         "≈ 1.0 GB more needed + 2 unknown", False),
         ({"remaining_bytes": 0, "remaining_size_str": None, "remaining_unknown_count": 1},
-         "Left to download: 1 unknown size", False),
+         "1 unfinished download of unknown size", False),
         # 1.0 GB plus the 500 MB reserve does not fit in 1.2 GB.
         ({"remaining_bytes": GIB, "remaining_size_str": "1.0 GB", "remaining_unknown_count": 0,
           "free_bytes": int(1.2 * GIB)},
-         "≈ 1.0 GB left to download", True),
+         "≈ 1.0 GB more needed", True),
         ({}, None, False),
     ],
     ids=["known", "mixed", "unknown-only", "does-not-fit", "nothing-left"],
@@ -561,7 +561,10 @@ def test_dashboard_shows_remaining_download_size(browser, queue, note, short):
         expect(pending).to_be_visible()
         if short:
             expect(pending).to_have_class("stat-footer disk-pending disk-short")
+            expect(pending).to_have_attribute(
+                "title", "Unfinished downloads need more than the free space above the reserve")
         else:
             expect(pending).to_have_class("stat-footer disk-pending")
+            expect(pending).to_have_attribute("title", "Disk space unfinished downloads still need")
     finally:
         page.close()

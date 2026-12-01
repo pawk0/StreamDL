@@ -23,12 +23,15 @@ WORKER_STATUSES = frozenset({"downloading", "processing", "pausing", *FINAL_STAT
 
 
 def remaining_bytes(task: Mapping[str, Any]) -> int | None:
-    """Bytes an unfinished task (a ``to_dict`` snapshot) still has to download; None when unknown.
+    """Extra disk space an unfinished task (a ``to_dict`` snapshot) still needs; None when unknown.
 
-    Uses the task's size estimate, else the size the running download reports, minus the
-    bytes already downloaded. Final tasks have nothing left. When a download fetches video
-    and audio separately, the reported progress covers only the current part, so the
-    result can run high, never low.
+    The task's size estimate, else the size the running download reports, minus the bytes
+    already downloaded. This is disk space, not bytes still to transfer: a failed or paused
+    task keeps its partial file, so a source that can resume adds only the rest, and one
+    that cannot overwrites the partial file and grows it to full size, which adds the same
+    amount. Final tasks need nothing. When video and audio download separately, the
+    downloaded bytes cover only the current part, so the result can run high, never low.
+    The temporary second copy that merging or an HLS remux writes is not counted.
     """
     if task.get("status") not in LIVE_STATUSES:
         return 0

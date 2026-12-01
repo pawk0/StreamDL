@@ -217,7 +217,7 @@ class QueueResponse(BaseModel):
     tasks: list[TaskResponse]
     active_count: int
     queued_count: int
-    # Estimated bytes all unfinished tasks (queued, running, paused) still have to download,
+    # Estimated extra disk space all unfinished tasks (queued, running, paused) still need,
     # and how many of them have no known size.
     remaining_bytes: int = 0
     remaining_size_str: str | None = None
@@ -234,7 +234,7 @@ class StatusResponse(BaseModel):
     version: str
     active_count: int
     queued_count: int
-    # Estimated bytes all unfinished tasks (queued, running, paused) still have to download,
+    # Estimated extra disk space all unfinished tasks (queued, running, paused) still need,
     # and how many of them have no known size.
     remaining_bytes: int = 0
     remaining_size_str: str | None = None
