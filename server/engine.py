@@ -187,6 +187,10 @@ def build_ydl_options(
         # Truncated responses resume from the .part file via a Range request.
         "retries": DOWNLOAD_RETRIES,
         "fragment_retries": DOWNLOAD_RETRIES,
+        # yt-dlp skips a fragment once its retries run out (any HLS fragment, any DASH fragment
+        # but the first) and still reports success, so an expired segment URL would leave a
+        # truncated file marked completed. Failing instead lets run_resuming re-run or fail it.
+        "skip_unavailable_fragments": False,
         "file_access_retries": 3,
         "retry_sleep_functions": {"http": retry_backoff, "fragment": retry_backoff},
     }
