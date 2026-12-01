@@ -76,6 +76,16 @@ function queuedNoteText(queuedSizeStr, unknownCount) {
   return `≈ ${queuedSizeStr} to download${unknown}`;
 }
 
+// Second footer of the "Free Space" card: what unfinished tasks (queued, running, paused)
+// still have to download. Empty when nothing is unfinished.
+function pendingNoteText(remainingSizeStr, unknownCount) {
+  if (remainingSizeStr) {
+    return `≈ ${remainingSizeStr} left to download${unknownCount > 0 ? ` + ${unknownCount} unknown` : ''}`;
+  }
+  if (!unknownCount) return '';
+  return `Left to download: ${unknownCount === 1 ? '1 unknown size' : `${unknownCount} unknown sizes`}`;
+}
+
 // Owns task rendering, filtering, and DOM reconciliation.
 export function createTasksView() {
   // DOM Elements
@@ -90,6 +100,7 @@ export function createTasksView() {
   const diskMeter = document.getElementById('stat-disk-meter');
   const diskFill = document.getElementById('stat-disk-fill');
   const diskNote = document.getElementById('stat-disk-note');
+  const diskPending = document.getElementById('stat-disk-pending');
 
   const countAll = document.getElementById('count-all');
   const countActive = document.getElementById('count-active');
@@ -136,6 +147,7 @@ export function createTasksView() {
     statConcurrency.textContent = maxConcurrent;
 
     updateDisk(data.disk);
+    updatePending(data);
 
     statActiveSpeed.textContent = totalSpeedRaw > 0
       ? `${formatSpeed(totalSpeedRaw)} total speed`
@@ -179,6 +191,19 @@ export function createTasksView() {
       ? `Below ${disk.min_free_str} reserve · new downloads refused`
       : `of ${disk.total_str} · ${Math.round(used)}% used`;
     diskCard.title = disk.path || '';
+  }
+
+  // Remaining download size; flagged when it would eat into the free-space reserve.
+  function updatePending(data) {
+    if (!diskPending) return;
+    const text = pendingNoteText(data.remaining_size_str, data.remaining_unknown_count || 0);
+    diskPending.textContent = text;
+    diskPending.hidden = !text;
+    const disk = data.disk;
+    const short = Boolean(text && disk && typeof disk.free_bytes === 'number'
+      && (data.remaining_bytes || 0) + (disk.min_free_bytes || 0) > disk.free_bytes);
+    diskPending.classList.toggle('disk-short', short);
+    diskPending.title = short ? 'More than the free space above the reserve' : '';
   }
 
   function formatSpeed(bytesPerSec) {

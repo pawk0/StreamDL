@@ -1,6 +1,7 @@
 import logging
 import threading
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,22 @@ ACTIVE_STATUSES = frozenset({"downloading", "processing", "pausing", "resuming"}
 LIVE_STATUSES = frozenset({"queued", "paused", *ACTIVE_STATUSES})
 # Statuses a download worker may report; everything else is set by the manager.
 WORKER_STATUSES = frozenset({"downloading", "processing", "pausing", *FINAL_STATUSES})
+
+
+def remaining_bytes(task: Mapping[str, Any]) -> int | None:
+    """Bytes an unfinished task (a ``to_dict`` snapshot) still has to download; None when unknown.
+
+    Uses the task's size estimate, else the size the running download reports, minus the
+    bytes already downloaded. Final tasks have nothing left. When a download fetches video
+    and audio separately, the reported progress covers only the current part, so the
+    result can run high, never low.
+    """
+    if task.get("status") not in LIVE_STATUSES:
+        return 0
+    size = task.get("estimated_bytes") or task.get("total_bytes") or 0
+    if size <= 0:
+        return None
+    return max(0, int(size) - int(task.get("downloaded_bytes") or 0))
 
 
 def apply_worker_status(task: "DownloadTask", status: str, error_message: str | None = None) -> bool:
