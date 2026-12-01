@@ -31,6 +31,7 @@ from server.diagnostics import (
     debug_enabled,
     redact_message,
     redact_url,
+    strip_terminal_codes,
     summarize_headers,
 )
 from server.diskspace import (
@@ -178,6 +179,9 @@ def build_ydl_options(
         "postprocessor_hooks": [postprocessor_hook],
         "quiet": True,
         "no_warnings": True,
+        # yt-dlp colors its "ERROR:" prefix when the console supports it, and that prefix is
+        # part of the raised error's text, which the dashboard shows.
+        "color": "never",
         # Also sanitizes paths["home"]; effective_download_dir (server/utils.py) mirrors it.
         "windowsfilenames": True,
         "restrictfilenames": False,
@@ -842,7 +846,7 @@ def _report_error(
             )
         else:
             error_message = str(err)
-        is_cancelled = not report_status(task, "failed", error_message)
+        is_cancelled = not report_status(task, "failed", strip_terminal_codes(error_message))
         if not is_cancelled:
             logger.error("Task %s failed: %s", task.id, console_safe(error_message))
     if is_cancelled:
