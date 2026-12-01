@@ -69,13 +69,6 @@ function sizeEstimateHtml(task) {
   return '';
 }
 
-// Footer of the "In Queue" card: the estimated total, and how many sizes are unknown.
-function queuedNoteText(queuedSizeStr, unknownCount) {
-  if (!queuedSizeStr) return 'Waiting for slots';
-  const unknown = unknownCount > 0 ? ` + ${unknownCount} unknown` : '';
-  return `≈ ${queuedSizeStr} to download${unknown}`;
-}
-
 // Second footer of the "Free Space" card: what unfinished tasks (queued, running, paused)
 // still have to download. Empty when nothing is unfinished.
 function pendingNoteText(remainingSizeStr, unknownCount) {
@@ -92,7 +85,6 @@ export function createTasksView() {
   const statActive = document.getElementById('stat-active');
   const statActiveSpeed = document.getElementById('stat-active-speed');
   const statQueued = document.getElementById('stat-queued');
-  const statQueuedNote = document.getElementById('stat-queued-note');
   const statCompleted = document.getElementById('stat-completed');
   const statConcurrency = document.getElementById('stat-concurrency');
   const diskCard = document.getElementById('stat-disk-card');
@@ -121,7 +113,6 @@ export function createTasksView() {
     let totalSpeedRaw = 0;
     let activeTasks = 0;
     let queuedTasks = 0;
-    let queuedUnknownSizes = 0;
     let completedTasks = 0;
     let failedTasks = 0;
 
@@ -131,7 +122,6 @@ export function createTasksView() {
         totalSpeedRaw += (t.speed_raw || 0);
       } else if (t.status === 'queued') {
         queuedTasks++;
-        if (!t.estimated_bytes) queuedUnknownSizes++;
       } else if (t.status === 'completed') {
         completedTasks++;
       } else if (t.status === 'failed') {
@@ -142,7 +132,6 @@ export function createTasksView() {
     // Update Stats
     statActive.textContent = activeTasks;
     statQueued.textContent = queuedTasks;
-    if (statQueuedNote) statQueuedNote.textContent = queuedNoteText(data.queued_size_str, queuedUnknownSizes);
     statCompleted.textContent = completedTasks;
     statConcurrency.textContent = maxConcurrent;
 

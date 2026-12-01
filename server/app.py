@@ -465,14 +465,11 @@ def download_disk_summary(settings: Settings) -> dict[str, Any] | None:
 def queue_summary(settings: Settings, tasks: list[dict[str, Any]]) -> dict[str, Any]:
     """Counters, limits and free space shared by /api/status and the queue snapshot."""
     statuses = Counter(t["status"] for t in tasks)
-    queued_bytes = sum(t.get("estimated_bytes") or 0 for t in tasks if t["status"] == "queued")
     remaining = [remaining_bytes(t) for t in tasks]
     left = sum(r for r in remaining if r)
     return {
         "active_count": sum(statuses[s] for s in ACTIVE_STATUSES),
         "queued_count": statuses["queued"],
-        "queued_bytes": queued_bytes,
-        "queued_size_str": format_bytes(queued_bytes) if queued_bytes else None,
         "remaining_bytes": left,
         "remaining_size_str": format_bytes(left) if left else None,
         "remaining_unknown_count": remaining.count(None),

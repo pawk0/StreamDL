@@ -217,9 +217,6 @@ class QueueResponse(BaseModel):
     tasks: list[TaskResponse]
     active_count: int
     queued_count: int
-    # Estimated bytes the queued tasks with a known size will download.
-    queued_bytes: int = 0
-    queued_size_str: str | None = None
     # Estimated bytes all unfinished tasks (queued, running, paused) still have to download,
     # and how many of them have no known size.
     remaining_bytes: int = 0
@@ -237,9 +234,6 @@ class StatusResponse(BaseModel):
     version: str
     active_count: int
     queued_count: int
-    # Estimated bytes the queued tasks with a known size will download.
-    queued_bytes: int = 0
-    queued_size_str: str | None = None
     # Estimated bytes all unfinished tasks (queued, running, paused) still have to download,
     # and how many of them have no known size.
     remaining_bytes: int = 0
