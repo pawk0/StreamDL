@@ -20,7 +20,7 @@ jinja2==3.1.6
     # via streamdl
 markupsafe==3.0.4
     # via jinja2
-opentelemetry-api==1.45.2
+opentelemetry-api==1.45.3
     # via fastapi
 pycryptodomex==3.24.2
     # via streamdl
