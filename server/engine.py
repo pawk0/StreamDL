@@ -56,6 +56,7 @@ from server.utils import (
     is_generic_title,
     is_tls_cert_error,
     normalize_url,
+    read_text_payload,
     sanitize_filename,
     staging_dir,
     title_stem,
@@ -534,6 +535,38 @@ def _settle_output(task: DownloadTask, info: Mapping[str, Any], staging: str) ->
             )
 
 
+# How much of a text response a failure message quotes.
+TEXT_RESPONSE_QUOTE_CHARS = 120
+
+
+def _reject_text_output(task: DownloadTask) -> None:
+    """Fail a run whose finished file is a server's text reply instead of media, and delete it.
+
+    yt-dlp saves any response it cannot recognize as a "direct video link", so a dead stream
+    URL that answers 200 with an error message (e.g. after a connection drop) would otherwise
+    become a tiny file marked completed.
+    """
+    if not task.filepath:
+        return
+    path = Path(task.filepath)
+    try:
+        text = read_text_payload(path)
+    except OSError as err:
+        logger.debug("Could not inspect finished file %s: %s", path, err)
+        return
+    if text is None:
+        return
+    size = path.stat().st_size
+    path.unlink()
+    task.filepath = None
+    quote = " ".join(text.split())[:TEXT_RESPONSE_QUOTE_CHARS]
+    detail = f": {redact_message(quote)!r}" if quote else ""
+    raise DownloadError(
+        f"The server sent a {format_bytes(size)} text response instead of the video{detail}. "
+        "The stream link has probably expired; retry the download to fetch a fresh one."
+    )
+
+
 class _DownloadJob:
     """The yt-dlp runs for one task: what they share and the state carried between them."""
 
@@ -638,6 +671,7 @@ class _DownloadJob:
             if info:
                 apply_info_metadata(task, info)
                 _settle_output(task, info, self.staging)
+            _reject_text_output(task)
 
     def _prepare(self, ydl: Any) -> None:
         """Extract metadata without downloading: title, thumbnail, space estimate and name."""
