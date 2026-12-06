@@ -14,6 +14,9 @@ from server.patches import apply_ytdlp_patches
 from server.task import DownloadTask
 from server.utils import is_generic_title
 
+# 256 bytes that start like an MP4: a body of plain text is rejected as a server error reply.
+FAKE_MP4 = (b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 256)[:256]
+
 
 def setup_module():
     """Ensure yt-dlp patch is active for tests."""
@@ -111,7 +114,7 @@ class MockMediaServer:
                     handler_self.send_header("Content-Type", "video/mp4")
                     handler_self.send_header("Content-Length", "256")
                     handler_self.end_headers()
-                    handler_self.wfile.write(b"M" * 256)
+                    handler_self.wfile.write(FAKE_MP4)
 
             @override
             def log_message(handler_self, format, *args):  # noqa: N805 - handler_self keeps the enclosing MockMediaServer's self in scope

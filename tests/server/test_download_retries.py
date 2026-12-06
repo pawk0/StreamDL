@@ -20,7 +20,7 @@ from server.engine import (
     retry_backoff,
 )
 from server.task import DownloadTask
-from server.utils import staging_dir
+from server.utils import read_text_payload, staging_dir
 
 PAYLOAD = bytes(range(256)) * 4096  # 1 MiB
 CUT_AT = 245760
@@ -213,8 +213,12 @@ SEGMENTS = [bytes([index]) * 188 * 64 for index in range(6)]
 
 @pytest.fixture
 def expiring_hls_server():
-    """Serve a six-segment HLS stream; segments in `expired` answer 403 for their next `fail_times` requests."""
-    state: dict = {"expired": set(), "fail_times": float("inf"), "hits": {}}
+    """Serve a six-segment HLS stream; segments in `expired` answer 403 for their next `fail_times` requests.
+
+    With `dead_text` set, the first 403 also kills the playlist: it then answers 200 with that
+    text, as a CDN does for a stream link that stopped working.
+    """
+    state: dict = {"expired": set(), "fail_times": float("inf"), "hits": {}, "dead_text": None, "dead": False}
     manifest = (
         "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n"
         + "".join(f"#EXTINF:1,\n{index}.ts\n" for index in range(len(SEGMENTS)))
@@ -224,12 +228,22 @@ def expiring_hls_server():
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             name = self.path.strip("/")
-            if name == "index.m3u8":
+            # "stream" serves the playlist from a URL without an extension, as resolved links do.
+            if name in ("index.m3u8", "stream") and state["dead"]:
+                body = state["dead_text"].encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if name in ("index.m3u8", "stream"):
                 body = manifest
             else:
                 index = int(name.removesuffix(".ts"))
                 hits = state["hits"][index] = state["hits"].get(index, 0) + 1
                 if index in state["expired"] and hits <= state["fail_times"]:
+                    state["dead"] = state["dead_text"] is not None
                     self.send_error(403)
                     return
                 body = SEGMENTS[index]
@@ -282,6 +296,23 @@ def test_hls_fragment_failing_one_run_resumes_to_full_file(expiring_hls_server, 
     assert len(ydl_runs) == 2
     # The resumed run kept the fragments the first run had already written.
     assert state["hits"][0] == 1
+
+
+def test_dead_stream_text_reply_fails_instead_of_completing(expiring_hls_server, ydl_runs, tmp_path):
+    url, state = expiring_hls_server
+    state["expired"] = {3}
+    state["dead_text"] = "File not found"
+    task = DownloadTask("dead-hls", url.replace("index.m3u8", "stream"), title="Dead HLS")
+
+    execute_download(task, str(tmp_path), resolver=lambda *_: None)
+
+    assert task.status == "failed"
+    assert "text response instead of the video" in (task.error_message or "")
+    assert "'File not found'" in (task.error_message or "")
+    assert task.filepath is None
+    # The resumed run saved the 14-byte reply as a "direct video link"; it must not be left behind.
+    assert len(ydl_runs) == 2
+    assert not list(tmp_path.glob("Dead HLS.*"))
 
 
 def _download_error_caused_by(cause: Exception) -> DownloadError:
@@ -377,3 +408,25 @@ def test_resumed_offset_alone_is_not_progress(monkeypatch, tmp_path):
     assert task.status == "failed"
     assert "giving up after" in (task.error_message or "").lower()
     assert started == 2
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        (b"", ""),
+        (b"File not found", "File not found"),
+        (b"<html><body>403 Forbidden</body></html>\r\n", "<html><body>403 Forbidden</body></html>\r\n"),
+        ("Fichier supprimé".encode(), "Fichier supprimé"),
+        # A multi-byte character cut off by the read limit is still text.
+        (b"a" * 4095 + "é".encode(), "a" * 4095),
+        (b"\x00\x00\x00\x18ftypmp42", None),  # MP4
+        (b"\x1aE\xdf\xa3\x9fB\x86\x81\x01", None),  # Matroska / WebM
+        (SEGMENTS[0], None),  # MPEG-TS
+        (b"ID3\x04\x00\x00\x00\x00\x00\x00", None),  # MP3
+        (b"caf\xe9 latin-1 is not text" + b"x" * 64, None),
+    ],
+)
+def test_read_text_payload(tmp_path, content, expected):
+    path = tmp_path / "out.bin"
+    path.write_bytes(content)
+    assert read_text_payload(path) == expected

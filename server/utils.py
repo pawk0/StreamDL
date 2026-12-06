@@ -306,3 +306,29 @@ def is_tls_cert_error(err: BaseException | None) -> bool:
         return True
     return _mentions_any(err, _CERT_FAILURE_MARKERS)
 
+
+
+# How much of a finished file is read to tell a media file from a text response.
+MEDIA_SNIFF_BYTES = 4096
+# Control bytes allowed in text: tab, newline, vertical tab, form feed, carriage return.
+_TEXT_CONTROL_BYTES = frozenset(b"\t\n\x0b\x0c\r")
+
+
+def read_text_payload(path: str | Path) -> str | None:
+    """The start of a file that holds text rather than media, or None for a binary (media) file.
+
+    Every audio and video container starts with binary headers within its first bytes, while
+    the error pages and messages servers send instead of a stream ("File not found", HTML,
+    JSON) are plain text. An empty file counts as text and returns "".
+    """
+    with Path(path).open("rb") as f:
+        head = f.read(MEDIA_SNIFF_BYTES)
+    if any(b < 0x20 and b not in _TEXT_CONTROL_BYTES for b in head):
+        return None
+    try:
+        return head.decode("utf-8")
+    except UnicodeDecodeError as err:
+        # Only a multi-byte character cut off by the read limit still counts as text.
+        if err.start < len(head) - 3:
+            return None
+        return head[:err.start].decode("utf-8")
