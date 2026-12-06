@@ -446,6 +446,41 @@ def test_uvicorn_shutdown_with_open_stream(streaming_server, caplog):
     assert "Exception in ASGI application" not in caplog.text
 
 
+class DeafEventLoop(asyncio.SelectorEventLoop):
+    """A loop whose self-pipe is broken: wake-ups from other threads are lost.
+
+    Mimics Windows after the proactor loop's wake-up socket is reset, as reported by
+    "Exception ignored when trying to send to the signal wakeup fd".
+    """
+
+    def _write_to_self(self) -> None:  # asyncio's private self-pipe write, absent from the stubs
+        pass
+
+
+def test_shutdown_completes_when_loop_wakeups_are_lost(isolated_env, monkeypatch):
+    app = create_app(isolated_env["manager"])
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    sock.listen()
+    config = uvicorn.Config(app, log_level="error", timeout_graceful_shutdown=1)
+    monkeypatch.setattr(config, "get_loop_factory", lambda: DeafEventLoop)
+    server = StreamDLServer(config)
+    thread = threading.Thread(target=lambda: server.run(sockets=[sock]), daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 5
+        while not server.started and thread.is_alive() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert server.started
+        server.should_exit = True
+        # Lifespan shutdown stops the manager in a worker thread; without a pending
+        # timer the loop never learns that thread finished and waits forever.
+        thread.join(5)
+        assert not thread.is_alive()
+    finally:
+        sock.close()
+
+
 def test_shutdown_join_budget_preserves_partials(isolated_env, caplog):
     manager = DownloadManager()
     task = manager.add_task("https://example.com/partial")

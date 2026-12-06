@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import socket
@@ -427,8 +428,6 @@ def open_file(task_id: str, manager: Manager):
 def create_app(manager: DownloadManager | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI):
-        import asyncio
-
         active_manager = manager or DownloadManager()
         application.state.manager = active_manager
         publisher = QueuePublisher(lambda: get_queue_for_manager(active_manager))
@@ -497,7 +496,35 @@ async def events(request: Request):
 app = create_app()
 
 
+# Longest the event loop sleeps between wake-ups; see keep_loop_awake.
+LOOP_HEARTBEAT_SECONDS = 0.1
+
+
+def keep_loop_awake(loop: asyncio.AbstractEventLoop, interval: float = LOOP_HEARTBEAT_SECONDS) -> None:
+    """Keep a timer pending for the rest of the loop's life, so it never waits without a timeout.
+
+    Worker threads hand results to the loop with call_soon_threadsafe, which wakes it
+    through a self-pipe socket. On Windows that socket can be reset (Python reports
+    "Exception ignored when trying to send to the signal wakeup fd"), and from then on
+    those wake-ups are lost. While Uvicorn serves, its own 0.1 s tick hides this, but
+    application shutdown and asyncio.run's executor shutdown then wait with no timer
+    and hang for good. A pending timer bounds every lost wake-up to one interval.
+    The timer is a plain loop callback, not a task, so it outlives asyncio.run's task
+    cancellation and ends when the loop closes.
+    """
+
+    def tick() -> None:
+        loop.call_later(interval, tick)
+
+    loop.call_later(interval, tick)
+
+
 class StreamDLServer(uvicorn.Server):
+    @override
+    async def serve(self, sockets: list[socket.socket] | None = None) -> None:
+        keep_loop_awake(asyncio.get_running_loop())
+        await super().serve(sockets=sockets)
+
     @override
     async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
         # End SSE responses before Uvicorn waits for active requests to drain.
