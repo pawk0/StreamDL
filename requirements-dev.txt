@@ -13,6 +13,8 @@ click==8.5.1
     # via uvicorn
 colorama==0.4.6 ; sys_platform == 'win32'
     # via pytest
+coverage==7.18.0
+    # via pytest-cov
 execnet==2.1.2
     # via pytest-xdist
 fastapi==0.165.0
@@ -44,7 +46,9 @@ packaging==26.4
     # via pytest
 playwright==1.65.2
 pluggy==1.7.0
-    # via pytest
+    # via
+    #   pytest
+    #   pytest-cov
 pycryptodomex==3.24.2
     # via streamdl
 pydantic==2.14.4
@@ -57,7 +61,12 @@ pygments==2.21.0
     # via pytest
 pyrefly==1.5.0
 pytest==9.2.0
-    # via pytest-xdist
+    # via
+    #   pytest-cov
+    #   pytest-github-actions-annotate-failures
+    #   pytest-xdist
+pytest-cov==7.1.0
+pytest-github-actions-annotate-failures==0.4.2
 pytest-xdist==3.8.0
 ruff==0.17.6
 starlette==1.10.0
@@ -83,3 +92,4 @@ uvicorn==0.55.0
     # via streamdl
 yt-dlp==2026.11.23
     # via streamdl
+zizmor==1.33.1

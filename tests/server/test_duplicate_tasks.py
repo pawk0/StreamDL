@@ -34,12 +34,14 @@ class SimpleVideoHandler(http.server.SimpleHTTPRequestHandler):
 
 @pytest.fixture(scope="module")
 def video_server():
-    server = http.server.HTTPServer(("127.0.0.1", 0), SimpleVideoHandler)
-    port = server.server_port
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    yield f"http://127.0.0.1:{port}/video.mp4"
-    server.shutdown()
+    with http.server.HTTPServer(("127.0.0.1", 0), SimpleVideoHandler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/video.mp4"
+        finally:
+            server.shutdown()
+            thread.join(timeout=2)
 
 
 def test_reproduce_duplicate_filename_collision_and_fix(manager, isolated_env, video_server):

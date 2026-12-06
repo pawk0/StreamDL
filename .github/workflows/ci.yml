@@ -30,6 +30,20 @@ jobs:
         run: uv run --no-sync ruff check --output-format=github .
       - name: Pyrefly
         run: uv run --no-sync pyrefly check
+      # .github itself: zizmor audits security (unpinned or vulnerable actions, template
+      # injection, credential exposure); actionlint checks correctness (expression types,
+      # action inputs, shellcheck on run scripts). The token lets zizmor check that pinned
+      # SHAs belong to their actions and have no known advisories.
+      - name: Zizmor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-sync zizmor --format=github --strict-collection .github
+      # Dependabot does not bump images used this way; update the tag and digest together.
+      - name: Actionlint
+        run: >-
+          docker run --rm --volume "$PWD:/repo:ro" --workdir /repo
+          rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+          -color
 
   lockfile:
     name: Lockfile and requirements in sync
@@ -69,5 +83,43 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           playwright: "true"
+      # pytest-github-actions-annotate-failures turns each failure into an annotation on the
+      # PR and the run summary, so a failure does not have to be found in the log.
       - name: Pytest
-        run: uv run --no-sync pytest -ra
+        run: uv run --no-sync pytest -ra --cov --cov-report=
+      # Each OS runs code the other skips (os.name and sys.platform branches); the coverage
+      # job combines them.
+      - name: Name coverage data for this OS
+        shell: bash
+        run: mv .coverage ".coverage.${{ runner.os }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ runner.os }}
+          path: .coverage.${{ runner.os }}
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+
+  coverage:
+    name: Coverage
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          save-cache: "false"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-*
+          merge-multiple: true
+      - name: Combine Linux and Windows
+        run: uv run --no-sync coverage combine
+      - name: Report
+        run: uv run --no-sync coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+      # A floor, not a target: raise it as coverage grows so it cannot quietly drop.
+      - name: Check minimum
+        run: uv run --no-sync coverage report --fail-under=90
