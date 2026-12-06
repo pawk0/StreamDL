@@ -4,6 +4,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Wait a week before taking a new release, so a compromised or broken one is
+    # usually yanked first. Security updates are not delayed.
+    cooldown:
+      default-days: 7
     # setup.bat always upgrades yt-dlp, and the "Latest yt-dlp" workflow tests it,
     # so lockfile bumps for it are noise.
     ignore:
@@ -23,6 +27,8 @@ updates:
       - /.github/actions/*
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       github-actions:
         patterns: ["*"]

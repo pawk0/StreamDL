@@ -24,6 +24,11 @@ dev = [
     "ruff>=0.8",
     "pyrefly>=0.40",
     "pytest-xdist>=3.6",
+    "pytest-cov>=7",
+    # Turns each test failure into an annotation on the PR (only active under GitHub Actions).
+    "pytest-github-actions-annotate-failures>=0.4",
+    # Security audit of .github (workflows, composite action, Dependabot config).
+    "zizmor>=1.33",
 ]
 
 [tool.uv]
@@ -35,11 +40,35 @@ testpaths = ["tests"]
 pythonpath = ["."]
 # Run in parallel; loadfile keeps each module (and its module-scoped browser) on one worker.
 # Pass -n 0 to run serially, e.g. for pdb or -s output.
-addopts = '-m "not live" -n auto --dist loadfile'
+addopts = '-m "not live" -n auto --dist loadfile --strict-markers'
+# A warning fails the test that raised it, so leaks (ResourceWarning) and deprecations
+# surface where they happen instead of in whichever test the garbage collector runs during.
+filterwarnings = [
+    "error",
+    # yt-dlp leaves two kinds of handle open on its error paths, and the engine frees them with
+    # gc.collect() (see server/cleanup.py), which is where the ResourceWarning fires:
+    # HTTP error responses it retries past (a socket held by the response's makefile), and the
+    # fcntl-locked fragment files it opens by fd on Linux and drops when a download is cancelled.
+    "ignore:Exception ignored in. <socket\\.socket \\[closed\\]:pytest.PytestUnraisableExceptionWarning",
+    "ignore:Exception ignored in. <_io\\.FileIO name=\\d+ mode='wb':pytest.PytestUnraisableExceptionWarning",
+]
 markers = [
     "live: marks live network integration tests (run explicitly with '-m live')",
     "manual_dispatch: no dispatcher runs, so tasks stay queued unless the test drives them (manager._execute_download uses the real engine)",
 ]
+
+[tool.coverage.run]
+branch = true
+source = ["server"]
+# Paths stay relative so CI can combine the Linux and Windows runs.
+relative_files = true
+
+[tool.coverage.paths]
+source = ["server/", "server\\", "*/server/", "*\\server\\"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
 
 [tool.pyrefly]
 preset = "strict"
