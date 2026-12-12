@@ -17,7 +17,7 @@ coverage==7.18.0
     # via pytest-cov
 execnet==2.1.2
     # via pytest-xdist
-fastapi==0.165.0
+fastapi==0.165.1
     # via streamdl
 greenlet==3.5.6
     # via playwright
@@ -25,12 +25,12 @@ h11==0.16.0
     # via
     #   httpcore2
     #   uvicorn
-httpcore2==2.16.2 ; sys_platform != 'emscripten'
+httpcore2==2.18.0 ; sys_platform != 'emscripten'
     # via httpx2
-httpx2==2.16.2
+httpx2==2.18.0
 httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
     # via httpx2
-idna==3.20
+idna==3.21
     # via
     #   anyio
     #   httpx2
@@ -40,11 +40,11 @@ jinja2==3.1.6
     # via streamdl
 markupsafe==3.0.4
     # via jinja2
-opentelemetry-api==1.45.2
+opentelemetry-api==1.46.1
     # via fastapi
 packaging==26.4
     # via pytest
-playwright==1.65.2
+playwright==1.65.3
 pluggy==1.7.0
     # via
     #   pytest
@@ -59,7 +59,7 @@ pydantic-core==2.50.5
     # via pydantic
 pygments==2.21.0
     # via pytest
-pyrefly==1.5.0
+pyrefly==1.5.2
 pytest==9.2.0
     # via
     #   pytest-cov
@@ -75,7 +75,7 @@ truststore==0.10.5 ; sys_platform != 'emscripten'
     # via
     #   httpcore2
     #   httpx2
-types-yt-dlp==2026.8.19.20261123
+types-yt-dlp==2026.8.19.20261204
 typing-extensions==4.16.0
     # via
     #   anyio
