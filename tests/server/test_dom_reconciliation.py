@@ -883,7 +883,7 @@ def test_task_action_encodes_id_and_shows_server_failure(browser_context, button
         page.close()
 
 
-@pytest.mark.parametrize(("entered", "saved"), [("15", 10), ("0", 1), ("4", 4), ("", None)])
+@pytest.mark.parametrize(("entered", "saved"), [(str(FORM_LIMITS["concurrent"]["max"] + 5), FORM_LIMITS["concurrent"]["max"]), ("0", 1), ("4", 4), ("", None)])
 def test_new_provider_limit_clamped_to_rendered_bounds(browser_context, entered, saved):
     from playwright.sync_api import expect
 

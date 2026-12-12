@@ -21,7 +21,7 @@ A modern, robust personal media archiving solution that captures video streams d
 │               LOCAL PYTHON SERVER (FastAPI)              │
 │                 http://localhost:7921                  │
 │  - REST API & Web Dashboard Host                       │
-│  - Configurable Concurrency Manager (e.g. 1-10 max)    │
+│  - Configurable Concurrency Manager (e.g. 1-20 max)    │
 │  - FIFO Queue: Parallel downloads with auto-dispatch   │
 │  - yt-dlp Engine with Real-time Progress Hooks         │
 └──────────────────────────┬─────────────────────────────┘
@@ -173,7 +173,7 @@ StreamDL supports **Google Chrome, Microsoft Edge, Brave, Opera**, and **Mozilla
 ## Configuration & Settings
 
 Click the **Settings** gear icon in the Web UI (`http://localhost:7921`) to customize:
-- **Max Concurrent Downloads**: Slider from 1 to 10 (changes take effect immediately for queued items).
+- **Max Concurrent Downloads**: Slider from 1 to 20 (changes take effect immediately for queued items).
 - **Parallel Fragments per Download**: Slider from 1 to 16 for yt-dlp's `concurrent_fragment_downloads` (HLS/DASH segments fetched at once per video). Defaults to 1; raise it to speed up HLS, lower it if a CDN starts returning 403/429 errors.
 - **Streaming Providers & Domain Patterns**: Add custom providers, wildcard CDN patterns, and per-provider concurrency limits, or map unconfigured domains directly using the `+` button next to the domain. Each provider's optional **Fragments** value (`max_fragments`, 1 to 16) replaces the global *Parallel Fragments per Download* for that provider's downloads; leave it blank to use the global value. Likewise, leave a provider's **Max Limit** blank to use *Default Max Concurrent per Provider*, so it follows later changes to that default.
 - **Download Destination Folder**: Custom path on your computer (defaults to `~/Downloads/VideoDL`).
@@ -314,7 +314,7 @@ This project is licensed under the [MIT License](LICENSE).
 
 The local server uses FastAPI (0.135 or later), Pydantic v2, explicit Jinja2 templates, and Uvicorn. The existing `run_server.py`, `run_server.bat`, and `setup.bat` entry points remain supported. Install dependencies with `.\setup.bat` (or `uv sync --no-dev`).
 
-Open `/docs` for interactive OpenAPI documentation, `/redoc` for the reference, or `/openapi.json` for the machine-readable contract. Existing REST routes and the `/download` alias retain their success envelopes and domain-error responses. Invalid request fields now return FastAPI's standard HTTP 422 `detail` response. Settings updates are partial: omitted fields retain their saved values. Quality choices are `best`, `1080p`, `720p`, `480p`, and `audio`; formats are `mp4`, `mkv`, and `mp3`. A download request that omits `quality` or `format` uses the saved `default_quality` and `default_format`. Concurrency limits range from 1 to 10 (a provider's `max_concurrent` may be `null` to inherit `max_concurrent_per_provider`), `concurrent_fragment_downloads` and a provider's optional `max_fragments` from 1 to 16 (`null` inherits the global value), `min_free_space_mb` from 0 to 1048576, and TLS modes are `auto`, `strict`, and `permissive`. Legacy `tls_verify` and `check_certificate` settings are accepted.
+Open `/docs` for interactive OpenAPI documentation, `/redoc` for the reference, or `/openapi.json` for the machine-readable contract. Existing REST routes and the `/download` alias retain their success envelopes and domain-error responses. Invalid request fields now return FastAPI's standard HTTP 422 `detail` response. Settings updates are partial: omitted fields retain their saved values. Quality choices are `best`, `1080p`, `720p`, `480p`, and `audio`; formats are `mp4`, `mkv`, and `mp3`. A download request that omits `quality` or `format` uses the saved `default_quality` and `default_format`. Concurrency limits range from 1 to 20 (a provider's `max_concurrent` may be `null` to inherit `max_concurrent_per_provider`), `concurrent_fragment_downloads` and a provider's optional `max_fragments` from 1 to 16 (`null` inherits the global value), `min_free_space_mb` from 0 to 1048576, and TLS modes are `auto`, `strict`, and `permissive`. Legacy `tls_verify` and `check_certificate` settings are accepted.
 
 `GET /api/events` streams named `queue` SSE events whose JSON is identical to `GET /api/queue`. Each connection starts with a fresh snapshot, then receives changed snapshots sampled every 250 ms while clients are connected. Slow subscribers retain only the newest pending snapshot. Idle connections receive a comment heartbeat every 15 seconds, with a 3-second reconnect hint. Events have no history or replay IDs; reconnecting gets current state. Responses disable caching and proxy buffering.
 
