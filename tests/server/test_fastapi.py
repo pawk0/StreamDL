@@ -9,7 +9,7 @@ import pytest
 import uvicorn
 
 from server.app import StreamDLServer, create_app
-from server.config import MAX_FREE_SPACE_MB
+from server.config import MAX_CONCURRENT, MAX_FREE_SPACE_MB
 from server.downloader import DownloadManager
 from server.events import QueuePublisher
 from server.models import SettingsPatch
@@ -104,11 +104,11 @@ def test_download_page_url_is_kept_or_dropped(client, manager, page_url, stored)
     ("field", "value"),
     [
         ("max_concurrent", 0),
-        ("max_concurrent", 11),
+        ("max_concurrent", MAX_CONCURRENT + 1),
         ("max_concurrent_per_provider", 0),
-        ("max_concurrent_per_provider", 11),
+        ("max_concurrent_per_provider", MAX_CONCURRENT + 1),
         ("providers", [{"name": "P", "max_concurrent": 0}]),
-        ("providers", [{"name": "P", "max_concurrent": 11}]),
+        ("providers", [{"name": "P", "max_concurrent": MAX_CONCURRENT + 1}]),
         ("concurrent_fragment_downloads", 0),
         ("concurrent_fragment_downloads", 17),
         ("tls_mode", "off"),
@@ -125,9 +125,9 @@ def test_settings_validation(client, field, value):
     ("field", "value"),
     [
         ("max_concurrent", 1),
-        ("max_concurrent", 10),
+        ("max_concurrent", MAX_CONCURRENT),
         ("max_concurrent_per_provider", 1),
-        ("max_concurrent_per_provider", 10),
+        ("max_concurrent_per_provider", MAX_CONCURRENT),
         ("concurrent_fragment_downloads", 1),
         ("concurrent_fragment_downloads", 16),
         ("tls_mode", "strict"),

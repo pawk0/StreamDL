@@ -2,6 +2,7 @@ import pytest
 
 from server.config import (
     DEFAULT_PROVIDERS,
+    MAX_CONCURRENT,
     load_settings,
     match_provider,
     save_settings,
@@ -154,7 +155,7 @@ def test_load_settings_corrupted_json(tmp_path, monkeypatch):
     (
         {"name": "Clamped", "patterns": ["delta.com"], "max_concurrent": 99},
         ["delta.com"],
-        10,
+        MAX_CONCURRENT,
     ),
     (
         {"name": "TooLow", "patterns": [" delta.com ", "", "  "], "max_concurrent": 0},
@@ -164,7 +165,7 @@ def test_load_settings_corrupted_json(tmp_path, monkeypatch):
     (
         {"name": "TooHigh", "patterns": ["epsilon.com"], "max_concurrent": 50},
         ["epsilon.com"],
-        10,
+        MAX_CONCURRENT,
     ),
     (
         {"name": "NumericString", "patterns": ["zeta.com"], "max_concurrent": "4"},

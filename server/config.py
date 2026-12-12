@@ -144,7 +144,7 @@ ALLOWED_HOSTS: tuple[str, ...] = ("localhost", "127.0.0.1")
 
 # Bounds for the global and per-provider download slot limits.
 MIN_CONCURRENT = 1
-MAX_CONCURRENT = 10
+MAX_CONCURRENT = 20
 DEFAULT_MAX_CONCURRENT = 3
 DEFAULT_MAX_CONCURRENT_PER_PROVIDER = 1
 
