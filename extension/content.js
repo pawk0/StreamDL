@@ -1,23 +1,39 @@
-// Content script to detect HTML5 video sources rendered in the DOM, including iframes
+// Content script to detect HTML5 video sources rendered in the DOM, including iframes,
+// embedded player frames, and player sources reported by page_hooks.js.
 (function () {
+  // From utils.js, listed before this file in the manifest.
+  const { isHttpUrl, isLikelyPlayerEmbed } = globalThis.StreamDLUtils;
+
   const registeredUrls = new Set();
+  const registeredEmbeds = new Set();
+  const registeredPlayerSources = new Set();
+
+  // Same names as in page_hooks.js, which runs in the page's own JavaScript world.
+  const PLAYER_SOURCE_EVENT = "streamdl:player-source";
+  const BRIDGE_READY_EVENT = "streamdl:bridge-ready";
+  // Bounds what a page can make this script send, however many events it fires.
+  const MAX_PLAYER_SOURCES = 50;
+
+  function send(message) {
+    try {
+      const sendPromise = chrome.runtime.sendMessage(message);
+      if (sendPromise && typeof sendPromise.catch === "function") {
+        sendPromise.catch(() => {});
+      }
+    } catch (e) {}
+  }
 
   function registerMedia(url) {
     if (!url || typeof url !== "string" || !url.startsWith("http")) return;
     if (registeredUrls.has(url)) return;
     registeredUrls.add(url);
 
-    try {
-      const sendPromise = chrome.runtime.sendMessage({
-        action: "REGISTER_DOM_MEDIA",
-        url: url,
-        referer: window.location.href,
-        title: document.title || ""
-      });
-      if (sendPromise && typeof sendPromise.catch === "function") {
-        sendPromise.catch(() => {});
-      }
-    } catch (e) {}
+    send({
+      action: "REGISTER_DOM_MEDIA",
+      url: url,
+      referer: window.location.href,
+      title: document.title || ""
+    });
   }
 
   function checkMediaElements() {
@@ -33,6 +49,74 @@
     });
   }
 
+  // A frame's address: its src, or for frames that load lazily the data-src or
+  // data-lazy-src a script copies into src later, resolved against the page.
+  function frameUrl(frame) {
+    for (const value of [frame.src, frame.dataset.src, frame.dataset.lazySrc]) {
+      if (!value) continue;
+      try {
+        const url = new URL(value, document.baseURI).href;
+        if (isHttpUrl(url)) return url;
+      } catch (e) {}
+    }
+    return "";
+  }
+
+  // Embedded players are listed as soon as their frame is in the page, before anything
+  // plays, so the player page can be handed to yt-dlp.
+  function checkEmbeds() {
+    document.querySelectorAll("iframe").forEach((frame) => {
+      const url = frameUrl(frame);
+      if (!url || registeredEmbeds.has(url)) return;
+      const rect = frame.getBoundingClientRect();
+      const attrSize = (name) => parseInt(frame.getAttribute(name), 10) || 0;
+      const embedded = isLikelyPlayerEmbed(url, {
+        pageUrl: window.location.href,
+        allowFullscreen: frame.allowFullscreen || frame.hasAttribute("allowfullscreen"),
+        allow: frame.getAttribute("allow") || "",
+        width: rect.width || attrSize("width"),
+        height: rect.height || attrSize("height"),
+      });
+      if (!embedded) return;
+      registeredEmbeds.add(url);
+      send({
+        action: "REGISTER_EMBED",
+        url,
+        referer: window.location.href,
+        title: document.title || ""
+      });
+    });
+  }
+
+  function checkPage() {
+    checkMediaElements();
+    checkEmbeds();
+  }
+
+  // Sources a player was configured with, reported by page_hooks.js. The detail is a JSON
+  // string because objects do not cross between the page's world and this one.
+  function onPlayerSource(e) {
+    if (registeredPlayerSources.size >= MAX_PLAYER_SOURCES || typeof e.detail !== "string") return;
+    let source;
+    try {
+      source = JSON.parse(e.detail);
+    } catch (err) {
+      return;
+    }
+    if (!source || !isHttpUrl(source.url)) return;
+    const contentType = typeof source.contentType === "string" ? source.contentType : "";
+    const key = `${source.url}\n${contentType}`;
+    if (registeredPlayerSources.has(key)) return;
+    registeredPlayerSources.add(key);
+    send({
+      action: "REGISTER_PLAYER_SOURCE",
+      url: source.url,
+      contentType,
+      referer: window.location.href,
+      title: document.title || ""
+    });
+  }
+
   function onMediaEvent(e) {
     if (e.target && (e.target.tagName === "VIDEO" || e.target.tagName === "AUDIO")) {
       if (e.target.currentSrc) registerMedia(e.target.currentSrc);
@@ -40,25 +124,30 @@
     }
   }
 
+  document.addEventListener(PLAYER_SOURCE_EVENT, onPlayerSource);
+  // page_hooks.js may have seen sources before this listener existed; it repeats them.
+  document.dispatchEvent(new CustomEvent(BRIDGE_READY_EVENT));
+
   // Intercept media play and load events; media events do not bubble, so capture them.
   window.addEventListener("play", onMediaEvent, true);
   window.addEventListener("loadeddata", onMediaEvent, true);
 
   // Initial check and observe DOM changes
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", checkMediaElements);
+    document.addEventListener("DOMContentLoaded", checkPage);
   } else {
-    checkMediaElements();
+    checkPage();
   }
 
   const observer = new MutationObserver(() => {
-    checkMediaElements();
+    checkPage();
   });
 
-  observer.observe(document.documentElement || document.body, {
+  // The document itself, so this also works before its root element exists.
+  observer.observe(document, {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ["src"]
+    attributeFilter: ["src", "data-src", "data-lazy-src"]
   });
 })();

@@ -84,8 +84,9 @@ function registerStream(tabId, url, { typeHint = "", contentType = "", referer =
   let tabStreams = streamsByTab.get(tabId) || [];
   const baseKey = getStreamKey(url);
 
-  // Check if we already have this exact URL
-  const exactIndex = tabStreams.findIndex((s) => s.url === url);
+  // Check if we already have this exact URL. Embedded players are kept apart: a stream
+  // never merges into or replaces the player page it was found on.
+  const exactIndex = tabStreams.findIndex((s) => !s.isEmbed && s.url === url);
   if (exactIndex !== -1) {
     const existing = tabStreams[exactIndex];
     let changed = mergeHeaders(existing, headers);
@@ -98,7 +99,7 @@ function registerStream(tabId, url, { typeHint = "", contentType = "", referer =
   }
 
   // Check if we already have a stream from this exact video directory
-  const existingIndex = tabStreams.findIndex((s) => getStreamKey(s.url) === baseKey);
+  const existingIndex = tabStreams.findIndex((s) => !s.isEmbed && getStreamKey(s.url) === baseKey);
 
   if (existingIndex !== -1) {
     const existing = tabStreams[existingIndex];
@@ -120,7 +121,12 @@ function registerStream(tabId, url, { typeHint = "", contentType = "", referer =
     }
   }
 
-  // Evict the oldest sighting, never the one just added.
+  storeTabStreams(tabId, tabStreams);
+}
+
+// Saves a tab's list after an addition: evicts the oldest sighting, never the one just
+// added, then persists and updates the badge.
+function storeTabStreams(tabId, tabStreams) {
   while (tabStreams.length > MAX_STREAMS_PER_TAB) {
     let oldest = 0;
     tabStreams.forEach((s, i) => {
@@ -132,6 +138,31 @@ function registerStream(tabId, url, { typeHint = "", contentType = "", referer =
   streamsByTab.set(tabId, tabStreams);
   persistTab(tabId);
   updateBadge(tabId, tabStreams.length);
+}
+
+// Lists an embedded player page (an iframe such as https://host/e/abc123) seen before
+// anything plays, so it can be handed to yt-dlp. A frame whose URL is itself a stream
+// file is registered as that stream instead.
+function registerEmbed(tabId, url, { referer = "", title = "" } = {}) {
+  if (tabId < 0 || !isHttpUrl(url)) return;
+  if (analyzeStreamUrl(url)) {
+    registerStream(tabId, url, { referer, title, refreshUrl: false });
+    return;
+  }
+  const tabStreams = streamsByTab.get(tabId) || [];
+  if (tabStreams.some((s) => s.url === url)) return;
+  tabStreams.push({
+    url,
+    type: "Embedded Player",
+    isEmbed: true,
+    isMaster: false,
+    filename: extractFilename(url),
+    referer,
+    headers: {},
+    title,
+    timestamp: Date.now(),
+  });
+  storeTabStreams(tabId, tabStreams);
 }
 
 // Remembers the total length a response showed for a known stream URL. Manifests are
@@ -236,6 +267,8 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
       const baseKey = getStreamKey(details.url);
       let changed = false;
       for (const s of tabStreams) {
+        // A player page's own requests carry no stream headers.
+        if (s.isEmbed) continue;
         if (s.url === details.url || getStreamKey(s.url) === baseKey) {
           if (mergeHeaders(s, captured)) changed = true;
           if (captured["Referer"] && !s.referer) {
@@ -297,13 +330,14 @@ chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.create({
     id: "streamdl-download",
     title: "Download with yt-dlp",
-    contexts: ["page", "video", "link"]
+    contexts: ["page", "frame", "video", "link"]
   });
 });
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId === "streamdl-download") {
-    const targetUrl = info.srcUrl || info.linkUrl || info.pageUrl || (tab && tab.url);
+    // Inside an embedded player frame, the frame's page is what yt-dlp should get.
+    const targetUrl = info.srcUrl || info.linkUrl || info.frameUrl || info.pageUrl || (tab && tab.url);
     if (!targetUrl) return;
 
     let streamHeaders = {};
@@ -352,19 +386,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ success: false, error: err.message }));
     return true;
-  } else if (message.action === "REGISTER_DOM_MEDIA") {
+  } else if (["REGISTER_DOM_MEDIA", "REGISTER_PLAYER_SOURCE", "REGISTER_EMBED"].includes(message.action)) {
     const tabId = sender.tab ? sender.tab.id : null;
-    if (tabId) {
-      whenReady(() =>
+    if (!tabId || typeof message.url !== "string") return false;
+    const sighting = {
+      // A frame on about:blank, data: or file: falls back to its tab's http(s) URL, or none.
+      referer: [message.referer, sender.tab.url].find(isHttpUrl) || "",
+      title: typeof message.title === "string" ? message.title : "",
+    };
+    whenReady(() => {
+      if (message.action === "REGISTER_EMBED") {
+        registerEmbed(tabId, message.url, sighting);
+      } else if (message.action === "REGISTER_PLAYER_SOURCE") {
+        // A player's configured source counts only if its URL or declared type names a
+        // stream, since configs also hold page links and API URLs.
         registerStream(tabId, message.url, {
-          typeHint: "media",
-          // A frame on about:blank, data: or file: falls back to its tab's http(s) URL, or none.
-          referer: [message.referer, sender.tab.url].find(isHttpUrl) || "",
-          title: message.title || "",
+          ...sighting,
+          contentType: typeof message.contentType === "string" ? message.contentType : "",
           refreshUrl: false,
-        })
-      );
-    }
+        });
+      } else {
+        registerStream(tabId, message.url, { ...sighting, typeHint: "media", refreshUrl: false });
+      }
+    });
   }
 });
 

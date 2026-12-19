@@ -651,3 +651,129 @@ def test_context_menu_download_sends_http_referer_only(fresh_worker, tab_url, ex
 def test_header_capture_limited_to_stream_request_types(extension_page):
     filters = extension_page.evaluate("() => window.__sendHeadersFilters")
     assert filters == [{"urls": ["<all_urls>"], "types": ["media", "xmlhttprequest", "other"]}]
+
+
+# --- Embedded player frames and player-configured sources ---
+
+EMBED_SEND_JS = """async ([messages, tabUrl]) => {
+    const sender = {tab: {id: 7, url: tabUrl}};
+    for (const m of messages) window.__messageListeners[0](m, sender, () => {});
+    return await window.__getStreams(7);
+}"""
+
+PAGE = "https://site.example.com/watch/clip"
+
+
+def send(page, *messages, tab_url=PAGE):
+    return page.evaluate(EMBED_SEND_JS, [list(messages), tab_url])
+
+
+def test_embed_is_listed_with_parent_page_as_referer(fresh_worker):
+    streams = send(
+        fresh_worker(),
+        {"action": "REGISTER_EMBED", "url": "https://voe.sx/e/abc123", "referer": PAGE, "title": "Clip"},
+    )
+    assert len(streams) == 1
+    embed = streams[0]
+    assert embed["url"] == "https://voe.sx/e/abc123"
+    assert embed["isEmbed"] is True
+    assert embed["isMaster"] is False
+    assert embed["type"] == "Embedded Player"
+    assert embed["referer"] == PAGE
+    assert embed["title"] == "Clip"
+    assert embed["headers"] == {}
+
+
+def test_embeds_from_one_host_are_kept_apart_and_deduplicated(fresh_worker):
+    streams = send(
+        fresh_worker(),
+        {"action": "REGISTER_EMBED", "url": "https://voe.sx/e/abc123"},
+        {"action": "REGISTER_EMBED", "url": "https://voe.sx/e/def456"},
+        {"action": "REGISTER_EMBED", "url": "https://voe.sx/e/abc123"},
+    )
+    assert [s["url"] for s in streams] == ["https://voe.sx/e/abc123", "https://voe.sx/e/def456"]
+
+
+def test_stream_in_embed_directory_does_not_replace_embed(fresh_worker):
+    page = fresh_worker()
+    send(page, {"action": "REGISTER_EMBED", "url": "https://host.example.net/e/abc123"})
+    streams = page.evaluate("""async () => {
+        window.__requestListeners[0]({tabId: 7, url: "https://host.example.net/e/master.m3u8", type: "xmlhttprequest"});
+        return await window.__getStreams(7);
+    }""")
+    assert sorted((s["url"], bool(s.get("isEmbed"))) for s in streams) == [
+        ("https://host.example.net/e/abc123", True),
+        ("https://host.example.net/e/master.m3u8", False),
+    ]
+
+
+def test_embed_headers_are_not_captured(fresh_worker):
+    page = fresh_worker()
+    send(page, {"action": "REGISTER_EMBED", "url": "https://host.example.net/e/abc123"})
+    streams = page.evaluate("""async () => {
+        window.__sendHeadersListeners[0]({tabId: 7, url: "https://host.example.net/e/abc123",
+            requestHeaders: [{name: "Cookie", value: "session=1"}, {name: "User-Agent", value: "UA"}]});
+        return await window.__getStreams(7);
+    }""")
+    assert streams[0]["headers"] == {}
+
+
+def test_frame_that_is_a_stream_file_is_registered_as_stream(fresh_worker):
+    streams = send(fresh_worker(), {"action": "REGISTER_EMBED", "url": "https://cdn.example.com/v/clip.mp4"})
+    assert len(streams) == 1
+    assert streams[0]["type"] == "MP4 Video"
+    assert not streams[0].get("isEmbed")
+
+
+@pytest.mark.parametrize(
+    ("url", "content_type", "expected_type"),
+    [
+        ("https://cdn.example.com/hls/abc/", "application/x-mpegurl", "HLS (.m3u8)"),
+        ("https://cdn.example.com/v/master.m3u8?t=1", "", "HLS (.m3u8)"),
+        ("https://cdn.example.com/stream/abc", "video/mp4", "MP4 Video"),
+        ("https://cdn.example.com/dash/abc", "application/dash+xml", "DASH (.mpd)"),
+        ("https://cdn.example.com/api/v1/media/abc", "", None),
+        ("https://cdn.example.com/img/poster.jpg", "video/mp4", None),
+    ],
+    ids=["typed-hls", "hls-by-extension", "typed-mp4", "typed-dash", "untyped-api-url", "image"],
+)
+def test_player_source_needs_stream_url_or_type(fresh_worker, url, content_type, expected_type):
+    streams = send(
+        fresh_worker(),
+        {"action": "REGISTER_PLAYER_SOURCE", "url": url, "contentType": content_type,
+         "referer": "https://voe.sx/e/abc123"},
+    )
+    if expected_type is None:
+        assert streams == []
+    else:
+        assert [(s["url"], s["type"], s["referer"]) for s in streams] == [(url, expected_type, "https://voe.sx/e/abc123")]
+
+
+@pytest.mark.parametrize("action", ["REGISTER_EMBED", "REGISTER_PLAYER_SOURCE"])
+def test_content_messages_ignore_non_http_urls(fresh_worker, action):
+    streams = send(
+        fresh_worker(),
+        {"action": action, "url": "javascript:alert(1)"},
+        {"action": action, "url": {"href": "https://voe.sx/e/abc123"}},
+    )
+    assert streams == []
+
+
+def test_context_menu_in_frame_sends_frame_url(fresh_worker):
+    page = fresh_worker()
+    payloads = []
+
+    def capture_download(route):
+        payloads.append(route.request.post_data_json)
+        route.fulfill(status=200, content_type="application/json", body='{"success": true}')
+
+    page.route("**/api/download", capture_download)
+    page.evaluate("""async tabUrl => {
+        await window.__menuClickListeners[0](
+            {menuItemId: "streamdl-download", frameUrl: "https://voe.sx/e/abc123", pageUrl: tabUrl},
+            {id: 9, url: tabUrl, title: "Video"});
+    }""", PAGE)
+    assert len(payloads) == 1
+    assert payloads[0]["url"] == "https://voe.sx/e/abc123"
+    assert payloads[0]["headers"]["Referer"] == PAGE
+    assert payloads[0]["page_url"] == PAGE
