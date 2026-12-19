@@ -10,7 +10,7 @@ anyio==4.16.0
     #   starlette
 click==8.5.1
     # via uvicorn
-fastapi==0.165.1
+fastapi==0.168.0
     # via streamdl
 h11==0.16.0
     # via uvicorn
@@ -20,7 +20,7 @@ jinja2==3.1.6
     # via streamdl
 markupsafe==3.0.4
     # via jinja2
-opentelemetry-api==1.45.2
+opentelemetry-api==1.46.1
     # via fastapi
 pycryptodomex==3.24.2
     # via streamdl
@@ -44,7 +44,7 @@ typing-inspection==0.4.5
     # via
     #   fastapi
     #   pydantic
-uvicorn==0.55.0
+uvicorn==0.56.0
     # via streamdl
 yt-dlp==2026.11.23
     # via streamdl
