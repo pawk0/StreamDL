@@ -52,10 +52,13 @@
     return t.startsWith("video/") ? t : "";
   }
 
-  // An absolute http(s) URL for a string that looks like one, else "".
-  function toUrl(value) {
-    if (typeof value !== "string" || value.length > 4096 || /\s/.test(value)) return "";
-    if (!/^(?:https?:)?\/\/|^\.{0,2}\//i.test(value)) return "";
+  // An absolute http(s) URL for a string that looks like one, else "". A value under a
+  // source key ({ file: "master.m3u8" }) may be a bare relative path; a loose call
+  // argument must look like a URL, since players also take element ids ("vplayer").
+  function toUrl(value, underSourceKey) {
+    if (typeof value !== "string" || !value || value.length > 4096 || /\s/.test(value)) return "";
+    if (!underSourceKey && !/^(?:https?:)?\/\/|^\.{0,2}\//i.test(value)) return "";
+    if (/^[a-z][a-z\d+.-]*:/i.test(value) && !/^https?:/i.test(value)) return "";
     try {
       const url = new URL(value, document.baseURI);
       return url.protocol === "http:" || url.protocol === "https:" ? url.href : "";
@@ -69,10 +72,10 @@
   function collectSources(value) {
     let nodes = 0;
     const seen = new Set();
-    const visit = (node, depth, contentType) => {
+    const visit = (node, depth, contentType, underSourceKey = false) => {
       if (nodes++ > MAX_NODES || depth > MAX_DEPTH) return;
       if (typeof node === "string") {
-        const url = toUrl(node);
+        const url = toUrl(node, underSourceKey);
         if (url) report(url, contentType);
         return;
       }
@@ -88,7 +91,7 @@
         if (SKIPPED_KEYS.has(key.toLowerCase())) continue;
         const child = node[key];
         if (typeof child === "string") {
-          if (SOURCE_KEYS.has(key.toLowerCase())) visit(child, depth + 1, ownType);
+          if (SOURCE_KEYS.has(key.toLowerCase())) visit(child, depth + 1, ownType, true);
         } else {
           visit(child, depth + 1, ownType);
         }

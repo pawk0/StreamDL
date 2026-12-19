@@ -35,13 +35,15 @@ jwplayer.key = "license";
 jwplayer("vplayer").setup({
   sources: [
     { file: "https://cdn.example.net/hls/abc/master.m3u8?t=1", type: "hls" },
-    { file: "/v/abc", type: "video/mp4" }
+    { file: "/v/abc", type: "video/mp4" },
+    { file: "local/master.m3u8" },
+    { file: "data:video/mp4;base64,AAAA", type: "video/mp4" }
   ],
   image: "https://cdn.example.net/poster.jpg",
   tracks: [{ file: "https://cdn.example.net/sub.vtt", kind: "captions" }],
   advertising: { tag: "https://ads.example.net/vast.xml" }
 });
-window.__pageOk = jwplayer("vplayer").config.sources.length === 2
+window.__pageOk = jwplayer("vplayer").config.sources.length === 4
   && jwplayer.key === "license" && jwplayer.version === "8.0";
 """
 
@@ -50,7 +52,7 @@ EMBED_PAGE_HTML = f"""<!DOCTYPE html><html><head><title>Clip</title></head><body
 <div class="video-player">
 <div class="responsive-player"><iframe src="{EMBED_URL}" width="560" height="315" scrolling="no" frameborder="0" allowfullscreen=""></iframe></div></div>
 </header>
-<iframe data-src="https://player.example.net/embed/xyz" width="640" height="360"></iframe>
+<iframe src="" data-src="https://player.example.net/embed/xyz" width="640" height="360"></iframe>
 <iframe src="https://ads.example.net/embed/banner" width="300" height="50" allowfullscreen></iframe>
 <iframe src="https://social.example.net/like-button" width="600" height="400"></iframe>
 <script>
@@ -121,6 +123,7 @@ def test_player_setup_inside_embed_reports_sources(browser):
         .map(m => [m.url, m.contentType, m.referer])""")
     assert sorted(sources) == [
         ["https://cdn.example.net/hls/abc/master.m3u8?t=1", "application/x-mpegurl", EMBED_URL],
+        ["https://voe.sx/e/local/master.m3u8", "", EMBED_URL],
         ["https://voe.sx/v/abc", "video/mp4", EMBED_URL],
     ]
     page.close()
@@ -132,7 +135,11 @@ def test_sources_seen_before_content_script_are_replayed(browser):
     scripts = [MOCK_RUNTIME_JS, PAGE_HOOKS_JS, FAKE_JWPLAYER_JS, JW_SETUP_JS, UTILS_JS, CONTENT_JS]
     page = open_page(browser, {PAGE_URL: "<!DOCTYPE html><title>Clip</title>"}, scripts)
     urls = page.evaluate("() => window.__messages.filter(m => m.action === 'REGISTER_PLAYER_SOURCE').map(m => m.url)")
-    assert sorted(urls) == ["https://cdn.example.net/hls/abc/master.m3u8?t=1", "https://site.example.com/v/abc"]
+    assert sorted(urls) == [
+        "https://cdn.example.net/hls/abc/master.m3u8?t=1",
+        "https://site.example.com/v/abc",
+        "https://site.example.com/watch/local/master.m3u8",
+    ]
     page.close()
 
 

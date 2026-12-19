@@ -50,13 +50,15 @@
   }
 
   // A frame's address: its src, or for frames that load lazily the data-src or
-  // data-lazy-src a script copies into src later, resolved against the page.
+  // data-lazy-src a script copies into src later, resolved against the page. A
+  // placeholder src="" resolves to the page itself, so it is passed over.
   function frameUrl(frame) {
+    const page = window.location.href.split("#", 1)[0];
     for (const value of [frame.src, frame.dataset.src, frame.dataset.lazySrc]) {
       if (!value) continue;
       try {
         const url = new URL(value, document.baseURI).href;
-        if (isHttpUrl(url)) return url;
+        if (isHttpUrl(url) && url.split("#", 1)[0] !== page) return url;
       } catch (e) {}
     }
     return "";
