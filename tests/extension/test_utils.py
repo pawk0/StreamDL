@@ -630,3 +630,23 @@ def test_order_streams_for_display_puts_embeds_last(browser_page):
 def test_format_stream_label_marks_embeds(browser_page):
     stream = {"url": "https://voe.sx/e/abc123", "isEmbed": True, "isMaster": False, "referer": ""}
     assert browser_page.evaluate("s => StreamDLUtils.formatStreamLabel(s, [])", stream) == "[Embed] abc123 (voe.sx)"
+
+
+@pytest.mark.parametrize(
+    ("embed", "referer", "expected"),
+    [
+        ("https://voe.sx/e/abc123", "https://voe.sx/e/abc123", True),
+        ("https://voe.sx/e/abc123", "https://voe.sx/e/abc123#t=1", True),
+        ("https://voe.sx/e/abc123", "https://mirror.example.net/e/abc123", True),
+        ("https://voe.sx/e/abc123", "https://voe.sx/e/def456", False),
+        ("https://voe.sx/e/abc123?x=1", "https://voe.sx/e/abc123?x=2", False),
+        ("https://player.example.net/abc", "https://player.example.net/abc", True),
+        ("https://player.example.net/abc", "https://other.example.net/abc", False),
+        ("https://voe.sx/e/abc123", "", False),
+        ("https://voe.sx/e/abc123", "about:blank", False),
+    ],
+    ids=["same", "hash-ignored", "mirror-host", "other-id", "other-query", "short-path-same-host",
+         "short-path-other-host", "no-referer", "opaque-referer"],
+)
+def test_is_stream_from_embed(browser_page, embed, referer, expected):
+    assert browser_page.evaluate("([e, r]) => StreamDLUtils.isStreamFromEmbed(e, r)", [embed, referer]) is expected

@@ -777,3 +777,30 @@ def test_context_menu_in_frame_sends_frame_url(fresh_worker):
     assert payloads[0]["url"] == "https://voe.sx/e/abc123"
     assert payloads[0]["headers"]["Referer"] == PAGE
     assert payloads[0]["page_url"] == PAGE
+
+
+@pytest.mark.parametrize(
+    "stream_referer", ["https://voe.sx/e/abc123", "https://mirror.example.net/e/abc123"], ids=["same-host", "mirror"],
+)
+def test_stream_from_embed_replaces_the_embed(fresh_worker, stream_referer):
+    streams = send(
+        fresh_worker(),
+        {"action": "REGISTER_EMBED", "url": "https://voe.sx/e/abc123", "referer": PAGE},
+        {"action": "REGISTER_EMBED", "url": "https://other.example.net/embed/xyz", "referer": PAGE},
+        {"action": "REGISTER_PLAYER_SOURCE", "url": "https://cdn.example.net/hls/abc/master.m3u8",
+         "referer": stream_referer},
+    )
+    assert [(s["url"], bool(s.get("isEmbed"))) for s in streams] == [
+        ("https://cdn.example.net/hls/abc/master.m3u8", False),
+        ("https://other.example.net/embed/xyz", True),
+    ]
+
+
+def test_embed_is_not_listed_after_its_stream(fresh_worker):
+    streams = send(
+        fresh_worker(),
+        {"action": "REGISTER_PLAYER_SOURCE", "url": "https://cdn.example.net/hls/abc/master.m3u8",
+         "referer": "https://voe.sx/e/abc123"},
+        {"action": "REGISTER_EMBED", "url": "https://voe.sx/e/abc123", "referer": PAGE},
+    )
+    assert [s["url"] for s in streams] == ["https://cdn.example.net/hls/abc/master.m3u8"]

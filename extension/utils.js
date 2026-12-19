@@ -374,6 +374,20 @@ function isLikelyPlayerEmbed(src, { pageUrl = "", allowFullscreen = false, allow
 }
 
 /**
+ * Whether a stream requested with `referer` came from the player page `embedUrl`: the
+ * same URL, or the same path and query on another host, as when an embed address
+ * redirects to a mirror domain ("/e/abc123" on both). Paths with fewer than two
+ * segments only match on the same host.
+ */
+function isStreamFromEmbed(embedUrl, referer) {
+  if (!isHttpUrl(embedUrl) || !isHttpUrl(referer)) return false;
+  const embed = new URL(embedUrl);
+  const source = new URL(referer);
+  if (embed.pathname !== source.pathname || embed.search !== source.search) return false;
+  return embed.origin === source.origin || embed.pathname.split("/").filter(Boolean).length >= 2;
+}
+
+/**
  * Detected streams in display order: streams first (as stored), embedded players after,
  * so a captured stream is preselected over the player page it came from.
  */
@@ -536,6 +550,7 @@ if (typeof globalThis !== "undefined") {
     mediaSizeFromHeaders,
     isHttpUrl,
     isLikelyPlayerEmbed,
+    isStreamFromEmbed,
     orderStreamsForDisplay,
     deriveOriginFromReferer,
     fillRequestHeaders,
@@ -566,6 +581,7 @@ if (typeof module !== "undefined" && module.exports) {
     mediaSizeFromHeaders,
     isHttpUrl,
     isLikelyPlayerEmbed,
+    isStreamFromEmbed,
     orderStreamsForDisplay,
     deriveOriginFromReferer,
     fillRequestHeaders,

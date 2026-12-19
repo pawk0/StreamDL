@@ -101,18 +101,19 @@ function registerStream(tabId, url, { typeHint = "", contentType = "", referer =
   // Check if we already have a stream from this exact video directory
   const existingIndex = tabStreams.findIndex((s) => !s.isEmbed && getStreamKey(s.url) === baseKey);
 
+  let stored;
   if (existingIndex !== -1) {
     const existing = tabStreams[existingIndex];
     const sameResource = url.split(/[?#]/, 1)[0] === existing.url.split(/[?#]/, 1)[0];
     // Only request starts can refresh a signed URL; delayed responses or DOM
     // discoveries must not restore an older token for the same resource.
     if ((sameResource && refreshUrl) || (streamInfo.isMaster && !existing.isMaster)) {
-      tabStreams[existingIndex] = buildStream(url, streamInfo, { referer, title, headers }, existing);
+      stored = tabStreams[existingIndex] = buildStream(url, streamInfo, { referer, title, headers }, existing);
     } else {
       return;
     }
   } else {
-    const streamObj = buildStream(url, streamInfo, { referer, title, headers });
+    const streamObj = stored = buildStream(url, streamInfo, { referer, title, headers });
 
     if (streamInfo.isMaster) {
       tabStreams.unshift(streamObj);
@@ -121,6 +122,9 @@ function registerStream(tabId, url, { typeHint = "", contentType = "", referer =
     }
   }
 
+  // A stream captured from an embedded player replaces that player's page in the list:
+  // the stream is what downloads, and the page may be one yt-dlp cannot read.
+  tabStreams = tabStreams.filter((s) => !(s.isEmbed && isStreamFromEmbed(s.url, stored.referer)));
   storeTabStreams(tabId, tabStreams);
 }
 
@@ -150,7 +154,7 @@ function registerEmbed(tabId, url, { referer = "", title = "" } = {}) {
     return;
   }
   const tabStreams = streamsByTab.get(tabId) || [];
-  if (tabStreams.some((s) => s.url === url)) return;
+  if (tabStreams.some((s) => s.url === url || (!s.isEmbed && isStreamFromEmbed(url, s.referer)))) return;
   tabStreams.push({
     url,
     type: "Embedded Player",
