@@ -40,7 +40,7 @@ jinja2==3.1.6
     # via streamdl
 markupsafe==3.0.4
     # via jinja2
-opentelemetry-api==1.46.1
+opentelemetry-api==1.45.2
     # via fastapi
 packaging==26.4
     # via pytest
@@ -49,6 +49,7 @@ pluggy==1.7.0
     # via
     #   pytest
     #   pytest-cov
+    #   pytest-xdist
 pycryptodomex==3.24.2
     # via streamdl
 pydantic==2.14.4
