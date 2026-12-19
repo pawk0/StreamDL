@@ -142,7 +142,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           return;
         }
 
-        detectedStreams = response.streams || [];
+        detectedStreams = orderStreamsForDisplay(response.streams);
         if (detectedStreams.length > 0) {
           setupStreamSelection(detectedStreams);
         } else {
@@ -184,7 +184,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     function applyStream(stream) {
       currentStreamUrl = stream.url;
       streamTypeBadge.textContent = stream.isMaster ? "⭐ Master Playlist" : stream.type;
-      streamFilename.textContent = extractFilename(stream.url);
+      // An embed's page name alone ("abc123") says little; show where the player is from.
+      streamFilename.textContent = stream.isEmbed
+        ? `${urlHostname(stream.url)}/${extractFilename(stream.url)}`
+        : extractFilename(stream.url);
       const provider = detectProvider(stream.url, stream.referer, configuredProviders);
       if (provider && streamProviderBadge) {
         streamProviderBadge.textContent = provider;

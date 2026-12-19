@@ -351,6 +351,51 @@ function isHttpUrl(url) {
   }
 }
 
+// Path segments that player embeds use, such as "/e/abc123", "/embed/abc" or "/player/abc".
+const EMBED_PATH_RE = /\/(?:e|v|embed|embeds|player|video|videos|watch)(?:\/|[-_.]|$)/i;
+
+// Frames rendered smaller than this are ads, buttons or tracking frames, not players.
+const MIN_EMBED_WIDTH = 200;
+const MIN_EMBED_HEIGHT = 112;
+
+/**
+ * Whether a frame looks like an embedded video player that yt-dlp or a resolver can be
+ * given instead of a stream: an http(s) frame other than the page itself that allows
+ * fullscreen or has a player-like path, and is not rendered tiny. width/height are the
+ * frame's size in CSS pixels; 0 or missing means unknown and never rules a frame out.
+ */
+function isLikelyPlayerEmbed(src, { pageUrl = "", allowFullscreen = false, allow = "", width = 0, height = 0 } = {}) {
+  if (!isHttpUrl(src)) return false;
+  const withoutHash = (url) => url.split("#", 1)[0];
+  if (pageUrl && withoutHash(src) === withoutHash(pageUrl)) return false;
+  const known = (n) => typeof n === "number" && Number.isFinite(n) && n > 0;
+  if ((known(width) && width < MIN_EMBED_WIDTH) || (known(height) && height < MIN_EMBED_HEIGHT)) return false;
+  return Boolean(allowFullscreen) || /\bfullscreen\b/i.test(allow || "") || EMBED_PATH_RE.test(new URL(src).pathname);
+}
+
+/**
+ * Whether a stream requested with `referer` came from the player page `embedUrl`: the
+ * same URL, or the same path and query on another host, as when an embed address
+ * redirects to a mirror domain ("/e/abc123" on both). Paths with fewer than two
+ * segments only match on the same host.
+ */
+function isStreamFromEmbed(embedUrl, referer) {
+  if (!isHttpUrl(embedUrl) || !isHttpUrl(referer)) return false;
+  const embed = new URL(embedUrl);
+  const source = new URL(referer);
+  if (embed.pathname !== source.pathname || embed.search !== source.search) return false;
+  return embed.origin === source.origin || embed.pathname.split("/").filter(Boolean).length >= 2;
+}
+
+/**
+ * Detected streams in display order: streams first (as stored), embedded players after,
+ * so a captured stream is preselected over the player page it came from.
+ */
+function orderStreamsForDisplay(streams) {
+  const list = Array.isArray(streams) ? streams : [];
+  return [...list.filter((s) => !s.isEmbed), ...list.filter((s) => s.isEmbed)];
+}
+
 /**
  * The Origin a browser sends for a request from a Referer URL, like the server's url_origin:
  * lowercase scheme and host, no credentials or default port. "" for anything but http(s),
@@ -469,7 +514,7 @@ function formatStreamLabel(stream, configuredProviders = []) {
     const u = new URL(stream.url);
     const fn = extractFilename(stream.url);
     const provider = detectProvider(stream.url, stream.referer, configuredProviders);
-    const prefix = stream.isMaster ? "⭐ [Master] " : "";
+    const prefix = stream.isEmbed ? "[Embed] " : stream.isMaster ? "⭐ [Master] " : "";
     const size = formatBytes(stream.size);
     return `${prefix}${fn} (${provider || u.hostname})${size ? ` · ${size}` : ""}`;
   } catch (e) {
@@ -504,6 +549,9 @@ if (typeof globalThis !== "undefined") {
     extractHeaders,
     mediaSizeFromHeaders,
     isHttpUrl,
+    isLikelyPlayerEmbed,
+    isStreamFromEmbed,
+    orderStreamsForDisplay,
     deriveOriginFromReferer,
     fillRequestHeaders,
     DOODSTREAM_DOMAINS,
@@ -532,6 +580,9 @@ if (typeof module !== "undefined" && module.exports) {
     extractHeaders,
     mediaSizeFromHeaders,
     isHttpUrl,
+    isLikelyPlayerEmbed,
+    isStreamFromEmbed,
+    orderStreamsForDisplay,
     deriveOriginFromReferer,
     fillRequestHeaders,
     DOODSTREAM_DOMAINS,

@@ -1,0 +1,180 @@
+"""content.js and page_hooks.js on real pages: embedded players and player sources found before play."""
+
+from pathlib import Path
+
+import pytest
+from playwright.sync_api import sync_playwright
+
+EXTENSION_DIR = Path(__file__).resolve().parent.parent.parent / "extension"
+UTILS_JS = (EXTENSION_DIR / "utils.js").read_text(encoding="utf-8")
+CONTENT_JS = (EXTENSION_DIR / "content.js").read_text(encoding="utf-8")
+PAGE_HOOKS_JS = (EXTENSION_DIR / "page_hooks.js").read_text(encoding="utf-8")
+
+PAGE_URL = "https://site.example.com/watch/clip"
+EMBED_URL = "https://voe.sx/e/abc123"
+
+MOCK_RUNTIME_JS = """
+window.__messages = [];
+window.chrome = { runtime: { sendMessage: (m) => { window.__messages.push(m); return Promise.resolve(); } } };
+"""
+
+# A player library shaped like JW Player: jwplayer(id) returns one API object per id.
+FAKE_JWPLAYER_JS = """
+(function () {
+  const players = {};
+  function Api(id) { this.id = id; }
+  Api.prototype.setup = function (config) { this.config = config; return this; };
+  Api.prototype.load = function (playlist) { this.playlist = playlist; return this; };
+  window.jwplayer = function (id) { return players[id] || (players[id] = new Api(id)); };
+  window.jwplayer.version = "8.0";
+})();
+"""
+
+JW_SETUP_JS = """
+jwplayer.key = "license";
+jwplayer("vplayer").setup({
+  sources: [
+    { file: "https://cdn.example.net/hls/abc/master.m3u8?t=1", type: "hls" },
+    { file: "/v/abc", type: "video/mp4" },
+    { file: "local/master.m3u8" },
+    { file: "data:video/mp4;base64,AAAA", type: "video/mp4" }
+  ],
+  image: "https://cdn.example.net/poster.jpg",
+  tracks: [{ file: "https://cdn.example.net/sub.vtt", kind: "captions" }],
+  advertising: { tag: "https://ads.example.net/vast.xml" }
+});
+window.__pageOk = jwplayer("vplayer").config.sources.length === 4
+  && jwplayer.key === "license" && jwplayer.version === "8.0";
+"""
+
+EMBED_PAGE_HTML = f"""<!DOCTYPE html><html><head><title>Clip</title></head><body>
+<header class="entry-header">
+<div class="video-player">
+<div class="responsive-player"><iframe src="{EMBED_URL}" width="560" height="315" scrolling="no" frameborder="0" allowfullscreen=""></iframe></div></div>
+</header>
+<iframe src="" data-src="https://player.example.net/embed/xyz" width="640" height="360"></iframe>
+<iframe src="https://ads.example.net/embed/banner" width="300" height="50" allowfullscreen></iframe>
+<iframe src="https://social.example.net/like-button" width="600" height="400"></iframe>
+<script>
+  setTimeout(() => {{
+    const late = document.createElement("iframe");
+    late.src = "https://player.example.net/e/late";
+    late.setAttribute("allowfullscreen", "");
+    late.width = 640; late.height = 360;
+    document.body.appendChild(late);
+  }}, 50);
+</script>
+</body></html>"""
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        yield browser
+        browser.close()
+
+
+def open_page(browser, pages, init_scripts):
+    """Opens PAGE_URL with the given init scripts; routes answer every URL from `pages`."""
+    page = browser.new_page()
+    for script in init_scripts:
+        page.add_init_script(script)
+
+    def fulfill(route):
+        url = route.request.url
+        route.fulfill(status=200, content_type="text/html", body=pages.get(url, "<!DOCTYPE html><title>x</title>"))
+
+    page.route("**/*", fulfill)
+    page.goto(PAGE_URL)
+    return page
+
+
+def frame_for(page, url):
+    return next(f for f in page.frames if f.url == url)
+
+
+EXTENSION_SCRIPTS = [MOCK_RUNTIME_JS, PAGE_HOOKS_JS, UTILS_JS, CONTENT_JS]
+
+
+def test_embedded_players_are_listed_without_playing(browser):
+    page = open_page(browser, {PAGE_URL: EMBED_PAGE_HTML}, EXTENSION_SCRIPTS)
+    page.wait_for_function("() => window.__messages.some(m => m.url === 'https://player.example.net/e/late')")
+    embeds = page.evaluate("() => window.__messages.filter(m => m.action === 'REGISTER_EMBED')")
+    assert sorted(m["url"] for m in embeds) == [
+        "https://player.example.net/e/late",
+        "https://player.example.net/embed/xyz",
+        EMBED_URL,
+    ]
+    first = next(m for m in embeds if m["url"] == EMBED_URL)
+    assert first["referer"] == PAGE_URL
+    assert first["title"] == "Clip"
+    page.close()
+
+
+def test_player_setup_inside_embed_reports_sources(browser):
+    embed_html = f"<!DOCTYPE html><title>VOE</title><script>{FAKE_JWPLAYER_JS}</script><script>{JW_SETUP_JS}</script>"
+    page = open_page(browser, {PAGE_URL: EMBED_PAGE_HTML, EMBED_URL: embed_html}, EXTENSION_SCRIPTS)
+    frame = frame_for(page, EMBED_URL)
+    frame.wait_for_function("() => window.__pageOk !== undefined")
+    assert frame.evaluate("() => window.__pageOk") is True
+    sources = frame.evaluate("""() => window.__messages
+        .filter(m => m.action === 'REGISTER_PLAYER_SOURCE')
+        .map(m => [m.url, m.contentType, m.referer])""")
+    assert sorted(sources) == [
+        ["https://cdn.example.net/hls/abc/master.m3u8?t=1", "application/x-mpegurl", EMBED_URL],
+        ["https://voe.sx/e/local/master.m3u8", "", EMBED_URL],
+        ["https://voe.sx/v/abc", "video/mp4", EMBED_URL],
+    ]
+    page.close()
+
+
+def test_sources_seen_before_content_script_are_replayed(browser):
+    # page_hooks.js and content.js run in different worlds with no set order; here the
+    # player is set up before content.js listens.
+    scripts = [MOCK_RUNTIME_JS, PAGE_HOOKS_JS, FAKE_JWPLAYER_JS, JW_SETUP_JS, UTILS_JS, CONTENT_JS]
+    page = open_page(browser, {PAGE_URL: "<!DOCTYPE html><title>Clip</title>"}, scripts)
+    urls = page.evaluate("() => window.__messages.filter(m => m.action === 'REGISTER_PLAYER_SOURCE').map(m => m.url)")
+    assert sorted(urls) == [
+        "https://cdn.example.net/hls/abc/master.m3u8?t=1",
+        "https://site.example.com/v/abc",
+        "https://site.example.com/watch/local/master.m3u8",
+    ]
+    page.close()
+
+
+def test_videojs_and_clappr_sources_are_reported(browser):
+    html = """<!DOCTYPE html><title>Clip</title><video id="v"></video><script>
+      window.videojs = function (el, opts) { return { el, opts, src(s) { this.current = s; } }; };
+      const p = videojs(document.getElementById("v"),
+        { sources: [{ src: "https://cdn.example.net/a/index.m3u8", type: "application/x-mpegURL" }] });
+      p.src({ src: "https://cdn.example.net/b/stream", type: "video/mp4" });
+      window.Clappr = { Player: class { constructor(o) { this.o = o; } load(s) { this.s = s; } } };
+      const c = new Clappr.Player({ source: "https://cdn.example.net/c/playlist.m3u8", parentId: "#v" });
+      c.load("https://cdn.example.net/d/master.m3u8");
+      window.__pageOk = c instanceof Clappr.Player && c.o.parentId === "#v" && c.s.endsWith("master.m3u8")
+        && p.current.type === "video/mp4" && p.el.id === "v";
+    </script>"""
+    page = open_page(browser, {PAGE_URL: html}, EXTENSION_SCRIPTS)
+    assert page.evaluate("() => window.__pageOk") is True
+    sources = page.evaluate("""() => window.__messages
+        .filter(m => m.action === 'REGISTER_PLAYER_SOURCE').map(m => [m.url, m.contentType])""")
+    assert sorted(sources) == [
+        ["https://cdn.example.net/a/index.m3u8", "application/x-mpegurl"],
+        ["https://cdn.example.net/b/stream", "video/mp4"],
+        ["https://cdn.example.net/c/playlist.m3u8", ""],
+        ["https://cdn.example.net/d/master.m3u8", ""],
+    ]
+    page.close()
+
+
+def test_pages_without_players_are_untouched(browser):
+    html = """<!DOCTYPE html><title>Plain</title><script>
+      window.__before = typeof jwplayer + "," + typeof videojs;
+      var jwplayer = 5;
+      window.__after = jwplayer;
+    </script>"""
+    page = open_page(browser, {PAGE_URL: html}, EXTENSION_SCRIPTS)
+    assert page.evaluate("() => [window.__before, window.__after]") == ["undefined,undefined", 5]
+    assert page.evaluate("() => window.__messages") == []
+    page.close()

@@ -585,3 +585,68 @@ def test_format_stream_label_shows_captured_size(browser_page, size, suffix):
     stream = {"url": "https://cdn.example.com/v/clip.mp4", "isMaster": True, "referer": "", "size": size}
     label = browser_page.evaluate("s => StreamDLUtils.formatStreamLabel(s, [])", stream)
     assert label == f"⭐ [Master] clip.mp4 (example.com){suffix}"
+
+
+@pytest.mark.parametrize(
+    ("src", "attrs", "expected"),
+    [
+        ("https://voe.sx/e/abc123", {"allowFullscreen": True, "width": 560, "height": 315}, True),
+        ("https://player.example.net/embed/xyz", {}, True),
+        ("https://player.example.net/v/xyz", {}, True),
+        ("https://player.example.net/watch-xyz", {}, True),
+        ("https://host.example.net/abc", {"allow": "autoplay; fullscreen"}, True),
+        ("https://host.example.net/abc", {"allowFullscreen": True}, True),
+        ("https://host.example.net/abc", {}, False),
+        ("https://host.example.net/evening/abc", {}, False),
+        ("https://ads.example.net/embed/banner", {"allowFullscreen": True, "width": 300, "height": 50}, False),
+        ("https://ads.example.net/embed/pixel", {"width": 1, "height": 1}, False),
+        ("https://site.example.com/embed/page", {"pageUrl": "https://site.example.com/embed/page#top"}, False),
+        ("about:blank", {"allowFullscreen": True}, False),
+        ("javascript:alert(1)", {"allowFullscreen": True}, False),
+        ("", {"allowFullscreen": True}, False),
+    ],
+    ids=[
+        "voe-example", "embed-path", "v-path", "watch-path", "allow-fullscreen", "allowfullscreen-attr",
+        "plain-frame", "path-word-is-not-segment", "banner-size", "tracking-pixel", "page-itself",
+        "about-blank", "javascript", "empty",
+    ],
+)
+def test_is_likely_player_embed(browser_page, src, attrs, expected):
+    result = browser_page.evaluate("([src, attrs]) => StreamDLUtils.isLikelyPlayerEmbed(src, attrs)", [src, attrs])
+    assert result is expected
+
+
+def test_order_streams_for_display_puts_embeds_last(browser_page):
+    streams = [
+        {"url": "https://voe.sx/e/a", "isEmbed": True},
+        {"url": "https://cdn.example.com/v/master.m3u8", "isMaster": True},
+        {"url": "https://cdn.example.com/v/720p.m3u8"},
+    ]
+    ordered = browser_page.evaluate("s => StreamDLUtils.orderStreamsForDisplay(s).map(x => x.url)", streams)
+    assert ordered == [streams[1]["url"], streams[2]["url"], streams[0]["url"]]
+    assert browser_page.evaluate("() => StreamDLUtils.orderStreamsForDisplay(undefined)") == []
+
+
+def test_format_stream_label_marks_embeds(browser_page):
+    stream = {"url": "https://voe.sx/e/abc123", "isEmbed": True, "isMaster": False, "referer": ""}
+    assert browser_page.evaluate("s => StreamDLUtils.formatStreamLabel(s, [])", stream) == "[Embed] abc123 (voe.sx)"
+
+
+@pytest.mark.parametrize(
+    ("embed", "referer", "expected"),
+    [
+        ("https://voe.sx/e/abc123", "https://voe.sx/e/abc123", True),
+        ("https://voe.sx/e/abc123", "https://voe.sx/e/abc123#t=1", True),
+        ("https://voe.sx/e/abc123", "https://mirror.example.net/e/abc123", True),
+        ("https://voe.sx/e/abc123", "https://voe.sx/e/def456", False),
+        ("https://voe.sx/e/abc123?x=1", "https://voe.sx/e/abc123?x=2", False),
+        ("https://player.example.net/abc", "https://player.example.net/abc", True),
+        ("https://player.example.net/abc", "https://other.example.net/abc", False),
+        ("https://voe.sx/e/abc123", "", False),
+        ("https://voe.sx/e/abc123", "about:blank", False),
+    ],
+    ids=["same", "hash-ignored", "mirror-host", "other-id", "other-query", "short-path-same-host",
+         "short-path-other-host", "no-referer", "opaque-referer"],
+)
+def test_is_stream_from_embed(browser_page, embed, referer, expected):
+    assert browser_page.evaluate("([e, r]) => StreamDLUtils.isStreamFromEmbed(e, r)", [embed, referer]) is expected

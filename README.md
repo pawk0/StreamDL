@@ -39,6 +39,7 @@ A modern, robust personal media archiving solution that captures video streams d
 ## Features
 
 - **Smart Stream Sniffing**: Automatically captures HLS (`.m3u8`), DASH (`.mpd`), and direct video files (`.mp4`, `.webm`) playing on any website.
+- **Detection Before Play**: Embedded player frames (such as `<iframe src="https://host/e/abc123" allowfullscreen>`, including lazy-loaded `data-src` frames) are listed as soon as the page loads, so the player page can be sent to yt-dlp without pressing play. Sources a player is set up with through JW Player, video.js, flowplayer or Clappr are captured from the setup call, before the player requests them. Once a stream from an embedded player is captured, it replaces that player's page in the list. A configured source is listed only if its URL or declared type names a stream (HLS, DASH, MP4 or WebM). Right-clicking inside an embedded player sends that player's page. Capturing player setup needs Chrome 111+ or Firefox 128+; older browsers still get embed listing.
 - **Master Playlist Prioritization**: Intelligently pinpoints master playlists (`master.m3u8`, `playlist.m3u8`) so `yt-dlp` receives the full adaptive manifest and selects the highest resolution/bitrate available.
 - **Concurrent Downloads with Queuing**: Configure how many downloads run in parallel (default: 3). Additional items enter the queue and start automatically as slots free up.
 - **Pause and Resume**: Pause queued or running tasks from the dashboard. Paused downloads keep their partial files and release their slot once the worker stops. Resume returns the task to the end of the queue, so it waits for a free global and provider slot like any queued task. Sources without resume support restart the download. Pausing waits for the next download/postprocessing checkpoint, and a resume requested during that wait re-queues the task as soon as the old worker exits. **Start now** on a queued task starts it immediately, bypassing global and provider concurrency limits; it may temporarily exceed those limits. Paused tasks remain in the Active tab and can still be cancelled.
@@ -225,7 +226,8 @@ StreamDL/
 ├── extension/                  # Cross-Browser WebExtension (Chrome, Edge, Firefox, Brave)
 │   ├── manifest.json           # Manifest V3 configuration (dual Chromium + Firefox MV3)
 │   ├── background.js           # Network request sniffer & queue client
-│   ├── content.js              # DOM media scanner
+│   ├── content.js              # DOM media & embedded player scanner
+│   ├── page_hooks.js           # Player setup hooks (runs in the page's own world)
 │   ├── utils.js                # Shared stream analysis, header derivation & storage utils
 │   ├── icons/                  # 16px, 48px, 128px icons
 │   └── popup/
