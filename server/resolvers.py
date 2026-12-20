@@ -64,15 +64,8 @@ def open_url_with_tls_policy(
     if tls_mode is None:
         tls_mode = load_settings()["tls_mode"]
 
-    def _safe_urlopen(r: urllib.request.Request, to: int, ctx: ssl.SSLContext | None) -> Any:
-        try:
-            if ctx is not None:
-                return urllib.request.urlopen(r, timeout=to, context=ctx)  # noqa: S310 - scheme checked by open_url_with_tls_policy
-            return urllib.request.urlopen(r, timeout=to)  # noqa: S310 - scheme checked by open_url_with_tls_policy
-        except TypeError as te:
-            if "context" in str(te):
-                return urllib.request.urlopen(r, timeout=to)  # noqa: S310 - scheme checked by open_url_with_tls_policy
-            raise
+    def _safe_urlopen(r: urllib.request.Request, to: int, ctx: ssl.SSLContext) -> Any:
+        return urllib.request.urlopen(r, timeout=to, context=ctx)  # noqa: S310 - scheme checked by open_url_with_tls_policy
 
     # 1. Permissive mode: scoped unverified context
     if tls_mode == "permissive":

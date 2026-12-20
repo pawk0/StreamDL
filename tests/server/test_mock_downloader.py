@@ -192,7 +192,7 @@ def test_resolve_doodstream_success(monkeypatch):
     )
     fake_stream_prefix = "https://stream.dood.to/video/"
 
-    def mock_urlopen(req, timeout=12):
+    def mock_urlopen(req, timeout=12, context=None):
         class MockResp:
             def __init__(self, data):
                 self.data = data
@@ -222,7 +222,7 @@ def test_resolve_doodstream_success(monkeypatch):
 
 
 def test_resolve_doodstream_failure(monkeypatch):
-    def mock_urlopen_fail(req, timeout=12):
+    def mock_urlopen_fail(req, timeout=12, context=None):
         raise OSError("Network error")
 
     monkeypatch.setattr("urllib.request.urlopen", mock_urlopen_fail)
@@ -476,7 +476,7 @@ def test_resolve_doodstream_alt_regex(monkeypatch):
     embed_url = "https://dood.to/e/alt123"
     fake_html = "<html><script>$.get('/pass_md5/altpath123');</script></html>"
 
-    def mock_urlopen(req, timeout=12):
+    def mock_urlopen(req, timeout=12, context=None):
         class MockResp:
             def read(self):
                 return b"https://stream.dood.to/video/" if "/pass_md5/" in req.full_url else fake_html.encode("utf-8")
@@ -496,7 +496,7 @@ def test_resolve_doodstream_no_match(monkeypatch):
     embed_url = "https://dood.to/e/nomatch"
     fake_html = "<html><body>No pass md5 here</body></html>"
 
-    def mock_urlopen(req, timeout=12):
+    def mock_urlopen(req, timeout=12, context=None):
         class MockResp:
             def read(self):
                 return fake_html.encode("utf-8")
