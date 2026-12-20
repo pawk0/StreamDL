@@ -20,82 +20,41 @@ from server.providers.doodstream import resolve_doodstream
 from server.resolvers import open_url_with_tls_policy
 from server.task import DownloadTask
 from server.utils import (
+    host_matches_pattern,
     is_domain_or_subdomain,
     is_tls_cert_error,
     registrable_domain,
     site_label,
+)
+from tests.host_cases import (
+    DOMAIN_OR_SUBDOMAIN_CASES,
+    HOST_PATTERN_CASES,
+    REGISTRABLE_DOMAIN_CASES,
+    SITE_LABEL_CASES,
 )
 
 # =========================================================================
 # 1. Exact Suffix Hostname Matching Tests
 # =========================================================================
 
-@pytest.mark.parametrize(("hostname", "domain", "expected"), [
-    ("doodstream.com", "doodstream.com", True),
-    ("sub.doodstream.com", "doodstream.com", True),
-    ("cdn.video.doodstream.com", "doodstream.com", True),
-    ("cloudatacdn.com", "cloudatacdn.com", True),
-    ("node1.cloudatacdn.com", "cloudatacdn.com", True),
-    # Suffix attacks and subdomains of other domains
-    ("evil-doodstream.com.attacker.net", "doodstream.com", False),
-    ("attacker-doodstream.com", "doodstream.com", False),
-    ("doodstream.com.attacker.com", "doodstream.com", False),
-    ("notdoodstream.com", "doodstream.com", False),
-    ("evilcloudatacdn.com", "cloudatacdn.com", False),
-    ("", "doodstream.com", False),
-    (None, "doodstream.com", False),
-    ("CDN.DoodStream.COM", "doodstream.com", True),
-    ("cdn.doodstream.com", ".doodstream.com", True),
-    ("doodstream.com.", "doodstream.com", True),
-    ("cdn.doodstream.com.", "doodstream.com.", True),
-    ("doodstream.com", "", False),
-    ("doodstream.com", ".", False),
-])
+@pytest.mark.parametrize(("hostname", "domain", "expected"), DOMAIN_OR_SUBDOMAIN_CASES)
 def test_is_domain_or_subdomain(hostname, domain, expected):
     assert is_domain_or_subdomain(hostname, domain) is expected
 
 
-@pytest.mark.parametrize(("hostname", "expected"), [
-    ("dood.to", "dood"),
-    ("cdn.dood.re", "dood"),
-    ("a.b.c.doodstream.com", "doodstream"),
-    ("DOOD.Watch", "dood"),
-    ("dood.to.", "dood"),
-    ("www.example.co.uk", "example"),
-    ("example.com.au", "example"),
-    ("example.ac.jp", "example"),
-    # Labels left of the site name belong to whoever owns the site.
-    ("dood.to.attacker.net", "attacker"),
-    ("dood.example.co.uk", "example"),
-    # A two-letter TLD alone is not treated as a country second-level domain.
-    ("co.uk", "co"),
-    ("video.co", "video"),
-    ("localhost", "localhost"),
-    ("127.0.0.1", ""),
-    ("::1", ""),
-    ("", ""),
-    (".", ""),
-    (None, ""),
-])
+@pytest.mark.parametrize(("hostname", "expected"), SITE_LABEL_CASES)
 def test_site_label(hostname, expected):
     assert site_label(hostname) == expected
 
 
-@pytest.mark.parametrize(("hostname", "expected"), [
-    ("cdn.example.com", "example.com"),
-    ("example.com", "example.com"),
-    ("www.example.co.uk", "example.co.uk"),
-    ("a.b.example.com.au", "example.com.au"),
-    ("DOOD.TO.", "dood.to"),
-    ("co.uk", "co.uk"),
-    ("localhost", "localhost"),
-    ("192.168.1.100", "192.168.1.100"),
-    ("::1", "::1"),
-    ("", ""),
-    (None, ""),
-])
+@pytest.mark.parametrize(("hostname", "expected"), REGISTRABLE_DOMAIN_CASES)
 def test_registrable_domain(hostname, expected):
     assert registrable_domain(hostname) == expected
+
+
+@pytest.mark.parametrize(("hostname", "pattern", "expected"), HOST_PATTERN_CASES)
+def test_host_matches_pattern(hostname, pattern, expected):
+    assert host_matches_pattern(hostname, pattern) is expected
 
 
 def test_match_provider_exact_suffix_not_substring():

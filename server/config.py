@@ -12,10 +12,9 @@ from typing import Any, Literal, NamedTuple, TypedDict, get_args
 
 from server.utils import (
     effective_download_dir,
-    is_domain_or_subdomain,
+    host_matches_pattern,
     is_tls_cert_error,
     registrable_domain,
-    site_label,
 )
 
 logger = logging.getLogger("video_dl.config")
@@ -462,25 +461,8 @@ def _find_provider(hosts: list[str], providers: list[Any]) -> dict[str, Any] | N
     for p in providers:
         if not isinstance(p, dict):
             continue
-        p_patterns = p.get("patterns", [])
-        for pattern in p_patterns:
-            pat = pattern.strip().lower()
-            if not pat:
-                continue
-
-            core_domain = pat.strip("*").lstrip(".").rstrip(".")
-            for host in hosts:
-                # 1. Exact domain or subdomain match (e.g. doodstream.com, cloudatacdn.com)
-                if core_domain and is_domain_or_subdomain(host, core_domain):
-                    return p
-
-                # 2. Site-name matching for non-dotted wildcard patterns (e.g. "*dood*" matches
-                # dood.to, cdn.dood.re and doodstream.com). Only the site's own label counts:
-                # labels to its left are chosen by the site owner (dood.to.attacker.net).
-                if core_domain and "." not in core_domain:
-                    label = site_label(host)
-                    if label == core_domain or (len(core_domain) >= 3 and label.startswith(core_domain)):
-                        return p
+        if any(host_matches_pattern(host, pattern) for pattern in p.get("patterns", []) for host in hosts):
+            return p
     return None
 
 

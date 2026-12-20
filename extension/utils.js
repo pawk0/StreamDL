@@ -34,7 +34,8 @@ function doodstreamRequestFilters() {
 function urlHostname(url) {
   if (!url || typeof url !== "string") return "";
   try {
-    return new URL(url).hostname.toLowerCase().replace(/\.+$/, "");
+    // URL.hostname keeps the brackets around an IPv6 address; Python's urlparse().hostname does not.
+    return new URL(url).hostname.toLowerCase().replace(/\.+$/, "").replace(/^\[(.*)\]$/, "$1");
   } catch (e) {
     return "";
   }
@@ -54,8 +55,19 @@ function isDomainOrSubdomain(hostname, domain) {
 
 const COUNTRY_SECOND_LEVEL_LABELS = new Set(["ac", "co", "com", "edu", "gov", "net", "or", "org"]);
 
+// Four decimal octets of 0-255 without leading zeros.
+const IPV4_ADDRESS = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+
+/** Whether a host is an IP address, as Python's ipaddress.ip_address accepts them. */
 function isIpAddress(host) {
-  return host.includes(":") || /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+  if (IPV4_ADDRESS.test(host)) return true;
+  if (!host.includes(":")) return false;
+  try {
+    new URL(`http://[${host}]/`);
+    return true;
+  } catch (e) {
+    return false;
+  }
 }
 
 /**
@@ -65,8 +77,7 @@ function isIpAddress(host) {
  */
 function registrableDomain(hostname) {
   if (!hostname) return "";
-  // URL.hostname keeps the brackets around an IPv6 address; Python's hostname does not.
-  const host = hostname.toLowerCase().trim().replace(/\.+$/, "").replace(/^\[(.*)\]$/, "$1");
+  const host = hostname.toLowerCase().trim().replace(/\.+$/, "");
   if (!host || isIpAddress(host)) return host;
   const labels = host.split(".");
   const isCountrySecondLevel =
@@ -512,23 +523,26 @@ function fillRequestHeaders(captured, { referer = "", userAgent = "" } = {}) {
 }
 
 /**
- * Matches a provider pattern against the host of a URL, the same way the server's
- * _find_provider in server/config.py does: "*dood.to*" matches dood.to and its
- * subdomains, and a pattern without a dot, such as "*dood*", matches by site name.
- * Paths, query strings and labels left of the site name never count.
+ * Whether a provider pattern matches a hostname (server/utils.py host_matches_pattern):
+ * "*dood.to*" matches dood.to and its subdomains, and a pattern without a dot, such as
+ * "*dood*", matches by site name. Labels left of the site name never count.
  */
-function matchPattern(pattern, url) {
-  if (!pattern || typeof pattern !== "string") return false;
-  const host = urlHostname(url);
-  if (!host) return false;
+function hostMatchesPattern(hostname, pattern) {
+  if (!hostname || !pattern || typeof pattern !== "string") return false;
   const core = pattern.trim().toLowerCase().replace(/^\*+|\*+$/g, "").replace(/^\.+/, "").replace(/\.+$/, "");
   if (!core) return false;
-  if (isDomainOrSubdomain(host, core)) return true;
-  if (!core.includes(".")) {
-    const label = siteLabel(host);
-    return label === core || (core.length >= 3 && label.startsWith(core));
-  }
-  return false;
+  if (isDomainOrSubdomain(hostname, core)) return true;
+  if (core.includes(".")) return false;
+  const label = siteLabel(hostname);
+  return label === core || (core.length >= 3 && label.startsWith(core));
+}
+
+/**
+ * Matches a provider pattern against the host of a URL, as the server's _find_provider in
+ * server/config.py does. Paths and query strings never count.
+ */
+function matchPattern(pattern, url) {
+  return hostMatchesPattern(urlHostname(url), pattern);
 }
 
 /**
@@ -654,6 +668,7 @@ if (typeof globalThis !== "undefined") {
     isDomainOrSubdomain,
     registrableDomain,
     siteLabel,
+    hostMatchesPattern,
     matchPattern,
     detectProvider,
     extractFilename,
@@ -690,6 +705,7 @@ if (typeof module !== "undefined" && module.exports) {
     isDomainOrSubdomain,
     registrableDomain,
     siteLabel,
+    hostMatchesPattern,
     matchPattern,
     detectProvider,
     extractFilename,
