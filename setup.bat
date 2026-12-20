@@ -62,8 +62,8 @@ if errorlevel 1 goto install_failed
 rem ---- Shared steps ----
 :post_install
 if not "%DEV%"=="1" goto done
-echo [*] Installing Playwright Chromium for the test suite...
-".venv\Scripts\python.exe" -m playwright install chromium
+echo [*] Installing Playwright Chromium and Firefox for the test suite...
+".venv\Scripts\python.exe" -m playwright install chromium firefox
 if errorlevel 1 goto playwright_failed
 
 :done
@@ -87,6 +87,6 @@ pause
 exit /b 1
 
 :playwright_failed
-echo [!] Failed to install Playwright Chromium.
+echo [!] Failed to install Playwright Chromium and Firefox.
 pause
 exit /b 1

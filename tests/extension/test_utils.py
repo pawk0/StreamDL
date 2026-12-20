@@ -650,3 +650,132 @@ def test_format_stream_label_marks_embeds(browser_page):
 )
 def test_is_stream_from_embed(browser_page, embed, referer, expected):
     assert browser_page.evaluate("([e, r]) => StreamDLUtils.isStreamFromEmbed(e, r)", [embed, referer]) is expected
+
+
+# --- A site's own download buttons (data-href) ---
+
+KVS_LINK = (
+    "https://www.example.com/get_file/3/6fd27f54bbe80d25959dff623ec43a14/56000/56297/56297_720p.mp4/"
+    "?v-acctoken=wIKGA2&download=true&download_filename=sample-clip_720p.mp4"
+)
+
+
+@pytest.mark.parametrize(
+    ("value", "base", "expected"),
+    [
+        (KVS_LINK, "", KVS_LINK),
+        ("/media/clip.webm", "https://site.example.com/watch/1", "https://site.example.com/media/clip.webm"),
+        (" https://cdn.example.com/hls/master.m3u8?t=1 ", "", "https://cdn.example.com/hls/master.m3u8?t=1"),
+        ("https://cdn.example.com/dash/manifest.mpd", "", "https://cdn.example.com/dash/manifest.mpd"),
+        ("https://site.example.com/videos/clip-mp4/", "", ""),
+        ("https://site.example.com/watch?file=clip.mp4", "", ""),
+        ("https://site.example.com/members/login/", "", ""),
+        ("https://cdn.example.com/hls/seg-1.ts", "", ""),
+        ("https://cdn.example.com/poster.jpg", "", ""),
+        ("javascript:location='/clip.mp4'", "", ""),
+        ("/clip.mp4", "", ""),
+        ("", "https://site.example.com/", ""),
+        (None, "https://site.example.com/", ""),
+    ],
+    ids=[
+        "trailing-slash-file", "relative", "trimmed-hls", "dash", "name-not-file", "file-in-query",
+        "page-link", "segment", "image", "javascript", "relative-without-base", "empty", "missing",
+    ],
+)
+def test_download_link_url_accepts_stream_files_only(browser_page, value, base, expected):
+    assert browser_page.evaluate("([v, b]) => StreamDLUtils.downloadLinkUrl(v, b || undefined)", [value, base]) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("MP4  720p, 73.54 Mb", "MP4 720p, 73.54 Mb"),
+        ("\n   MP4 Preview,\t70.54 Kb  \n", "MP4 Preview, 70.54 Kb"),
+        ("x" * 150, "x" * 100),
+        ("", ""),
+        (None, ""),
+    ],
+    ids=["collapsed-spaces", "trimmed", "capped", "empty", "missing"],
+)
+def test_clean_link_label(browser_page, text, expected):
+    assert browser_page.evaluate("t => StreamDLUtils.cleanLinkLabel(t)", text) == expected
+
+
+@pytest.mark.parametrize(
+    ("label", "url", "expected"),
+    [
+        ("MP4  1080p, 117.00 Mb", "https://e.com/get_file/a/56297_1080p.mp4/", 1080),
+        ("MP4  480p, 46.02 Mb", "https://e.com/get_file/a/56297.mp4/", 480),
+        ("", "https://e.com/get_file/a/56297_720p.mp4/", 720),
+        ("Download", "https://e.com/v/2160p.mp4", 2160),
+        ("MP4 Preview, 70.54 Kb", "https://e.com/get_file/a/56297_preview.mp4/", -1),
+        ("", "https://e.com/v/clip_preview.mp4", -1),
+        ("Download MP4", "https://e.com/v/clip.mp4", 0),
+        ("Episode 1080", "https://e.com/v/mp4p.mp4", 0),
+    ],
+    ids=["label-1080", "label-480", "filename-720", "filename-2160", "preview-label", "preview-filename",
+         "unknown", "no-height"],
+)
+def test_download_link_height(browser_page, label, url, expected):
+    stream = {"url": url, "label": label, "isDownloadLink": True}
+    assert browser_page.evaluate("s => StreamDLUtils.downloadLinkHeight(s)", stream) == expected
+
+
+@pytest.mark.parametrize(
+    ("cookies", "expected"),
+    [
+        (
+            [{"name": "PHPSESSID", "value": "s1", "path": "/"}, {"name": "member_id", "value": "m", "path": "/"}],
+            "PHPSESSID=s1; member_id=m",
+        ),
+        (
+            [{"name": "a", "value": "1", "path": "/"}, {"name": "b", "value": "2", "path": "/get_file/"}],
+            "b=2; a=1",
+        ),
+        ([{"name": "", "value": "bare", "path": "/"}, {"name": "x", "value": "", "path": "/"}], "bare; x="),
+        ([{"name": "", "value": ""}, None, {"name": 1, "value": "v"}], ""),
+        ([], ""),
+        (None, ""),
+    ],
+    ids=["browser-order", "longer-path-first", "nameless-and-empty-value", "invalid-skipped", "none", "missing"],
+)
+def test_format_cookie_header(browser_page, cookies, expected):
+    assert browser_page.evaluate("c => StreamDLUtils.formatCookieHeader(c)", cookies) == expected
+
+
+def test_download_links_lead_display_order_by_quality(browser_page):
+    def link(name, label):
+        return {"url": f"https://e.com/get_file/{name}/", "label": label, "isDownloadLink": True}
+
+    streams = [
+        {"url": "https://voe.sx/e/abc123", "isEmbed": True},
+        {"url": "https://cdn.example.com/hls/master.m3u8", "isMaster": True},
+        link("56297_preview.mp4", "MP4 Preview, 70.54 Kb"),
+        link("56297_720p.mp4", "MP4 720p, 73.54 Mb"),
+        link("56297_1080p.mp4", "MP4 1080p, 117.00 Mb"),
+        link("56297.mp4", "MP4 480p, 46.02 Mb"),
+        link("other.mp4", "Download"),
+    ]
+    ordered = browser_page.evaluate("s => StreamDLUtils.orderStreamsForDisplay(s).map(x => x.url)", streams)
+    assert ordered == [
+        "https://e.com/get_file/56297_1080p.mp4/",
+        "https://e.com/get_file/56297_720p.mp4/",
+        "https://e.com/get_file/56297.mp4/",
+        "https://e.com/get_file/other.mp4/",
+        "https://e.com/get_file/56297_preview.mp4/",
+        "https://cdn.example.com/hls/master.m3u8",
+        "https://voe.sx/e/abc123",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        ("MP4 720p, 73.54 Mb", "[Download] MP4 720p, 73.54 Mb (example.com)"),
+        ("", "[Download] 56297_720p.mp4 (example.com)"),
+    ],
+    ids=["button-text", "no-text"],
+)
+def test_format_stream_label_names_download_links(browser_page, label, expected):
+    stream = {"url": KVS_LINK, "isDownloadLink": True, "isMaster": False, "label": label, "referer": ""}
+    assert browser_page.evaluate("s => StreamDLUtils.formatStreamLabel(s, [])", stream) == expected

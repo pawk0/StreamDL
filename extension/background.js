@@ -73,6 +73,12 @@ function buildStream(url, streamInfo, { referer, title, headers }, existing = {}
   };
 }
 
+// Whether a stored entry is a stream seen on the network or in a player. Embedded player
+// pages and a site's download links are kept apart: streams never merge into or replace them.
+function isCapturedStream(stream) {
+  return !stream.isEmbed && !stream.isDownloadLink;
+}
+
 // refreshUrl: whether this sighting may replace a stored signed URL for the same
 // resource. Only request starts may; delayed responses and DOM discoveries must not.
 function registerStream(tabId, url, { typeHint = "", contentType = "", referer = "", title = "", headers = {}, refreshUrl = true } = {}) {
@@ -84,9 +90,11 @@ function registerStream(tabId, url, { typeHint = "", contentType = "", referer =
   let tabStreams = streamsByTab.get(tabId) || [];
   const baseKey = getStreamKey(url);
 
-  // Check if we already have this exact URL. Embedded players are kept apart: a stream
-  // never merges into or replaces the player page it was found on.
-  const exactIndex = tabStreams.findIndex((s) => !s.isEmbed && s.url === url);
+  // A download link already lists this address.
+  if (tabStreams.some((s) => s.isDownloadLink && s.url === url)) return;
+
+  // Check if we already have this exact URL.
+  const exactIndex = tabStreams.findIndex((s) => isCapturedStream(s) && s.url === url);
   if (exactIndex !== -1) {
     const existing = tabStreams[exactIndex];
     let changed = mergeHeaders(existing, headers);
@@ -99,7 +107,7 @@ function registerStream(tabId, url, { typeHint = "", contentType = "", referer =
   }
 
   // Check if we already have a stream from this exact video directory
-  const existingIndex = tabStreams.findIndex((s) => !s.isEmbed && getStreamKey(s.url) === baseKey);
+  const existingIndex = tabStreams.findIndex((s) => isCapturedStream(s) && getStreamKey(s.url) === baseKey);
 
   let stored;
   if (existingIndex !== -1) {
@@ -154,13 +162,36 @@ function registerEmbed(tabId, url, { referer = "", title = "" } = {}) {
     return;
   }
   const tabStreams = streamsByTab.get(tabId) || [];
-  if (tabStreams.some((s) => s.url === url || (!s.isEmbed && isStreamFromEmbed(url, s.referer)))) return;
+  if (tabStreams.some((s) => s.url === url || (isCapturedStream(s) && isStreamFromEmbed(url, s.referer)))) return;
   tabStreams.push({
     url,
     type: "Embedded Player",
     isEmbed: true,
     isMaster: false,
     filename: extractFilename(url),
+    referer,
+    headers: {},
+    title,
+    timestamp: Date.now(),
+  });
+  storeTabStreams(tabId, tabStreams);
+}
+
+// Lists a file a site's own download button offers (see content.js), named by the button's
+// text. Each link is its own entry, even beside others in the same directory, and replaces
+// a captured stream with the same address. Its cookies are read when it is queued.
+function registerDownloadLink(tabId, url, { referer = "", title = "", label = "" } = {}) {
+  if (tabId < 0 || !downloadLinkUrl(url)) return;
+  const current = streamsByTab.get(tabId) || [];
+  if (current.some((s) => s.isDownloadLink && s.url === url)) return;
+  const tabStreams = current.filter((s) => s.url !== url);
+  tabStreams.push({
+    url,
+    type: "Download Link",
+    isDownloadLink: true,
+    isMaster: false,
+    filename: extractFilename(url),
+    label: cleanLinkLabel(label),
     referer,
     headers: {},
     title,
@@ -271,8 +302,9 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
       const baseKey = getStreamKey(details.url);
       let changed = false;
       for (const s of tabStreams) {
-        // A player page's own requests carry no stream headers.
-        if (s.isEmbed) continue;
+        // A player page's own requests carry no stream headers, and a download link's
+        // cookies are read when it is queued.
+        if (!isCapturedStream(s)) continue;
         if (s.url === details.url || getStreamKey(s.url) === baseKey) {
           if (mergeHeaders(s, captured)) changed = true;
           if (captured["Referer"] && !s.referer) {
@@ -386,11 +418,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     whenReady(() => sendResponse({ success: true }));
     return true;
   } else if (message.action === "SEND_DOWNLOAD") {
-    sendDownloadRequest(message.payload)
+    withDownloadLinkCookies(message.payload, message.tabId)
+      .then(sendDownloadRequest)
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ success: false, error: err.message }));
     return true;
-  } else if (["REGISTER_DOM_MEDIA", "REGISTER_PLAYER_SOURCE", "REGISTER_EMBED"].includes(message.action)) {
+  } else if (
+    ["REGISTER_DOM_MEDIA", "REGISTER_PLAYER_SOURCE", "REGISTER_EMBED", "REGISTER_DOWNLOAD_LINK"].includes(message.action)
+  ) {
     const tabId = sender.tab ? sender.tab.id : null;
     if (!tabId || typeof message.url !== "string") return false;
     const sighting = {
@@ -401,6 +436,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     whenReady(() => {
       if (message.action === "REGISTER_EMBED") {
         registerEmbed(tabId, message.url, sighting);
+      } else if (message.action === "REGISTER_DOWNLOAD_LINK") {
+        registerDownloadLink(tabId, message.url, {
+          ...sighting,
+          label: typeof message.label === "string" ? message.label : "",
+        });
       } else if (message.action === "REGISTER_PLAYER_SOURCE") {
         // A player's configured source counts only if its URL or declared type names a
         // stream, since configs also hold page links and API URLs.
@@ -415,6 +455,41 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     });
   }
 });
+
+// The Cookie header the tab's browser sends to `url`: from the tab's own cookie store, so
+// private windows and Firefox containers send their own. "" when none can be read.
+async function tabCookieHeader(url, tabId) {
+  if (typeof chrome === "undefined" || !chrome.cookies) return "";
+  try {
+    const stores = await chrome.cookies.getAllCookieStores();
+    const store = (stores || []).find((s) => Array.isArray(s.tabIds) && s.tabIds.includes(tabId));
+    const cookies = await chrome.cookies.getAll(store ? { url, storeId: store.id } : { url });
+    return formatCookieHeader(cookies);
+  } catch (e) {
+    // e.g. Firefox with first-party isolation, which needs a firstPartyDomain.
+    console.error("Failed to read cookies for a download link:", e);
+    return "";
+  }
+}
+
+// A download link's file is served only to the signed-in browser, which sends its cookies
+// with the request even though the page never fetched it. The popup's payload for a link
+// listed on `tabId` gets the cookies the browser would send, read now so they are current.
+// Only for a link to the host of the page it was found on: a page cannot get another
+// host's cookies read by listing its address. Hosts are compared whole, not by site, since
+// shared hosting such as user1.github.io and user2.github.io puts strangers on one domain.
+async function withDownloadLinkCookies(payload, tabId) {
+  if (!payload || !Number.isInteger(tabId)) return payload;
+  await streamsReady;
+  const link = (streamsByTab.get(tabId) || []).find((s) => s.isDownloadLink && s.url === payload.url);
+  if (!link || !urlHostname(link.url) || urlHostname(link.url) !== urlHostname(link.referer)) return payload;
+  const cookie = await tabCookieHeader(payload.url, tabId);
+  if (!cookie) return payload;
+  const headers = Object.fromEntries(
+    Object.entries(payload.headers || {}).filter(([name]) => name.toLowerCase() !== "cookie")
+  );
+  return { ...payload, headers: { ...headers, Cookie: cookie } };
+}
 
 // Send download command to the local StreamDL server. The popup and the context menu both
 // come through here, so this is the one place request headers are filled in.

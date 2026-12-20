@@ -2,7 +2,7 @@
 
 ## Tooling (uv, project venv)
 
-- Setup: `uv sync --locked` (or `.\setup.bat --dev` on Windows), then `uv run playwright install chromium`.
+- Setup: `uv sync --locked` (or `.\setup.bat --dev` on Windows), then `uv run playwright install chromium firefox`.
 - Lint: `uv run ruff check <path>`
 - Types: `uv run pyrefly check`
 - Tests: `uv run pytest` (parallel via pytest-xdist; add `-n 0` to run serially, e.g. for `pdb` or `-s`)

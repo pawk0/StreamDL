@@ -185,9 +185,12 @@ document.addEventListener("DOMContentLoaded", async () => {
       currentStreamUrl = stream.url;
       streamTypeBadge.textContent = stream.isMaster ? "⭐ Master Playlist" : stream.type;
       // An embed's page name alone ("abc123") says little; show where the player is from.
-      streamFilename.textContent = stream.isEmbed
-        ? `${urlHostname(stream.url)}/${extractFilename(stream.url)}`
-        : extractFilename(stream.url);
+      // A download link is named by its button ("MP4 720p, 73.54 Mb").
+      if (stream.isEmbed) {
+        streamFilename.textContent = `${urlHostname(stream.url)}/${extractFilename(stream.url)}`;
+      } else {
+        streamFilename.textContent = (stream.isDownloadLink && stream.label) || extractFilename(stream.url);
+      }
       const provider = detectProvider(stream.url, stream.referer, configuredProviders);
       if (provider && streamProviderBadge) {
         streamProviderBadge.textContent = provider;
@@ -235,7 +238,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   // Queues a download through the background worker, which fills in Referer, Origin and
-  // User-Agent. The active tab's URL goes along as page_url for the dashboard.
+  // User-Agent, and a download link's cookies from the active tab. The active tab's URL
+  // goes along as page_url for the dashboard.
   // Resolves once the outcome is shown.
   async function queueDownload({ url, referer, headers, sizeHint }) {
     try {
@@ -255,7 +259,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         size_hint: sizeHint,
       };
       const res = await new Promise((resolve) => {
-        chrome.runtime.sendMessage({ action: "SEND_DOWNLOAD", payload }, resolve);
+        chrome.runtime.sendMessage({ action: "SEND_DOWNLOAD", payload, tabId: activeTab ? activeTab.id : undefined }, resolve);
       });
       if (res && res.success) {
         showBanner(`Queued: ${res.task.title || "Video"} (${res.task.status})`, "success");

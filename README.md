@@ -40,6 +40,7 @@ A modern, robust personal media archiving solution that captures video streams d
 
 - **Smart Stream Sniffing**: Automatically captures HLS (`.m3u8`), DASH (`.mpd`), and direct video files (`.mp4`, `.webm`) playing on any website.
 - **Detection Before Play**: Embedded player frames (such as `<iframe src="https://host/e/abc123" allowfullscreen>`, including lazy-loaded `data-src` frames) are listed as soon as the page loads, so the player page can be sent to yt-dlp without pressing play. Sources a player is set up with through JW Player, video.js, flowplayer or Clappr are captured from the setup call, before the player requests them. Once a stream from an embedded player is captured, it replaces that player's page in the list. A configured source is listed only if its URL or declared type names a stream (HLS, DASH, MP4 or WebM). Right-clicking inside an embedded player sends that player's page. Capturing player setup needs Chrome 111+ or Firefox 128+; older browsers still get embed listing.
+- **Site Download Buttons**: Download buttons a site keeps its file address in, such as `<span class="download-link" data-href="https://site/get_file/.../clip_720p.mp4/?download=true">MP4 720p, 73.54 Mb</span>`, are listed as soon as the page loads, named by the button's text. Only addresses of stream files (`.mp4`, `.webm`, `.m3u8`, `.mpd`) count, so other `data-href` elements are passed over. These links come first in the popup, highest quality first and previews last. Files like these are often served only to the signed-in browser, so when you queue one that points at the same host as the page (`www.example.com` and `www.example.com`, not `cdn.example.com`), the browser's current cookies for that address are read from the tab's own cookie store (private windows and Firefox containers keep their own) and sent along, exactly as the browser would send them. Firefox with first-party isolation (`privacy.firstparty.isolate`) does not hand them over; there the link is queued without cookies.
 - **Master Playlist Prioritization**: Intelligently pinpoints master playlists (`master.m3u8`, `playlist.m3u8`) so `yt-dlp` receives the full adaptive manifest and selects the highest resolution/bitrate available.
 - **Concurrent Downloads with Queuing**: Configure how many downloads run in parallel (default: 3). Additional items enter the queue and start automatically as slots free up.
 - **Pause and Resume**: Pause queued or running tasks from the dashboard. Paused downloads keep their partial files and release their slot once the worker stops. Resume returns the task to the end of the queue, so it waits for a free global and provider slot like any queued task. Sources without resume support restart the download. Pausing waits for the next download/postprocessing checkpoint, and a resume requested during that wait re-queues the task as soon as the old worker exits. **Start now** on a queued task starts it immediately, bypassing global and provider concurrency limits; it may temporarily exceed those limits. Paused tasks remain in the Active tab and can still be cancelled.
@@ -78,7 +79,7 @@ We provide automated 1-click Windows batch scripts:
    *This automatically creates the `.venv` virtual environment and installs `fastapi`, `uvicorn`, `pydantic`, `jinja2`, `yt-dlp`, and `pycryptodomex`.*
    When `uv` is on `PATH`, setup installs the exact versions pinned in `uv.lock` (`uv sync --locked`). Without uv, it falls back to `python -m venv` and `pip install -r requirements.txt`. Either way, `yt-dlp` is then upgraded to its newest release, because sites change often; re-run `setup.bat` to pick up a new yt-dlp.
 
-   To also install the test, lint and type-check tools (pytest, httpx2, Playwright with Chromium, ruff, pyrefly), run `.\setup.bat --dev`.
+   To also install the test, lint and type-check tools (pytest, httpx2, Playwright with Chromium and Firefox, ruff, pyrefly), run `.\setup.bat --dev`.
 
 2. **Start the Local Server**:
    Double-click `run_server.bat` or run:
@@ -152,7 +153,7 @@ StreamDL supports **Google Chrome, Microsoft Edge, Brave, Opera**, and **Mozilla
 
 ### Method 1: Using the Browser Extension (Recommended)
 1. Navigate to any website containing video (e.g. streaming site, video player, news article).
-2. Play or start buffering the video.
+2. Play or start buffering the video. Embedded players and a site's own download buttons are listed without playing.
 3. Click the **StreamDL** extension icon in your browser toolbar.
    - The popup displays the detected stream (highlighting master playlists with a ⭐ badge).
    - Choose your preferred **Quality** (Default: *Best Quality*) and **Format** (*MP4*).
@@ -226,7 +227,7 @@ StreamDL/
 ├── extension/                  # Cross-Browser WebExtension (Chrome, Edge, Firefox, Brave)
 │   ├── manifest.json           # Manifest V3 configuration (dual Chromium + Firefox MV3)
 │   ├── background.js           # Network request sniffer & queue client
-│   ├── content.js              # DOM media & embedded player scanner
+│   ├── content.js              # DOM media, embedded player & download button scanner
 │   ├── page_hooks.js           # Player setup hooks (runs in the page's own world)
 │   ├── utils.js                # Shared stream analysis, header derivation & storage utils
 │   ├── icons/                  # 16px, 48px, 128px icons
@@ -240,7 +241,8 @@ StreamDL/
     ├── fixtures.py             # Shared mock data & test helpers
     ├── extension/              # Browser extension test suite
     │   ├── test_manifest.py    # Manifest V3 & cross-browser compatibility tests
-    │   └── test_utils.py       # Extension JS utility & stream analysis tests (Playwright)
+    │   ├── test_utils.py       # Extension JS utility & stream analysis tests (Playwright)
+    │   └── test_real_extension.py # The unpacked extension in real Chromium and Firefox
     └── server/                 # Local server unit & integration tests
         ├── test_server.py      # REST API endpoint tests
         ├── test_concurrency.py # Concurrency limit & queue dispatcher tests
@@ -259,7 +261,7 @@ StreamDL/
 
 StreamDL includes a comprehensive test suite covering the local FastAPI server, concurrency dispatcher, cancellation cleanup, and the browser extension.
 
-Install the development tooling first with `.\setup.bat --dev` (or `uv sync --locked` followed by `uv run playwright install chromium`), then run the test suite using pytest. The same `uv run` commands work on Windows, macOS and Linux:
+Install the development tooling first with `.\setup.bat --dev` (or `uv sync --locked` followed by `uv run playwright install chromium firefox`), then run the test suite using pytest. The same `uv run` commands work on Windows, macOS and Linux. `tests/extension/test_real_extension.py` loads the unpacked extension into real Chromium and Firefox; where Playwright's Firefox is not installed, its Firefox half is skipped:
 
 ```powershell
 # Run all fast unit and integration tests (900+ tests)
@@ -300,7 +302,7 @@ StreamDL is built with a strict **local-first, privacy-by-design** philosophy:
 - **100% Local Execution**: All stream sniffing, format analysis, and video downloads occur entirely on your machine.
 - **Zero Telemetry**: No analytics, tracking beacons, error reports, or telemetry data are collected or sent to any remote server.
 - **Direct Connection Only**: The browser extension communicates strictly with your local Python server at `http://localhost:7921`. Stream downloads are fetched directly by `yt-dlp` from the media provider's CDN—no intermediary proxy or cloud relay is ever used.
-- **Minimal Permissions**: Extension permissions (`webRequest`, `storage`, `activeTab`, `tabs`, `contextMenus`) are used exclusively for core functionality on your local computer.
+- **Minimal Permissions**: Extension permissions (`webRequest`, `storage`, `activeTab`, `tabs`, `contextMenus`, `cookies`) are used exclusively for core functionality on your local computer. Cookies are read only for a site download link you queue, and go only to your local server.
 
 For complete details, see the full [Privacy Policy](PRIVACY.md).
 

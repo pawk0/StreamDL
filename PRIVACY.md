@@ -1,6 +1,6 @@
 # Privacy Policy for StreamDL
 
-**Last updated: September 2026**
+**Last updated: December 2026**
 
 StreamDL is an open-source personal media archiving tool comprising a browser companion extension and a local Python server. We believe your personal browsing habits, media choices, and network traffic should remain completely private.
 
@@ -25,6 +25,7 @@ The StreamDL browser companion extension requests only the minimum necessary per
 | `storage` | Stores your local extension preferences (e.g., custom local server port, cached provider definitions). Data is stored exclusively in `chrome.storage.local` on your device. |
 | `activeTab` & `tabs` | Reads the title and URL of the active tab when you click the extension popup to display stream context and let you queue downloads with one click. |
 | `contextMenus` | Provides the convenient right-click context menu option ("Download with yt-dlp") to queue a video link directly to your local server. |
+| `cookies` | When you queue a file from a site's own download button, reads the cookies your browser would send to that file's address (for example a sign-in session), so your local server can download a file the site serves only to signed-in visitors. Cookies are read only at that moment, only for that address, only when it is on the same host as the page the button is on (so neighbours on shared hosting such as `*.github.io` never get each other's cookies read), and are sent only to your local server. |
 | `host_permissions` (`<all_urls>`, `localhost`) | Required to monitor media network requests across arbitrary websites and send download commands to your local server (`http://localhost:7921/*` and `http://127.0.0.1:7921/*`). |
 
 ---
