@@ -234,3 +234,31 @@ def test_audio_extraction_tracks_converted_file_before_it_exists(task, tmp_path)
     })
 
     assert task.tracked_files == {source, str(tmp_path / "song.mp3")}
+
+
+def test_post_processing_starts_with_the_first_postprocessor_and_ends_on_new_downloads(task):
+    reports = StatusLog()
+    tracker = ProgressTracker(task, reports)
+
+    # The video stream finishing is not the end: a separate audio stream may follow.
+    tracker.on_progress({"status": "finished", "filename": "video.f1.mp4"})
+    assert not task.post_processing
+
+    tracker.on_postprocess({"status": "started", "postprocessor": "Merger", "info_dict": {}})
+    tracker.on_postprocess({"status": "finished", "postprocessor": "Merger", "info_dict": {}})
+    tracker.on_postprocess({"status": "started", "postprocessor": "MoveFiles", "info_dict": {}})
+    assert task.post_processing
+    # Reported once, when post-processing begins.
+    assert reports.reports == ["processing", "processing"]
+
+    # A later download (e.g. a playlist's next entry) contacts the provider again.
+    tracker.on_progress(downloading(10, 100))
+    assert not task.post_processing
+    assert reports.reports[-1] == "downloading"
+
+
+def test_post_processing_stops_when_its_report_is_overruled(task):
+    tracker = ProgressTracker(task, lambda _task, _status, _error: False)
+
+    with pytest.raises(DownloadCancelledError):
+        tracker.on_postprocess({"status": "started", "info_dict": {}})

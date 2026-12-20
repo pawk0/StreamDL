@@ -445,20 +445,31 @@ class ProgressTracker:
         # reuses the info from before the run, so the final path comes from extract_info.
         info = d.get("info_dict") or {}
         fn = info.get("filepath")
-        if isinstance(fn, str):
-            with self._lock:
-                self._task.track(fn)
+        task = self._task
+        with self._lock:
+            if isinstance(fn, str):
+                task.track(fn)
                 if d.get("status") == "started" and d.get("postprocessor") == "ExtractAudio":
                     # ffmpeg writes the converted file in place and leaves it half-written if it
                     # fails, so track it before it exists for cleanup to find.
                     converted = replace_extension(fn, AUDIO_CODEC, info.get("ext"))
-                    self._task.track(converted)
+                    task.track(converted)
 
-        raise_if_interrupted(self._task)
+            raise_if_interrupted(task)
+            # Post-processors run once every stream is downloaded. The progress hook's
+            # "finished" call cannot tell this: it comes once per stream, so a separate
+            # audio stream may still follow it.
+            if d.get("status") == "started" and not task.post_processing:
+                task.post_processing = True
+                # Already "processing"; the report lets the manager hand the provider slot on.
+                if not self._report_status(task, "processing", None):
+                    raise DownloadCancelledError("Download cancelled by user.")
 
     def _apply_progress(self, d: Mapping[str, Any], stream_key: str | None) -> None:
         """Copy one "downloading" call onto the task. The caller holds the lock."""
         task = self._task
+        # A playlist's next entry, for one, downloads again after post-processing.
+        task.post_processing = False
         self._report_status(task, "downloading", None)
         downloaded = d.get("downloaded_bytes") or 0
         total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
@@ -691,6 +702,8 @@ class _DownloadJob:
             "Task %s effective headers: %s; TLS mode=%s; fragment threads=%s",
             task.id, summarize_headers(opts["http_headers"]), self.tls_mode, opts["concurrent_fragment_downloads"],
         )
+        # A run repeated after a failure extracts and downloads again.
+        task.post_processing = False
         with open_ydl(opts, self.url, self.headers) as ydl:
             self._prepare(ydl)
             raise_if_interrupted(task)

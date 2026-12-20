@@ -3,18 +3,24 @@ import time
 import pytest
 
 from server.config import save_settings
+from server.engine import ProgressTracker
 from server.task import DownloadTask
 from tests.waiting import run_dispatch_pass, wait_until
 
 
 class FakeEngine:
-    """Stands in for the download engine: idles until cancelled, paused or told to finish."""
+    """Stands in for the download engine: idles until cancelled, paused or told to finish.
+
+    Each task gets the real ProgressTracker, so tests can feed it yt-dlp's hook calls.
+    """
 
     def __init__(self):
         self.started: list[str] = []
         self.finish: set[str] = set()
+        self.trackers: dict[str, ProgressTracker] = {}
 
     def __call__(self, task: DownloadTask, report_status, claim_name=None):
+        self.trackers[task.id] = ProgressTracker(task, report_status)
         self.started.append(task.id)
         report_status(task, "downloading", None)
         while not task.cancel_requested and not task.pause_requested and task.id not in self.finish:
@@ -26,6 +32,16 @@ class FakeEngine:
         """Finish ``task`` and wait until its worker has released the slot."""
         self.finish.add(task.id)
         wait_until(lambda: task.id not in manager._active_threads, message=f"{task.id} did not release its slot")
+
+    def post_process(self, task: DownloadTask):
+        """Start yt-dlp's post-processing (e.g. merging video and audio) for ``task``."""
+        self.trackers[task.id].on_postprocess({"status": "started", "postprocessor": "Merger", "info_dict": {}})
+
+    def download_again(self, task: DownloadTask):
+        """Report new download progress for ``task``, as a playlist's next entry would."""
+        self.trackers[task.id].on_progress({
+            "status": "downloading", "filename": f"{task.id}.mp4", "downloaded_bytes": 1, "total_bytes": 10,
+        })
 
 
 @pytest.fixture
@@ -73,6 +89,53 @@ def test_queue_and_concurrency_limit(manager, engine):
 
     for t in [t1, t2, t3, t4]:
         manager.cancel_task(t.id)
+
+
+def test_post_processing_hands_provider_slot_to_next_task(manager, engine):
+    save_settings({"max_concurrent": 3, "max_concurrent_per_provider": 1})
+
+    t1 = manager.add_task("https://example.com/1")
+    t2 = manager.add_task("https://example.com/2")
+    t3 = manager.add_task("https://example.com/3")
+
+    wait_until(lambda: len(engine.started) == 1)
+    run_dispatch_pass(manager)
+    assert status(manager, t2) == "queued"
+
+    # The provider is no longer contacted, so its next download starts at once.
+    engine.post_process(t1)
+    wait_until(lambda: len(engine.started) == 2)
+    assert engine.started == [t1.id, t2.id]
+    assert status(manager, t1) == "processing"
+    assert status(manager, t2) == "downloading"
+
+    # t1 downloads again and counts against the provider once more: t2 finishing frees nothing.
+    engine.download_again(t1)
+    engine.complete(manager, t2)
+    run_dispatch_pass(manager)
+    assert status(manager, t1) == "downloading"
+    assert status(manager, t3) == "queued"
+
+    for t in [t1, t2, t3]:
+        manager.cancel_task(t.id)
+
+
+def test_post_processing_keeps_its_global_slot(manager, engine):
+    save_settings({"max_concurrent": 1, "max_concurrent_per_provider": 1})
+
+    t1 = manager.add_task("https://example.com/1")
+    t2 = manager.add_task("https://other.example.org/2")
+
+    wait_until(lambda: len(engine.started) == 1)
+    engine.post_process(t1)
+    run_dispatch_pass(manager)
+
+    assert engine.started == [t1.id]
+    assert status(manager, t2) == "queued"
+
+    engine.complete(manager, t1)
+    wait_until(lambda: len(engine.started) == 2)
+    manager.cancel_task(t2.id)
 
 
 def test_per_provider_concurrency_independent(manager, engine):

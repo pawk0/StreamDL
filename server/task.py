@@ -141,6 +141,11 @@ class DownloadTask:
         # Fragment requests the running download has in flight, as measured from yt-dlp's
         # progress calls; None when it downloads no fragments (see ProgressTracker).
         self.active_fragments: int | None = None
+        # True while yt-dlp post-processes downloaded streams (merge, HLS remux, audio
+        # extraction) and sends the provider no requests; the dispatcher then stops
+        # counting the task against its provider's limit. Set by the worker, cleared
+        # whenever it downloads again or starts a new run.
+        self.post_processing = False
         # HLS, DASH or a direct file: guessed from the URL, then taken from the format(s)
         # yt-dlp selects (see server/streams.py). None while unknown. Display only.
         self.stream_type: StreamType | None = stream_type_from_url(url)
