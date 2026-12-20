@@ -209,6 +209,7 @@ StreamDL/
 │   ├── task.py                 # DownloadTask model & progress state
 │   ├── cleanup.py              # Windows handle release & temp file cleanup
 │   ├── diskspace.py            # Free-space probing, size estimates & admission checks
+│   ├── queue_view.py           # Queue counters & snapshot for /api/status, /api/queue & events
 │   ├── resolvers.py            # Video host resolvers (e.g. Doodstream)
 │   ├── utils.py                # Pure formatting & filename sanitation utils
 │   ├── version.py              # App version, read from pyproject.toml
