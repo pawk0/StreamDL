@@ -204,6 +204,44 @@ def test_save_skips_invalid_direct_values(isolated_env, patch):
     assert after[key] == before[key]
 
 
+
+def test_save_keeps_current_values_for_invalid_patch(isolated_env):
+    """An invalid value in an update keeps the current setting, not the default."""
+    current = save_settings({
+        "max_concurrent": 5,
+        "default_quality": "720p",
+        "tls_mode": "strict",
+        "concurrent_fragment_downloads": 6,
+        "min_free_space_mb": 2048,
+    })
+    after = save_settings({
+        "max_concurrent": "many",
+        "default_quality": "4k",
+        "tls_mode": "bogus",
+        "concurrent_fragment_downloads": "fast",
+        "min_free_space_mb": None,
+        "download_dir": 42,
+        "providers": "example.com",
+    })
+    assert after == current
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        ({"tls_verify": False}, "permissive"),
+        ({"check_certificate": False}, "permissive"),
+        ({"tls_verify": True}, "auto"),
+        ({"tls_verify": None}, "auto"),
+        ({"tls_verify": 0}, "auto"),
+        ({"tls_mode": "strict", "tls_verify": False}, "strict"),
+        ({"tls_mode": " Strict "}, "strict"),
+    ],
+)
+def test_load_reads_tls_mode_and_legacy_booleans(isolated_env, stored, expected):
+    write_settings(isolated_env, with_download_dir(isolated_env, **stored))
+    assert load_settings()["tls_mode"] == expected
+
 def test_settings_endpoint_survives_hand_edited_file(client, isolated_env):
     write_settings(
         isolated_env,

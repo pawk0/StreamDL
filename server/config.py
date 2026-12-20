@@ -73,13 +73,18 @@ class SettingsSaveError(OSError):
     """settings.json could not be written; the previous settings stay in effect."""
 
 
-def clear_settings_cache() -> None:
-    """Clears in-memory settings cache, forcing the next load_settings() to read from disk."""
+def _set_cache(settings: Settings | None, path: Path | None, mtime: float | None) -> None:
+    """Cache a private copy of `settings` as the contents of `path` at modification time `mtime`."""
     global _cached_settings, _cached_path, _cached_mtime
     with _settings_lock:
-        _cached_settings = None
-        _cached_path = None
-        _cached_mtime = None
+        _cached_settings = copy.deepcopy(settings)
+        _cached_path = path
+        _cached_mtime = mtime
+
+
+def clear_settings_cache() -> None:
+    """Clears in-memory settings cache, forcing the next load_settings() to read from disk."""
+    _set_cache(None, None, None)
 
 
 def get_settings_file() -> Path:
@@ -189,9 +194,9 @@ MAX_CONCURRENT_FRAGMENTS = 16
 DEFAULT_CONCURRENT_FRAGMENTS = 1
 
 
-def clamp_concurrent_fragments(value: object) -> int:
-    """Coerce a stored value to a fragment thread count, falling back to the default."""
-    return _clamp_int(value, MIN_CONCURRENT_FRAGMENTS, MAX_CONCURRENT_FRAGMENTS, DEFAULT_CONCURRENT_FRAGMENTS)
+def clamp_concurrent_fragments(value: object, default: int = DEFAULT_CONCURRENT_FRAGMENTS) -> int:
+    """Coerce a stored value to a fragment thread count, falling back to `default`."""
+    return _clamp_int(value, MIN_CONCURRENT_FRAGMENTS, MAX_CONCURRENT_FRAGMENTS, default)
 
 
 # Free space (MB) every download must leave in the download folder; 0 disables the reserve
@@ -201,9 +206,9 @@ MAX_FREE_SPACE_MB = 1024 * 1024
 DEFAULT_MIN_FREE_SPACE_MB = 500
 
 
-def clamp_min_free_space_mb(value: object) -> int:
-    """Coerce a stored free-space reserve to whole megabytes, falling back to the default."""
-    return _clamp_int(value, MIN_FREE_SPACE_MB, MAX_FREE_SPACE_MB, DEFAULT_MIN_FREE_SPACE_MB)
+def clamp_min_free_space_mb(value: object, default: int = DEFAULT_MIN_FREE_SPACE_MB) -> int:
+    """Coerce a stored free-space reserve to whole megabytes, falling back to `default`."""
+    return _clamp_int(value, MIN_FREE_SPACE_MB, MAX_FREE_SPACE_MB, default)
 
 
 def min_free_space_bytes(settings: Settings) -> int:
@@ -260,16 +265,31 @@ def normalize_providers(providers: list[Any]) -> list[ProviderConfig]:
 
 
 # Provider lookups read only the keys they need, so they also take a partial settings mapping.
+def _configured_providers(settings: Mapping[str, Any]) -> list[Any]:
+    """The settings' provider list; the built-in providers when it is missing or not a list."""
+    providers = settings.get("providers")
+    if not isinstance(providers, list):
+        return DEFAULT_PROVIDERS
+    return providers
+
+
+def _provider_by_id(settings: Mapping[str, Any], provider_id: str | None) -> Mapping[str, Any] | None:
+    """The configured provider with this id, or None for unconfigured hosts and a missing id."""
+    if not provider_id:
+        return None
+    return next(
+        (p for p in _configured_providers(settings) if isinstance(p, dict) and p.get("id") == provider_id),
+        None,
+    )
+
+
 def resolve_fragment_limit(settings: Mapping[str, Any], provider_id: str | None) -> int:
     """Parallel fragment requests for a provider: its `max_fragments`, else the global setting."""
-    providers = settings.get("providers")
-    if provider_id and isinstance(providers, list):
-        for p in providers:
-            if isinstance(p, dict) and p.get("id") == provider_id:
-                override = clamp_provider_fragments(p.get("max_fragments"))
-                if override is not None:
-                    return override
-                break
+    provider = _provider_by_id(settings, provider_id)
+    if provider is not None:
+        override = clamp_provider_fragments(provider.get("max_fragments"))
+        if override is not None:
+            return override
     return clamp_concurrent_fragments(settings.get("concurrent_fragment_downloads"))
 
 
@@ -291,43 +311,67 @@ def _choice[T: str](value: object, choices: tuple[T, ...], default: T) -> T:
     return next((choice for choice in choices if choice == value), default)
 
 
-def _settings_from_stored(stored: Mapping[str, Any]) -> Settings:
-    """Settings from a parsed settings.json, repairing values the API would have rejected.
+def _legacy_tls_mode(stored: Mapping[str, Any]) -> TlsMode | None:
+    """The tls_mode an older boolean (tls_verify, or the check_certificate alias) stands for.
 
-    settings.json can be edited by hand, so a bad value falls back to its default instead of
-    crashing the dispatcher or the settings endpoints. Keys Settings does not define (such
-    as the obsolete "port" and "allowed_origins") are dropped, so the next save removes them.
+    Only a real boolean counts: a malformed value such as null must not turn certificate
+    checks off.
+    """
+    for key in ("tls_verify", "check_certificate"):
+        value = stored.get(key)
+        if isinstance(value, bool):
+            return "auto" if value else "permissive"
+    return None
+
+
+def _settings_from_stored(stored: Mapping[str, Any], fallback: Settings = DEFAULT_SETTINGS) -> Settings:
+    """Settings from a parsed settings.json or a settings update, repairing values the API rejects.
+
+    Every missing or invalid value keeps its `fallback` value: the defaults for a settings.json,
+    which can be edited by hand, so a bad value cannot crash the dispatcher or the settings
+    endpoints; the current settings for an update. Keys Settings does not define (such as the
+    obsolete "port" and "allowed_origins") are dropped, so the next save removes them.
     """
     download_dir = stored.get("download_dir")
-    if not isinstance(download_dir, str) or not download_dir.strip():
-        download_dir = DEFAULT_DOWNLOAD_DIR
-    download_dir = effective_download_dir(download_dir)
+    if isinstance(download_dir, str) and download_dir.strip():
+        download_dir = effective_download_dir(download_dir)
+    else:
+        download_dir = fallback["download_dir"]
 
-    providers = stored.get("providers", DEFAULT_PROVIDERS)
-    # A missing or malformed list gets the defaults; an explicitly empty list stays empty.
+    # A missing or malformed list keeps the fallback; an explicitly empty list clears every provider.
+    providers = stored.get("providers")
     if not isinstance(providers, list):
-        providers = DEFAULT_PROVIDERS
+        providers = fallback["providers"]
 
-    # Older versions stored a tls_verify boolean instead of tls_mode.
-    legacy_tls_mode = "permissive" if stored.get("tls_verify") is False else "auto"
+    tls_mode = stored.get("tls_mode")
+    if isinstance(tls_mode, str):
+        tls_mode = tls_mode.strip().lower()
 
     return {
         "download_dir": download_dir,
-        "max_concurrent": clamp_concurrency(stored.get("max_concurrent"), DEFAULT_MAX_CONCURRENT),
+        "max_concurrent": clamp_concurrency(stored.get("max_concurrent"), fallback["max_concurrent"]),
         "max_concurrent_per_provider": clamp_concurrency(
-            stored.get("max_concurrent_per_provider"), DEFAULT_MAX_CONCURRENT_PER_PROVIDER
+            stored.get("max_concurrent_per_provider"), fallback["max_concurrent_per_provider"]
         ),
         "providers": normalize_providers(providers),
-        "default_quality": _choice(stored.get("default_quality"), VALID_QUALITIES, DEFAULT_SETTINGS["default_quality"]),
-        "default_format": _choice(stored.get("default_format"), VALID_FORMATS, DEFAULT_SETTINGS["default_format"]),
-        "tls_mode": _choice(stored.get("tls_mode"), VALID_TLS_MODES, legacy_tls_mode),
-        "concurrent_fragment_downloads": clamp_concurrent_fragments(stored.get("concurrent_fragment_downloads")),
-        "min_free_space_mb": clamp_min_free_space_mb(stored.get("min_free_space_mb")),
+        "default_quality": _choice(stored.get("default_quality"), VALID_QUALITIES, fallback["default_quality"]),
+        "default_format": _choice(stored.get("default_format"), VALID_FORMATS, fallback["default_format"]),
+        "tls_mode": _choice(tls_mode, VALID_TLS_MODES, _legacy_tls_mode(stored) or fallback["tls_mode"]),
+        "concurrent_fragment_downloads": clamp_concurrent_fragments(
+            stored.get("concurrent_fragment_downloads"), fallback["concurrent_fragment_downloads"]
+        ),
+        "min_free_space_mb": clamp_min_free_space_mb(stored.get("min_free_space_mb"), fallback["min_free_space_mb"]),
     }
 
 
+def _ensure_download_dir(download_dir: str) -> None:
+    try:
+        Path(download_dir).mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        logger.warning("Could not create download directory %s: %s", download_dir, e)
+
+
 def load_settings(force_reload: bool = False) -> Settings:
-    global _cached_settings, _cached_path, _cached_mtime
     with _settings_lock:
         settings_file = get_settings_file()
 
@@ -360,66 +404,16 @@ def load_settings(force_reload: bool = False) -> Settings:
                 logger.exception("Error loading settings")
 
         settings = _settings_from_stored(stored)
-
-        # Ensure download directory exists
-        download_dir = settings["download_dir"]
-        try:
-            Path(download_dir).mkdir(parents=True, exist_ok=True)
-        except OSError as e:
-            logger.warning("Could not create download directory %s: %s", download_dir, e)
-
-        _cached_settings = copy.deepcopy(settings)
-        _cached_path = settings_file
-        _cached_mtime = file_mtime
-
+        _ensure_download_dir(settings["download_dir"])
+        _set_cache(settings, settings_file, file_mtime)
         return copy.deepcopy(settings)
 
 
 def save_settings(new_settings: Mapping[str, Any]) -> Settings:
     """Apply a partial update and write it; invalid values keep the current setting."""
-    global _cached_settings, _cached_path, _cached_mtime
     with _settings_lock:
-        settings = load_settings()
-        if "download_dir" in new_settings:
-            folder = str(new_settings["download_dir"]).strip()
-            if folder:
-                folder = effective_download_dir(folder)
-                try:
-                    Path(folder).mkdir(parents=True, exist_ok=True)
-                except OSError as e:
-                    logger.warning("Could not create download directory %s: %s", folder, e)
-                settings["download_dir"] = folder
-        if _coerce_int(new_settings.get("max_concurrent")) is not None:
-            settings["max_concurrent"] = clamp_concurrency(new_settings["max_concurrent"], MIN_CONCURRENT)
-        if _coerce_int(new_settings.get("max_concurrent_per_provider")) is not None:
-            settings["max_concurrent_per_provider"] = clamp_concurrency(
-                new_settings["max_concurrent_per_provider"], MIN_CONCURRENT
-            )
-        settings["default_quality"] = _choice(
-            new_settings.get("default_quality"), VALID_QUALITIES, settings["default_quality"]
-        )
-        settings["default_format"] = _choice(
-            new_settings.get("default_format"), VALID_FORMATS, settings["default_format"]
-        )
-
-        if "tls_mode" in new_settings:
-            settings["tls_mode"] = _choice(str(new_settings["tls_mode"]).strip().lower(), VALID_TLS_MODES, "auto")
-        elif "tls_verify" in new_settings:
-            settings["tls_mode"] = "auto" if bool(new_settings["tls_verify"]) else "permissive"
-        elif "check_certificate" in new_settings:
-            settings["tls_mode"] = "auto" if bool(new_settings["check_certificate"]) else "permissive"
-
-        if "concurrent_fragment_downloads" in new_settings:
-            settings["concurrent_fragment_downloads"] = clamp_concurrent_fragments(
-                new_settings["concurrent_fragment_downloads"]
-            )
-
-        if "min_free_space_mb" in new_settings:
-            settings["min_free_space_mb"] = clamp_min_free_space_mb(new_settings["min_free_space_mb"])
-
-        # An empty list clears every provider.
-        if isinstance(new_settings.get("providers"), list):
-            settings["providers"] = normalize_providers(new_settings["providers"])
+        settings = _settings_from_stored(new_settings, fallback=load_settings())
+        _ensure_download_dir(settings["download_dir"])
 
         settings_file = get_settings_file()
         temp_file = settings_file.parent / f".{settings_file.name}.{os.getpid()}_{threading.get_ident()}.tmp"
@@ -444,10 +438,7 @@ def save_settings(new_settings: Mapping[str, Any]) -> Settings:
             # The file was written; a None mtime only forces the next load to re-read it.
             new_mtime = None
 
-        _cached_settings = copy.deepcopy(settings)
-        _cached_path = settings_file
-        _cached_mtime = new_mtime
-
+        _set_cache(settings, settings_file, new_mtime)
         return copy.deepcopy(settings)
 
 
@@ -464,13 +455,6 @@ def _candidate_hosts(*urls: str | None) -> list[str]:
         except (ValueError, AttributeError):
             pass
     return hosts
-
-
-def _configured_providers(settings: Mapping[str, Any]) -> list[Any]:
-    providers = settings.get("providers")
-    if providers is None or not isinstance(providers, list):
-        return DEFAULT_PROVIDERS
-    return providers
 
 
 def _find_provider(hosts: list[str], providers: list[Any]) -> dict[str, Any] | None:
@@ -545,11 +529,7 @@ def _provider_limit(provider: Mapping[str, Any] | None, settings: Mapping[str, A
 
 def resolve_provider_limit(provider_id: str, settings: Mapping[str, Any]) -> int:
     """Concurrency limit for the provider with this id; ids of unconfigured hosts get the default."""
-    provider = next(
-        (p for p in _configured_providers(settings) if isinstance(p, dict) and p.get("id") == provider_id),
-        None,
-    )
-    return _provider_limit(provider, settings)
+    return _provider_limit(_provider_by_id(settings, provider_id), settings)
 
 
 def match_provider(
