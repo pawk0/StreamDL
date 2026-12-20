@@ -10,6 +10,7 @@ import pytest
 from yt_dlp import YoutubeDL
 
 from server import ratelimit
+from server.cleanup import cleanup_task_files
 from server.config import (
     MAX_REQUEST_DELAY_MS,
     clamp_request_delay_ms,
@@ -28,6 +29,7 @@ from server.ratelimit import (
     request_host,
 )
 from server.task import DownloadTask
+from server.utils import STAGING_DIR_NAME
 
 
 class FakeClock:
@@ -336,13 +338,34 @@ def test_cancel_ends_cooldown_wait(isolated_env):
     assert shown[0][0] == "Rate limited"
     assert shown[0][1].count(":") >= 1
     assert elapsed < 30
+    # As the manager does once a cancelled worker returns: close its files and delete them.
+    staging = isolated_env["download_dir"] / STAGING_DIR_NAME
+    assert any(staging.iterdir())
+    cleanup_task_files(task, str(isolated_env["download_dir"]))
+    assert not any(staging.iterdir())
     # Only the one refused request reached the host while it was blocking.
     assert _segment_requests(log, "/1.ts") == [(_segment_requests(log, "/1.ts")[0][0], 429)]
 
 
-def test_provider_request_delay_spaces_segment_requests(isolated_env):
+class RecordingThrottle(HostThrottle):
+    """The shared throttle, recording the moment it let each request go and the delay asked."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.released: list[tuple[float, float]] = []
+
+    @override
+    def wait_turn(self, host, delay, check, on_cooldown=None) -> None:
+        super().wait_turn(host, delay, check, on_cooldown)
+        # A paced request's slot starts when it was claimed: next_request is that moment plus delay.
+        self.released.append((self._hosts[host].next_request - delay, delay))
+
+
+def test_provider_request_delay_spaces_segment_requests(isolated_env, monkeypatch):
     segments = [bytes([index]) * 188 * 10 for index in range(6)]
     save_settings({"providers": [{"name": "Loopback", "patterns": ["127.0.0.1"], "request_delay_ms": 200}]})
+    throttle = RecordingThrottle()
+    monkeypatch.setattr("server.ratelimit.HOST_THROTTLE", throttle)
     server, log = _serve_hls(segments, limited=None)
     try:
         task = DownloadTask("paced-hls", f"http://127.0.0.1:{server.server_port}/index.m3u8", title="Paced HLS")
@@ -353,11 +376,14 @@ def test_provider_request_delay_spaces_segment_requests(isolated_env):
 
     assert task.provider_id == "loopback"
     assert task.status == "completed", task.error_message
-    starts = [at for at, _, _ in log]
-    # Every request to the host is paced, the playlist lookups included.
-    assert len(starts) >= len(segments) + 1
-    gaps = [b - a for a, b in pairwise(starts)]
-    assert min(gaps) >= 0.18
+    # Every request the host received was paced with the provider's delay, the playlist
+    # lookups included. Spacing is measured where the gate releases requests: arrival times
+    # at the server also carry connection setup, which varies (notably on Windows).
+    assert len(log) >= len(segments) + 1
+    assert len(throttle.released) == len(log)
+    assert {delay for _, delay in throttle.released} == {0.2}
+    gaps = [b - a for (a, _), (b, _) in pairwise(throttle.released)]
+    assert min(gaps) >= 0.2 - 1e-9
 
 
 def test_download_reuses_its_pre_extraction(isolated_env):
