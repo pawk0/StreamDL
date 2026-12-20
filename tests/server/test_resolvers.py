@@ -25,6 +25,7 @@ from server.resolvers import (
 )
 from server.task import DownloadTask
 from server.utils import is_valid_http_url
+from tests.ydl_fakes import ReplaysExtraction
 
 
 @pytest.fixture(autouse=True)
@@ -537,7 +538,7 @@ def test_engine_executes_with_generic_resolver_registry(monkeypatch, tmp_path):
     """Verify execute_download resolves URLs via generic registry without doodstream imports."""
     passed_urls = []
 
-    class MockYDL:
+    class MockYDL(ReplaysExtraction):
         def __init__(self, opts=None):
             self.opts = opts or {}
 
@@ -580,7 +581,7 @@ def test_engine_executes_with_generic_resolver_registry(monkeypatch, tmp_path):
 
 def test_engine_custom_resolver_arg(monkeypatch, tmp_path):
     """Verify execute_download supports an explicit resolver argument."""
-    class MockYDL:
+    class MockYDL(ReplaysExtraction):
         def __init__(self, opts=None):
             self.opts = opts or {}
 

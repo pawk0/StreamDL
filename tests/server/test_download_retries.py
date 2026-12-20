@@ -21,6 +21,7 @@ from server.engine import (
 )
 from server.task import DownloadTask
 from server.utils import read_text_payload, staging_dir
+from tests.ydl_fakes import ReplaysExtraction
 
 PAYLOAD = bytes(range(256)) * 4096  # 1 MiB
 CUT_AT = 245760
@@ -346,7 +347,7 @@ def test_is_resumable_transfer_error(err, expected):
     assert engine.is_resumable_transfer_error(err) is expected
 
 
-class ScriptedYDL:
+class ScriptedYDL(ReplaysExtraction):
     """Fake YoutubeDL whose download runs replay scripted per-stream progress, then fail or finish."""
 
     runs: ClassVar[list[list[tuple[str, int]]]] = []

@@ -14,7 +14,7 @@ import yt_dlp
 from yt_dlp.cookies import LenientSimpleCookie
 from yt_dlp.networking import HEADRequest
 from yt_dlp.networking.exceptions import RequestError, SSLError, TransportError
-from yt_dlp.utils import ContentTooShortError, DownloadError, replace_extension
+from yt_dlp.utils import ContentTooShortError, DownloadError, ReExtractInfo, replace_extension
 
 from server.cleanup import release_file_handles
 from server.config import (
@@ -694,7 +694,7 @@ class _DownloadJob:
             task.id, summarize_headers(opts["http_headers"]), self.tls_mode, opts["concurrent_fragment_downloads"],
         )
         with open_ydl(opts, self.url, self.headers) as ydl:
-            self._prepare(ydl)
+            extracted = self._prepare(ydl)
             raise_if_interrupted(task)
 
             # Keep the same naming policy even if metadata pre-extraction failed.
@@ -704,14 +704,34 @@ class _DownloadJob:
             # Refuse to start when the estimated output (or, if unknown, the reserve) does not fit.
             SPACE_LEDGER.claim(task.id, self.download_dir, self.space_estimate, task.tracked_files, self.min_free_bytes)
 
-            info = ydl.extract_info(self.url, download=True)
+            info = self._download(ydl, extracted)
             if info:
                 apply_info_metadata(task, info)
                 _settle_output(task, info, self.staging)
             _reject_text_output(task)
 
-    def _prepare(self, ydl: Any) -> None:
-        """Extract metadata without downloading: title, thumbnail, space estimate and name."""
+    def _download(self, ydl: Any, extracted: dict[str, Any] | None) -> Any:
+        """Download from the pre-extraction result; extract again only when there is none.
+
+        Extracting again would repeat every page and manifest request, which hosts that
+        rate-limit count against the download. The result is reused the way yt-dlp's
+        --load-info-json does: without its selection keys, so the formats are selected again
+        from the stored list, against the output template _prepare pinned.
+        """
+        if extracted is not None and extracted.get("_type", "video") == "video":
+            reusable = ydl.sanitize_info(dict(extracted), remove_private_keys=True)
+            try:
+                return ydl.process_ie_result(reusable, download=True)
+            except ReExtractInfo as err:
+                # yt-dlp asks for fresh data, as its own extract_info loop would provide.
+                logger.info("Task %s: yt-dlp asked to extract again: %s", self.task.id, redact_message(str(err)))
+        return ydl.extract_info(self.url, download=True)
+
+    def _prepare(self, ydl: Any) -> dict[str, Any] | None:
+        """Extract metadata without downloading: title, thumbnail, space estimate and name.
+
+        Returns the extraction result for the download to reuse, or None when it failed.
+        """
         task = self.task
         try:
             info = ydl.extract_info(self.url, download=False)
@@ -726,11 +746,13 @@ class _DownloadJob:
                         task.offer_estimate(found.download, found.kind)
                 task.size_checked = True
                 self._claim_planned_name(ydl, info)
+            return info or None
         except (DownloadCancelledError, DownloadPausedError):
             # A cancel or pause while a request waited for a host's cooldown.
             raise
         except Exception as extract_err:  # noqa: BLE001 - non-fatal pre-extraction failure should not abort download
             logger.warning("Task %s metadata pre-extraction failed; retrying download: %s", task.id, redact_message(str(extract_err)))
+            return None
 
     def _claim_planned_name(self, ydl: Any, info: Mapping[str, Any]) -> None:
         """Claim a collision-free name for the planned file and pin it in the output template."""

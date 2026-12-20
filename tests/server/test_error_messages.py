@@ -8,6 +8,7 @@ from server import engine
 from server.diagnostics import console_safe, strip_terminal_codes
 from server.engine import build_ydl_options, execute_download
 from server.task import DownloadTask
+from tests.ydl_fakes import ReplaysExtraction
 
 COLORED_ERROR = (
     "\x1b[0;31mERROR:\x1b[0m [download] Got error: Remote end closed connection without response. "
@@ -49,7 +50,7 @@ def test_ydl_options_disable_colors_in_raised_errors(tmp_path):
     assert str(plain.value) == "ERROR: boom"
 
 
-class ColoredErrorYDL:
+class ColoredErrorYDL(ReplaysExtraction):
     def __init__(self, opts: dict[str, Any]):
         self.params = opts
 

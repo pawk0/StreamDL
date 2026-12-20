@@ -14,9 +14,10 @@ from server.utils import (
     is_generic_title,
     sanitize_filename,
 )
+from tests.ydl_fakes import ReplaysExtraction
 
 
-class MockYoutubeDL:
+class MockYoutubeDL(ReplaysExtraction):
     """Mock yt_dlp.YoutubeDL for simulating downloads and hooks."""
 
     def __init__(self, opts=None):
