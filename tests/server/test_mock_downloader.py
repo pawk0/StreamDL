@@ -3,7 +3,7 @@ from typing import Any, ClassVar, override
 
 import pytest
 
-from server.resolvers import (
+from server.providers.doodstream import (
     is_doodstream_url,
     resolve_doodstream,
 )
@@ -461,7 +461,7 @@ def test_mock_ytdlp_doodstream_resolution_integration(manager, monkeypatch):
     def mock_resolve(url, headers):
         return ("https://resolved-stream.dood/video.mp4", {"X-Resolved": "1"})
 
-    monkeypatch.setattr("server.resolvers.resolve_doodstream", mock_resolve)
+    monkeypatch.setattr("server.providers.doodstream.resolve_doodstream", mock_resolve)
 
     task = DownloadTask(task_id="dood_task", url="https://dood.to/e/sampleembed")
     manager._execute_download(task)

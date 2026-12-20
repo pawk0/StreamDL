@@ -5,18 +5,23 @@ import urllib.request
 import pytest
 
 from server.engine import execute_download
+from server.providers import (
+    default_resolver_registry,
+    register_resolver,
+    resolve_url,
+    unregister_resolver,
+)
+from server.providers.doodstream import (
+    find_pass_md5_path,
+    is_doodstream_embed_url,
+    is_doodstream_url,
+    resolve_doodstream,
+)
 from server.resolvers import (
     DEFAULT_RESOLVER_USER_AGENT,
     ResolvedStream,
     ResolverRegistry,
-    default_resolver_registry,
-    find_pass_md5_path,
-    is_doodstream_embed_url,
-    is_doodstream_url,
-    register_resolver,
-    resolve_doodstream,
-    resolve_url,
-    unregister_resolver,
+    StreamResolver,
 )
 from server.task import DownloadTask
 from server.utils import is_valid_http_url
@@ -213,6 +218,24 @@ def test_resolver_unregistration():
     assert registry.resolve("https://test.com") is None
 
 
+def test_reset_restores_builtin_resolvers():
+    builtin = StreamResolver("builtin", lambda url: True, lambda url, headers=None: ("https://builtin.com", {}))
+    registry = ResolverRegistry([builtin])
+    registry.register("extra", lambda url: True, lambda url, headers=None: ("https://extra.com", {}), priority=200)
+    assert registry.unregister("builtin") is True
+
+    registry.reset()
+
+    assert registry.get("builtin") is builtin
+    assert registry.get("extra") is None
+    assert ResolverRegistry().find_resolver("https://any-url.com") is None
+
+
+def test_default_registry_has_doodstream():
+    assert default_resolver_registry.find_resolver("https://dood.to/e/abc") is default_resolver_registry.get("doodstream")
+    assert default_resolver_registry.get("doodstream") is not None
+
+
 def test_global_registry_helpers():
     def dummy_matcher(url: str) -> bool:
         return "dummy-plugin.org" in url
@@ -396,14 +419,14 @@ def test_resolve_doodstream_rejects_ssrf_stream_base(monkeypatch, caplog):
 
     monkeypatch.setattr("urllib.request.urlopen", mock_urlopen)
 
-    with caplog.at_level(logging.WARNING, logger="video_dl.resolvers"):
+    with caplog.at_level(logging.WARNING, logger="video_dl.providers.doodstream"):
         res = resolve_doodstream(embed_url)
         assert res is None
         assert any("invalid stream base URI" in record.message for record in caplog.records)
 
 
 def test_resolve_doodstream_rejects_invalid_embed_url(caplog):
-    with caplog.at_level(logging.WARNING, logger="video_dl.resolvers"):
+    with caplog.at_level(logging.WARNING, logger="video_dl.providers.doodstream"):
         assert resolve_doodstream("file:///etc/passwd") is None
         assert resolve_doodstream("not-a-valid-url") is None
         assert any("invalid embed url" in record.message.lower() for record in caplog.records)
@@ -419,7 +442,7 @@ def test_resolve_doodstream_http_error(monkeypatch, caplog):
 
     monkeypatch.setattr("urllib.request.urlopen", mock_urlopen)
 
-    with caplog.at_level(logging.WARNING, logger="video_dl.resolvers"):
+    with caplog.at_level(logging.WARNING, logger="video_dl.providers.doodstream"):
         res = resolve_doodstream("https://dood.to/e/forbidden123")
         assert res is None
         assert any("HTTP 403" in record.message for record in caplog.records)
@@ -431,7 +454,7 @@ def test_resolve_doodstream_url_error(monkeypatch, caplog):
 
     monkeypatch.setattr("urllib.request.urlopen", mock_urlopen)
 
-    with caplog.at_level(logging.WARNING, logger="video_dl.resolvers"):
+    with caplog.at_level(logging.WARNING, logger="video_dl.providers.doodstream"):
         res = resolve_doodstream("https://dood.to/e/refused123")
         assert res is None
         assert any("network error" in record.message.lower() for record in caplog.records)
@@ -443,7 +466,7 @@ def test_resolve_doodstream_timeout_error(monkeypatch, caplog):
 
     monkeypatch.setattr("urllib.request.urlopen", mock_urlopen)
 
-    with caplog.at_level(logging.WARNING, logger="video_dl.resolvers"):
+    with caplog.at_level(logging.WARNING, logger="video_dl.providers.doodstream"):
         res = resolve_doodstream("https://dood.to/e/timeout123")
         assert res is None
         assert any("timeout" in record.message.lower() for record in caplog.records)
@@ -474,7 +497,7 @@ def test_resolve_doodstream_logs_no_tokens(monkeypatch, caplog, fail_pass_fetch)
 
     monkeypatch.setattr("urllib.request.urlopen", mock_urlopen)
 
-    with caplog.at_level(logging.INFO, logger="video_dl.resolvers"):
+    with caplog.at_level(logging.INFO, logger="video_dl.providers.doodstream"):
         res = resolve_doodstream("https://dood.to/e/abc123?sig=QUERYTOKEN")
 
     assert (res is None) == fail_pass_fetch
@@ -500,7 +523,7 @@ def test_resolve_doodstream_missing_pass_md5(monkeypatch, caplog):
 
     monkeypatch.setattr("urllib.request.urlopen", mock_urlopen)
 
-    with caplog.at_level(logging.WARNING, logger="video_dl.resolvers"):
+    with caplog.at_level(logging.WARNING, logger="video_dl.providers.doodstream"):
         res = resolve_doodstream("https://dood.to/e/nopass123")
         assert res is None
         assert any("pass_md5" in record.message.lower() for record in caplog.records)

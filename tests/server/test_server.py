@@ -9,7 +9,7 @@ import pytest
 
 from server.app import configure_logging
 from server.config import load_settings, save_settings
-from server.resolvers import is_doodstream_url
+from server.providers.doodstream import is_doodstream_url
 from server.task import DownloadTask
 from server.utils import is_generic_title, sanitize_filename
 from server.version import APP_VERSION, read_version

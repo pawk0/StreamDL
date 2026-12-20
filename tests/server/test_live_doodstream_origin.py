@@ -31,12 +31,12 @@ from yt_dlp.networking import Request
 from yt_dlp.networking.exceptions import HTTPError, RequestError
 
 from server.engine import build_ydl_options
-from server.resolvers import (
+from server.providers.doodstream import (
     find_pass_md5_path,
     is_doodstream_embed_url,
-    open_url_with_tls_policy,
     resolve_doodstream,
 )
+from server.resolvers import open_url_with_tls_policy
 from server.task import DownloadTask
 from server.utils import is_valid_http_url
 
@@ -54,7 +54,7 @@ ORIGIN_VARIANTS = ["absent", "same-site", "cross-site"]
 
 # Only the path's first segment: what the resolver used to request, which Doodstream answers 404.
 FIRST_SEGMENT_PATTERN = re.compile(r"(/pass_md5/[a-zA-Z0-9_\-]+)")
-# The token pattern resolve_doodstream uses (server/resolvers.py, step 5).
+# The token pattern resolve_doodstream uses (server/providers/doodstream.py, step 5).
 RESOLVER_TOKEN_PATTERN = re.compile(r"token=['\"]?([a-zA-Z0-9]+)")
 # Every pass_md5 path in the page, whatever quotes or call surround it.
 ANY_PASS_PATH = re.compile(r"/pass_md5/[^'\"\s<>()]+")
@@ -163,7 +163,7 @@ def test_pass_md5_diagnostics(embed_url):
 @pytest.mark.parametrize("variant", ORIGIN_VARIANTS)
 def test_resolver_requests_accept_origin(embed_url, variant, caplog):
     """The embed page and pass_md5 requests, made by the resolver, with the given Origin."""
-    caplog.set_level(logging.WARNING, logger="video_dl.resolvers")
+    caplog.set_level(logging.WARNING, logger="video_dl.providers.doodstream")
     resolved = resolve_doodstream(embed_url, _captured_headers(_origin(variant, embed_url)))
     assert resolved is not None, f"Origin {variant}: resolution failed: {caplog.text.strip()}"
 

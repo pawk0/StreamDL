@@ -16,7 +16,8 @@ from server.config import (
     tls_fallback_provider_name,
 )
 from server.engine import build_ydl_options, execute_download
-from server.resolvers import open_url_with_tls_policy, resolve_doodstream
+from server.providers.doodstream import resolve_doodstream
+from server.resolvers import open_url_with_tls_policy
 from server.task import DownloadTask
 from server.utils import (
     is_domain_or_subdomain,
