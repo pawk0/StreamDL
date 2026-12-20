@@ -34,7 +34,7 @@ from server.config import (
     load_settings,
     save_settings,
 )
-from server.diagnostics import console_safe, debug_enabled
+from server.diagnostics import apply_debug_logging, console_safe, debug_forced
 from server.downloader import DownloadManager, DuplicateTaskError, QueueMove
 from server.events import QueuePublisher
 from server.models import (
@@ -185,7 +185,9 @@ FORM_LIMITS = {
 @router.get("/")
 def index(request: Request):
     settings = load_settings()
-    return templates.TemplateResponse(request, "index.html", {"settings": settings, "limits": FORM_LIMITS})
+    return templates.TemplateResponse(
+        request, "index.html", {"settings": settings, "limits": FORM_LIMITS, "debug_forced": debug_forced()},
+    )
 
 
 @router.get("/favicon.ico", include_in_schema=False)
@@ -312,6 +314,7 @@ def update_settings(body: SettingsPatch, manager: Manager):
         # save_settings already logged the OS error; keep file paths out of the response.
         return error_response("Could not save settings; see the server log for details", 500)
     manager.rematch_providers(updated)
+    apply_debug_logging(updated["debug_logging"])
     return {"success": True, "settings": updated}
 
 
@@ -431,7 +434,7 @@ class StreamDLServer(uvicorn.Server):
 def configure_logging() -> None:
     """Set up console logging for the server process; importing modules leaves logging untouched."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-    logging.getLogger("video_dl").setLevel(logging.DEBUG if debug_enabled() else logging.INFO)
+    apply_debug_logging(load_settings()["debug_logging"])
 
 
 def run_server(port: int = SERVER_PORT):

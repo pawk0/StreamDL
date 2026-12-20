@@ -60,6 +60,8 @@ class Settings(TypedDict):
     tls_mode: TlsMode
     concurrent_fragment_downloads: int
     min_free_space_mb: int
+    # Debug logging and verbose yt-dlp output, switched on and off while the server runs.
+    debug_logging: bool
 
 
 _settings_lock = threading.RLock()
@@ -302,6 +304,7 @@ DEFAULT_SETTINGS: Settings = {
     "tls_mode": "auto",
     "concurrent_fragment_downloads": DEFAULT_CONCURRENT_FRAGMENTS,
     "min_free_space_mb": DEFAULT_MIN_FREE_SPACE_MB,
+    "debug_logging": False,
 }
 
 
@@ -342,6 +345,10 @@ def _settings_from_stored(stored: Mapping[str, Any], fallback: Settings = DEFAUL
     if not isinstance(providers, list):
         providers = fallback["providers"]
 
+    debug_logging = stored.get("debug_logging")
+    if not isinstance(debug_logging, bool):
+        debug_logging = fallback["debug_logging"]
+
     tls_mode = stored.get("tls_mode")
     if isinstance(tls_mode, str):
         tls_mode = tls_mode.strip().lower()
@@ -360,6 +367,7 @@ def _settings_from_stored(stored: Mapping[str, Any], fallback: Settings = DEFAUL
             stored.get("concurrent_fragment_downloads"), fallback["concurrent_fragment_downloads"]
         ),
         "min_free_space_mb": clamp_min_free_space_mb(stored.get("min_free_space_mb"), fallback["min_free_space_mb"]),
+        "debug_logging": debug_logging,
     }
 
 
