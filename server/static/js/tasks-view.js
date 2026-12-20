@@ -79,6 +79,38 @@ function fragmentsHtml(task) {
   return `<span class="task-fragments" title="Fragment requests in flight right now">🧩 ${label}</span>`;
 }
 
+// Which tasks each filter tab shows, and what its empty list says.
+const FILTERS = {
+  all: {
+    matches: () => true,
+    title: 'No active downloads',
+    text: 'Paste a video URL above or click the StreamDL browser extension icon while browsing any video website.',
+  },
+  active: {
+    matches: t => LIVE_STATUSES.includes(t.status),
+    title: 'Nothing downloading or queued',
+    text: 'Running, queued and paused downloads appear here.',
+  },
+  completed: {
+    matches: t => t.status === 'completed',
+    title: 'No completed downloads',
+    text: 'Finished downloads appear here, ready to play.',
+  },
+  failed: {
+    matches: t => t.status === 'failed',
+    title: 'No failed downloads',
+    text: 'Downloads that fail appear here so you can retry them.',
+  },
+  cancelled: {
+    matches: t => t.status === 'cancelled',
+    title: 'No cancelled downloads',
+    text: 'Downloads you cancel appear here until you clear them.',
+  },
+};
+
+// Tasks "Clear Finished" removes: failed tasks stay so they can be retried (clear_finished in server/downloader.py).
+const CLEARABLE_STATUSES = ['completed', 'cancelled'];
+
 // Second footer of the "Free Space" card: the extra disk space unfinished tasks (queued,
 // running, paused) still need. Empty when nothing is unfinished.
 function pendingNoteText(remainingSizeStr, unknownCount) {
@@ -110,15 +142,23 @@ export function createTasksView() {
   const countActive = document.getElementById('count-active');
   const countCompleted = document.getElementById('count-completed');
   const countFailed = document.getElementById('count-failed');
+  const countCancelled = document.getElementById('count-cancelled');
+
+  const tabBtns = document.querySelectorAll('.tab-btn');
+  const btnClearFinished = document.getElementById('btn-clear-completed');
 
   const tasksContainer = document.getElementById('tasks-container');
   const emptyState = document.getElementById('empty-state');
+  const emptyTitle = document.getElementById('empty-state-title');
+  const emptyText = document.getElementById('empty-state-text');
   let currentFilter = 'all';
   let currentProviders = [];
+  let currentTasks = [];
 
   function updateUI(data) {
     currentProviders = data.providers || [];
     const tasks = data.tasks || [];
+    currentTasks = tasks;
     const maxConcurrent = data.max_concurrent || 3;
 
     // Calculate metrics
@@ -127,6 +167,7 @@ export function createTasksView() {
     let queuedTasks = 0;
     let completedTasks = 0;
     let failedTasks = 0;
+    let cancelledTasks = 0;
 
     tasks.forEach(t => {
       if (ACTIVE_STATUSES.includes(t.status)) {
@@ -138,6 +179,8 @@ export function createTasksView() {
         completedTasks++;
       } else if (t.status === 'failed') {
         failedTasks++;
+      } else if (t.status === 'cancelled') {
+        cancelledTasks++;
       }
     });
 
@@ -159,16 +202,31 @@ export function createTasksView() {
     countActive.textContent = tasks.filter(t => LIVE_STATUSES.includes(t.status)).length;
     countCompleted.textContent = completedTasks;
     countFailed.textContent = failedTasks;
+    countCancelled.textContent = cancelledTasks;
 
-    // Filter tasks
-    const filteredTasks = tasks.filter(t => {
-      if (currentFilter === 'active') return LIVE_STATUSES.includes(t.status);
-      if (currentFilter === 'completed') return t.status === 'completed';
-      if (currentFilter === 'failed') return t.status === 'failed';
-      return true;
+    const clearable = tasks.filter(t => CLEARABLE_STATUSES.includes(t.status)).length;
+    if (btnClearFinished) btnClearFinished.disabled = clearable === 0;
+
+    renderFiltered();
+  }
+
+  function renderFiltered() {
+    const filter = FILTERS[currentFilter] || FILTERS.all;
+    if (emptyTitle) emptyTitle.textContent = filter.title;
+    if (emptyText) emptyText.textContent = filter.text;
+    renderTasks(currentTasks.filter(filter.matches));
+  }
+
+  // Switches the visible tab and re-renders from the last snapshot, so the list follows the
+  // click at once, even while the server is unreachable.
+  function setFilter(filter) {
+    currentFilter = Object.hasOwn(FILTERS, filter) ? filter : 'all';
+    tabBtns.forEach(btn => {
+      const selected = btn.dataset.filter === currentFilter;
+      btn.classList.toggle('active', selected);
+      btn.setAttribute('aria-pressed', String(selected));
     });
-
-    renderTasks(filteredTasks);
+    renderFiltered();
   }
 
   // Free space in the download folder; refused downloads are flagged once below the reserve.
@@ -433,5 +491,5 @@ export function createTasksView() {
     });
   }
 
-  return { update: updateUI, setFilter(filter) { currentFilter = filter; } };
+  return { update: updateUI, setFilter };
 }

@@ -159,14 +159,15 @@
       <!-- Queue & History Section -->
       <section class="card queue-card">
         <div class="queue-header">
-          <div class="queue-tabs">
-            <button class="tab-btn active" data-filter="all">All (<span id="count-all">0</span>)</button>
-            <button class="tab-btn" data-filter="active">Active & Queued (<span id="count-active">0</span>)</button>
-            <button class="tab-btn" data-filter="completed">Completed (<span id="count-completed">0</span>)</button>
-            <button class="tab-btn" data-filter="failed">Failed (<span id="count-failed">0</span>)</button>
+          <div class="queue-tabs" role="group" aria-label="Filter downloads">
+            <button type="button" class="tab-btn active" data-filter="all" aria-pressed="true">All (<span id="count-all">0</span>)</button>
+            <button type="button" class="tab-btn" data-filter="active" aria-pressed="false">Active &amp; Queued (<span id="count-active">0</span>)</button>
+            <button type="button" class="tab-btn" data-filter="completed" aria-pressed="false">Completed (<span id="count-completed">0</span>)</button>
+            <button type="button" class="tab-btn" data-filter="failed" aria-pressed="false">Failed (<span id="count-failed">0</span>)</button>
+            <button type="button" class="tab-btn" data-filter="cancelled" aria-pressed="false">Cancelled (<span id="count-cancelled">0</span>)</button>
           </div>
           <div class="queue-actions">
-            <button id="btn-clear-completed" class="btn btn-ghost btn-sm" title="Clear completed and cancelled tasks" aria-label="Clear completed and cancelled tasks">
+            <button type="button" id="btn-clear-completed" class="btn btn-ghost btn-sm" disabled title="Clear completed and cancelled tasks" aria-label="Clear completed and cancelled tasks">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
               <span>Clear Finished</span>
             </button>
@@ -179,8 +180,8 @@
             <div class="empty-icon">
               <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polygon points="5 3 19 12 5 21 5 3"></polygon><path d="M19 17v4"></path><path d="M22 19l-3 3-3-3"></path></svg>
             </div>
-            <h3>No active downloads</h3>
-            <p>Paste a video URL above or click the StreamDL browser extension icon while browsing any video website.</p>
+            <h3 id="empty-state-title">No active downloads</h3>
+            <p id="empty-state-text">Paste a video URL above or click the StreamDL browser extension icon while browsing any video website.</p>
           </div>
         </div>
       </section>

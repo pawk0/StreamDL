@@ -20,7 +20,6 @@ export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilt
   const selectFormat = document.getElementById('select-format');
 
   const tasksContainer = document.getElementById('tasks-container');
-  const tabBtns = document.querySelectorAll('.tab-btn');
   const btnClearCompleted = document.getElementById('btn-clear-completed');
   const btnOpenFolder = document.getElementById('btn-open-folder');
 
@@ -132,18 +131,18 @@ export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilt
   });
 
   // Clear Finished Button
-  btnClearCompleted.addEventListener('click', () => {
-    postAction('/api/clear', { ok: 'Cleared finished tasks', fail: 'Error clearing tasks' });
+  // The view re-enables the button while completed or cancelled tasks remain; disabling it
+  // here also stops a double click from sending a second request.
+  btnClearCompleted.addEventListener('click', async () => {
+    btnClearCompleted.disabled = true;
+    if (!await postAction('/api/clear', { ok: 'Cleared finished tasks', fail: 'Error clearing tasks' })) {
+      btnClearCompleted.disabled = false;
+    }
   });
 
   // Filter Tabs
-  tabBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      tabBtns.forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      setFilter(btn.dataset.filter);
-      fetchQueue();
-    });
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => setFilter(btn.dataset.filter));
   });
 
   return { applyDefaults };
