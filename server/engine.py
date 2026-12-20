@@ -413,7 +413,7 @@ class ProgressTracker:
         # Snapshot first: other fragment threads keep mutating yt-dlp's shared dict.
         d = dict(d)
         task = self._task
-        status = d.get("status")
+        hook_status = d.get("status")
         fn = d.get("filename")
         tmpfn = d.get("tmpfilename")
         with self._lock:
@@ -425,11 +425,11 @@ class ProgressTracker:
                 task.track(tmpfn)
 
             raise_if_interrupted(task)
-            if status == "downloading":
+            if hook_status == "downloading":
                 if self._check_disk is not None:
                     self._check_disk()
                 self._apply_progress(d, tmpfn or fn)
-            elif status == "finished":
+            elif hook_status == "finished":
                 self._fragment_workers.clear()
                 task.active_fragments = None
                 self._report_status(task, "processing", None)

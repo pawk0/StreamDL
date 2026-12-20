@@ -48,7 +48,7 @@ from server.models import (
     SettingsPatch,
     StatusResponse,
 )
-from server.task import ACTIVE_STATUSES, remaining_bytes
+from server.task import ACTIVE_STATUSES, TaskStatus, remaining_bytes
 from server.utils import format_bytes, get_header
 from server.version import APP_VERSION
 
@@ -465,7 +465,7 @@ def download_disk_summary(settings: Settings) -> dict[str, Any] | None:
 
 def queue_summary(settings: Settings, tasks: list[dict[str, Any]]) -> dict[str, Any]:
     """Counters, limits and free space shared by /api/status and the queue snapshot."""
-    statuses = Counter(t["status"] for t in tasks)
+    statuses: Counter[TaskStatus] = Counter(t["status"] for t in tasks)
     remaining = [remaining_bytes(t) for t in tasks]
     left = sum(r for r in remaining if r)
     return {
