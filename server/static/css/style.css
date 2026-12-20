@@ -469,6 +469,24 @@ select option {
   overflow: hidden;
 }
 
+/* A card that just moved in the queue, so the eye can find it again. */
+.task-item.task-moved {
+  animation: task-moved 1.2s ease-out;
+}
+
+@keyframes task-moved {
+  from {
+    border-color: rgba(245, 158, 11, 0.7);
+    box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.25);
+  }
+}
+
+/* Focus lands on the card itself when the control that had it is gone. */
+.task-item:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
 .task-item:hover {
   border-color: rgba(255, 255, 255, 0.12);
   box-shadow: var(--shadow-sm);
@@ -766,6 +784,32 @@ a.task-url-text:focus-visible {
   background: var(--color-rose);
 }
 
+/* A paused download keeps where it got to, in the paused badge's colour rather than the running one. */
+.progress-bar-fill.paused {
+  background: var(--color-amber);
+  opacity: 0.55;
+}
+
+/* A running download of unknown size: a segment sweeps the track instead of sitting at 0%.
+   !important beats the inline width the view sets on every bar. */
+.progress-bar-fill.indeterminate {
+  width: 30% !important;
+  animation: progress-sweep 1.4s ease-in-out infinite;
+}
+
+@keyframes progress-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(340%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-bar-fill.indeterminate {
+    width: 100% !important;
+    animation: none;
+    opacity: 0.4;
+  }
+}
+
 /* A cancelled download stopped for good: keep where it got to, but not in the running colours. */
 .progress-bar-fill.cancelled {
   background: var(--text-muted);
@@ -816,6 +860,13 @@ a.task-url-text:focus-visible {
 
 .queue-moves .btn-move {
   padding: 6px;
+}
+
+/* Room for a finger on touch screens. */
+@media (pointer: coarse) {
+  .queue-moves .btn-move {
+    padding: 10px;
+  }
 }
 
 .queue-moves .btn-move:disabled {
@@ -1366,4 +1417,6 @@ input[type="range"] {
 .badge-paused, .badge-pausing, .badge-resuming {
   background: rgba(245, 158, 11, 0.12);
   color: #f59e0b;
+  /* Bordered like every other status badge, so a paused card's badge row is the same height. */
+  border: 1px solid rgba(245, 158, 11, 0.3);
 }

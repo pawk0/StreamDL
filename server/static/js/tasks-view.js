@@ -100,6 +100,89 @@ function streamTypeHtml(task) {
   return `<span class="badge badge-stream badge-stream-${task.stream_type}" title="${type.title}">${type.label}</span>`;
 }
 
+// Why a queued task is still waiting, as far as the snapshot shows: every download slot
+// is busy, or its provider has reached its own limit. `busy` comes from slotUsage().
+function queueWaitText(task, busy) {
+  if (busy.global >= busy.maxConcurrent) {
+    // A force-started or stopping task can take the count past the limit, so no "4/3".
+    return `Waiting for a free download slot (all ${busy.maxConcurrent} in use)`;
+  }
+  const limit = task.provider_limit;
+  const inUse = busy.providers.get(task.provider_id || '') || 0;
+  if (Number.isInteger(limit) && limit > 0 && inUse >= limit) {
+    return `Waiting for ${task.provider || 'this provider'} (limit ${limit} at a time)`;
+  }
+  return 'Waiting in queue for next available slot...';
+}
+
+// Slots running tasks hold, overall and per provider ID.
+function slotUsage(tasks, maxConcurrent) {
+  const providers = new Map();
+  let global = 0;
+  tasks.forEach(t => {
+    if (!ACTIVE_STATUSES.includes(t.status)) return;
+    global++;
+    // A processing task has handed its provider slot on (DownloadTask.post_processing in
+    // server/task.py) but still holds a global one.
+    if (['downloading', 'pausing', 'resuming'].includes(t.status)) {
+      const id = t.provider_id || '';
+      providers.set(id, (providers.get(id) || 0) + 1);
+    }
+  });
+  return { global, providers, maxConcurrent };
+}
+
+// A running download whose size is still unknown: the bar has nothing to fill to.
+function isIndeterminate(task) {
+  return task.status === 'downloading' && !(task.progress > 0) && !(task.total_bytes > 0);
+}
+
+// Controls a re-render may replace; after one, focus returns to the same control in the
+// same card. `alt` is the control that takes a control's place (Pause turns into Resume).
+const FOCUS_TARGETS = [
+  { selector: '.btn-move', attr: 'to' },
+  { selector: '.btn-pause', alt: '.btn-resume' },
+  { selector: '.btn-resume', alt: '.btn-pause' },
+  { selector: '.btn-start' },
+  { selector: '.btn-cancel' },
+  { selector: '.btn-retry' },
+  { selector: '.btn-clear-task' },
+  { selector: '.btn-open-file' },
+  { selector: '.btn-copy', attr: 'what' },
+  { selector: '.btn-map-provider' },
+  { selector: 'a.task-url-text' },
+];
+
+// Where `el` sits inside a task card, so renderTasks can put focus back; null when it is elsewhere.
+function focusSpot(container, el) {
+  const card = el && el !== document.body && container.contains(el) ? el.closest('.task-item') : null;
+  if (!card) return null;
+  const target = FOCUS_TARGETS.find(({ selector }) => el.matches(selector));
+  if (!target) return { id: card.dataset.id };
+  const selector = target.attr && el.dataset[target.attr]
+    ? `${target.selector}[data-${target.attr}="${CSS.escape(el.dataset[target.attr])}"]`
+    : target.selector;
+  return { id: card.dataset.id, selector, alt: target.alt };
+}
+
+// Puts focus back after a render dropped it: on the same control when it is still there and
+// usable, else on its counterpart, else on the card itself, so the next Tab continues from
+// there. Never on an unrelated control: a task moved up to the top must not leave focus on
+// "Move down", where the next Enter would undo the move.
+function restoreFocus(card, spot) {
+  const usable = selector => {
+    const el = selector && card.querySelector(selector);
+    return el && !el.disabled ? el : null;
+  };
+  const target = usable(spot.selector) || usable(spot.alt);
+  if (target) {
+    target.focus({ preventScroll: true });
+    return;
+  }
+  card.tabIndex = -1;
+  card.focus({ preventScroll: true });
+}
+
 // Which tasks each filter tab shows, and what its empty list says.
 const FILTERS = {
   all: {
@@ -175,12 +258,27 @@ export function createTasksView() {
   let currentFilter = 'all';
   let currentProviders = [];
   let currentTasks = [];
+  let currentMaxConcurrent = 3;
+  // A card to keep still on screen while it moves in the queue; see anchorTask().
+  let anchor = null;
+  // The control that lost focus by being disabled while its request runs. The browser drops
+  // focus to the page then, before the render that replaces the control; renderTasks puts it
+  // back. Any other focus change or click forgets it.
+  let blurredSpot = null;
+  tasksContainer.addEventListener('focusout', event => {
+    blurredSpot = event.target.disabled && !event.relatedTarget ? focusSpot(tasksContainer, event.target) : null;
+  });
+  document.addEventListener('focusin', () => { blurredSpot = null; });
+  document.addEventListener('pointerdown', event => {
+    if (!event.target.closest || !event.target.closest('.task-item button')) blurredSpot = null;
+  });
 
   function updateUI(data) {
     currentProviders = data.providers || [];
     const tasks = data.tasks || [];
     currentTasks = tasks;
     const maxConcurrent = data.max_concurrent || 3;
+    currentMaxConcurrent = maxConcurrent;
 
     // Calculate metrics
     let totalSpeedRaw = 0;
@@ -250,6 +348,34 @@ export function createTasksView() {
     renderFiltered();
   }
 
+  // Keeps the task's card where it is on screen through the re-render that moves it in the
+  // queue, by scrolling the page with it. The pointer then stays on the card it clicked, so
+  // a second click moves the same task again instead of the one that slid into its place.
+  // Pass null to drop the anchor (the move failed).
+  function anchorTask(taskId) {
+    const card = taskId && tasksContainer.querySelector(`.task-item[data-id="${CSS.escape(String(taskId))}"]`);
+    anchor = card
+      ? { id: String(taskId), offset: card.getBoundingClientRect().top + window.scrollY, expires: Date.now() + 5000 }
+      : null;
+  }
+
+  // After a render: once the anchored card has moved, scroll by as much and flash it.
+  function applyAnchor() {
+    if (!anchor) return;
+    const card = tasksContainer.querySelector(`.task-item[data-id="${CSS.escape(anchor.id)}"]`);
+    if (!card || Date.now() > anchor.expires) {
+      anchor = null;
+      return;
+    }
+    const delta = card.getBoundingClientRect().top + window.scrollY - anchor.offset;
+    if (Math.abs(delta) < 1) return;
+    anchor = null;
+    window.scrollBy({ top: delta, behavior: 'instant' });
+    card.classList.remove('task-moved');
+    void card.offsetWidth; // Restart the animation when the same card moves again.
+    card.classList.add('task-moved');
+  }
+
   // Free space in the download folder; refused downloads are flagged once below the reserve.
   function updateDisk(disk) {
     if (!diskCard) return;
@@ -315,6 +441,14 @@ export function createTasksView() {
     const nextProgress = template.content.querySelector('.progress-bar-fill');
     progress.className = nextProgress.className;
     progress.style.width = nextProgress.style.width;
+    // The bar itself is updated in place, so its width animates; copy its ARIA state.
+    const bar = card.querySelector('.progress-bar-wrap');
+    const nextBar = template.content.querySelector('.progress-bar-wrap');
+    for (const name of ['aria-valuenow', 'aria-valuetext']) {
+      const value = nextBar.getAttribute(name);
+      if (value === null) bar.removeAttribute(name);
+      else if (bar.getAttribute(name) !== value) bar.setAttribute(name, value);
+    }
 
     const error = card.querySelector('.task-error-text');
     const nextError = template.content.querySelector('.task-error-text');
@@ -328,6 +462,23 @@ export function createTasksView() {
   }
 
   function renderTasks(tasks) {
+    const lostFocus = !document.activeElement || document.activeElement === document.body;
+    const spot = focusSpot(tasksContainer, document.activeElement) || (lostFocus ? blurredSpot : null);
+    renderCards(tasks);
+    applyAnchor();
+    if (!spot || tasksContainer.contains(document.activeElement)) return;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const card = tasksContainer.querySelector(`.task-item[data-id="${CSS.escape(spot.id)}"]`);
+    if (!card) return;
+    // A control still waiting on its request (download-actions.js marks it busy) is refocused
+    // by its click handler once re-enabled.
+    const same = spot.selector && card.querySelector(spot.selector);
+    if (same && same.dataset.busy) return;
+    restoreFocus(card, spot);
+    blurredSpot = null;
+  }
+
+  function renderCards(tasks) {
     if (!tasks.length) {
       emptyState.style.display = 'block';
       const existingCards = tasksContainer.querySelectorAll('.task-item');
@@ -353,6 +504,8 @@ export function createTasksView() {
     let queuePositionCounter = 1;
     // Every queued task is shown whenever any is: the Completed and Failed tabs show none.
     const queuedCount = tasks.filter(t => t.status === 'queued').length;
+    // From every task, not just the filtered ones: running tasks hold slots on any tab.
+    const busy = slotUsage(currentTasks, currentMaxConcurrent);
     let previousCard = null;
     const selection = window.getSelection();
 
@@ -385,9 +538,12 @@ export function createTasksView() {
 
       // Progress bar fill class
       let fillClass = '';
+      const indeterminate = isIndeterminate(task);
       if (task.status === 'completed') fillClass = 'completed';
       else if (task.status === 'failed') fillClass = 'failed';
       else if (task.status === 'cancelled') fillClass = 'cancelled';
+      else if (['paused', 'pausing', 'resuming'].includes(task.status)) fillClass = 'paused';
+      else if (indeterminate) fillClass = 'indeterminate';
 
       // Action buttons
       let actionButtons = '';
@@ -434,7 +590,7 @@ export function createTasksView() {
           <span>⚡ ${escapeHtml(task.speed)}</span>
           ${fragmentsHtml(task)}
           <span>⏱️ ETA: ${escapeHtml(task.eta)}</span>
-          <span>${typeof task.progress === 'number' ? task.progress.toFixed(1) : '0.0'}%</span>
+          ${indeterminate ? '' : `<span>${typeof task.progress === 'number' ? task.progress.toFixed(1) : '0.0'}%</span>`}
         `;
       } else if (task.status === 'paused') {
         // A task paused while still queued has nothing on disk, unless an earlier run left a partial file.
@@ -446,7 +602,7 @@ export function createTasksView() {
       } else if (task.status === 'resuming') {
         metricsHtml = `<span>Returning to the queue once the previous worker stops...</span>`;
       } else if (task.status === 'queued') {
-        metricsHtml = `<span>Waiting in queue for next available slot...</span>` + sizeEstimateHtml(task);
+        metricsHtml = `<span class="task-wait">${escapeHtml(queueWaitText(task, busy))}</span>` + sizeEstimateHtml(task);
       } else if (task.status === 'completed') {
         metricsHtml = `<span>✅ ${escapeHtml(task.filename || 'Downloaded successfully')}</span>`;
         if (task.file_size_str) {
@@ -469,6 +625,11 @@ export function createTasksView() {
         : '';
 
       const progressWidth = task.status === 'completed' ? 100 : (task.progress || 0);
+      const progressValue = Math.round(Math.min(100, Math.max(0, Number(progressWidth) || 0)));
+      // Without aria-valuenow a progressbar is indeterminate.
+      const progressAria = indeterminate
+        ? 'aria-valuetext="Size unknown"'
+        : `aria-valuenow="${progressValue}" aria-valuetext="${progressValue}% ${escapeHtml(statusLabel.toLowerCase())}"`;
 
       const cardInnerHtml = `
         <div class="task-top">
@@ -487,7 +648,7 @@ export function createTasksView() {
           </div>
         </div>
 
-        <div class="progress-bar-wrap">
+        <div class="progress-bar-wrap" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100" ${progressAria}>
           <div class="progress-bar-fill ${fillClass}" style="width: ${progressWidth}%;"></div>
         </div>
 
@@ -517,5 +678,5 @@ export function createTasksView() {
     });
   }
 
-  return { update: updateUI, setFilter };
+  return { update: updateUI, setFilter, anchorTask };
 }

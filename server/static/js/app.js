@@ -15,6 +15,7 @@ function initApp() {
     refresh: queue.refresh,
     openMapModal: mapping.open,
     setFilter: view.setFilter,
+    anchorTask: view.anchorTask,
   });
   const settings = initSettings(queue, {
     onSaved: saved => downloads.applyDefaults(saved, { force: true }),

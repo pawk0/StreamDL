@@ -13,13 +13,21 @@ const TASK_ACTIONS = [
   { selector: '.btn-open-file', action: 'open-file', fail: 'Could not open file', refresh: false },
 ];
 
-export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilter }) {
+// A second click on the same spot soon after a move repeats that move on the same task,
+// whatever is under the pointer by then. Once the card moves away, another task's card
+// can sit there (always so when the page cannot scroll to follow the card): without this a
+// double-click on "Move up" would move the neighbour back past it, or hit its Cancel button.
+const REPEAT_MOVE_MS = 1000;
+const REPEAT_MOVE_PX = 4;
+
+export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilter, anchorTask }) {
   const formDownload = document.getElementById('form-download');
   const inputUrl = document.getElementById('input-url');
   const selectQuality = document.getElementById('select-quality');
   const selectFormat = document.getElementById('select-format');
 
   const tasksContainer = document.getElementById('tasks-container');
+  let lastMove = null;
   const btnClearCompleted = document.getElementById('btn-clear-completed');
   const btnOpenFolder = document.getElementById('btn-open-folder');
 
@@ -63,6 +71,52 @@ export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilt
     return true;
   }
 
+  // Posts a card button's action. The button is disabled meanwhile, which drops its focus;
+  // it gets focus back unless a render replaced it (tasks-view.js restores focus then).
+  async function runAction(btn, action, id, to, messages) {
+    if (action === 'move' && anchorTask) anchorTask(id);
+    const hadFocus = btn && document.activeElement === btn;
+    if (btn) {
+      btn.disabled = true;
+      btn.dataset.busy = '1';
+    }
+    try {
+      const query = to ? `?to=${encodeURIComponent(to)}` : '';
+      const done = await postAction(`/api/${action}/${encodeURIComponent(id)}${query}`, messages);
+      if (action === 'move' && !done && anchorTask) anchorTask(null);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        delete btn.dataset.busy;
+        if (hadFocus && btn.isConnected && (!document.activeElement || document.activeElement === document.body)) {
+          btn.focus({ preventScroll: true });
+        }
+      }
+    }
+  }
+
+  // detail is 0 for a keyboard press, which always means the focused button.
+  function rememberMove(event, id, to) {
+    lastMove = event.detail > 0 ? { id, to, x: event.clientX, y: event.clientY, at: Date.now() } : null;
+  }
+
+  function repeatedMove(event) {
+    if (!lastMove || event.detail === 0) return null;
+    if (Date.now() - lastMove.at > REPEAT_MOVE_MS) return null;
+    if (Math.hypot(event.clientX - lastMove.x, event.clientY - lastMove.y) > REPEAT_MOVE_PX) return null;
+    return lastMove;
+  }
+
+  // Captured, so a repeated move click never reaches whatever now sits under the pointer.
+  tasksContainer.addEventListener('click', (e) => {
+    const repeat = repeatedMove(e);
+    if (!repeat) return;
+    e.stopPropagation();
+    e.preventDefault();
+    repeat.at = Date.now();
+    runAction(null, 'move', repeat.id, repeat.to, TASK_ACTIONS.find(a => a.action === 'move'));
+  }, true);
+
   // Delegated event listener for task cards (clear, pause/resume, retry, cancel, open file,
   // copy URL, map provider)
   tasksContainer.addEventListener('click', async (e) => {
@@ -76,13 +130,9 @@ export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilt
     for (const { selector, action, ...messages } of TASK_ACTIONS) {
       const btn = e.target.closest(selector);
       if (!btn) continue;
-      btn.disabled = true;
-      try {
-        const query = btn.dataset.to ? `?to=${encodeURIComponent(btn.dataset.to)}` : '';
-        await postAction(`/api/${action}/${encodeURIComponent(btn.dataset.id)}${query}`, messages);
-      } finally {
-        btn.disabled = false;
-      }
+      const { id, to } = btn.dataset;
+      if (action === 'move') rememberMove(e, id, to);
+      await runAction(btn, action, id, to, messages);
       return;
     }
 
