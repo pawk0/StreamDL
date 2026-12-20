@@ -1,4 +1,5 @@
-import { apiError, clampedInt, providerId, showToast } from './ui.js';
+import { clampedInt, providerId, showToast } from './ui.js';
+import { loadSettings, saveSettings } from './settings-api.js';
 
 export function initProviderMapping({ refresh: fetchQueue }) {
   // Quick Map Provider Modal Elements
@@ -80,34 +81,21 @@ export function initProviderMapping({ refresh: fetchQueue }) {
     });
   }
 
-  // Reads the saved settings, lets `mutate` change them in place and saves them back, then
-  // toasts the outcome. `mutate` returns false to cancel after showing its own message;
-  // `ok` is called after it, so it can name what was changed.
-  async function updateSettings(mutate, { ok, fail }) {
+  // Reads the saved providers, lets `mutate` change the list in place and saves only that
+  // list back, then toasts the outcome. `mutate` returns false to cancel after showing its
+  // own message; `ok` is called after it, so it can name what was changed.
+  async function updateProviders(mutate, { ok, fail }) {
     try {
-      const res = await fetch('/api/settings');
-      const data = await res.json();
-      if (!res.ok) throw new Error(apiError(data, fail));
-      const settings = data.settings || {};
-      if (mutate(settings) === false) return;
-
-      const saveRes = await fetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(settings)
-      });
-      const saveData = await saveRes.json();
-      if (!saveData.success) {
-        showToast(apiError(saveData, fail), 'error');
-        return;
-      }
-      showToast(ok(), 'success');
-      closeMapModal();
-      fetchQueue();
+      const { providers } = await loadSettings(fail);
+      if (mutate(providers) === false) return;
+      await saveSettings({ providers }, fail);
     } catch (err) {
-      console.error(err);
-      showToast(fail, 'error');
+      showToast(err.message, 'error');
+      return;
     }
+    showToast(ok(), 'success');
+    closeMapModal();
+    fetchQueue();
   }
 
   // Option 1: Add domain pattern to existing provider
@@ -121,8 +109,8 @@ export function initProviderMapping({ refresh: fetchQueue }) {
       const patternToAdd = `*${currentMapDomain}*`;
       let providerName = '';
 
-      await updateSettings(settings => {
-        const prov = (settings.providers || []).find(p => p.id === selectedId);
+      await updateProviders(providers => {
+        const prov = providers.find(p => p.id === selectedId);
         if (!prov) {
           showToast('Selected provider not found in settings', 'error');
           return false;
@@ -161,16 +149,15 @@ export function initProviderMapping({ refresh: fetchQueue }) {
       const limit = inputNewProviderLimit ? clampedInt(inputNewProviderLimit) : null;
       const genId = providerId(name) || ('prov_' + Date.now());
 
-      await updateSettings(settings => {
-        if (!settings.providers) settings.providers = [];
-        const existing = settings.providers.find(p => p.id === genId);
+      await updateProviders(providers => {
+        const existing = providers.find(p => p.id === genId);
         if (existing) {
           patterns.forEach(pat => {
             if (!existing.patterns.includes(pat)) existing.patterns.push(pat);
           });
           if (limit !== null) existing.max_concurrent = limit;
         } else {
-          settings.providers.push({
+          providers.push({
             id: genId,
             name: name,
             patterns: patterns,

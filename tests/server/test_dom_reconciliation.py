@@ -1,3 +1,4 @@
+import copy
 import json
 from pathlib import Path
 
@@ -6,10 +7,16 @@ from jinja2 import Environment, FileSystemLoader
 from playwright.sync_api import sync_playwright
 
 from server.app import FORM_LIMITS
+from server.config import DEFAULT_SETTINGS
 
 INDEX_HTML_PATH = Path(__file__).resolve().parent.parent.parent / "server" / "templates" / "index.html"
 APP_JS_PATH = Path(__file__).resolve().parent.parent.parent / "server" / "static" / "js" / "app.js"
 BASE_TEST_URL = "http://localhost:17921"
+
+
+def saved_settings(**overrides):
+    """Settings as /api/settings returns them: complete, so the dashboard needs no fallbacks."""
+    return {**copy.deepcopy(DEFAULT_SETTINGS), "providers": [], "download_dir": "d", **overrides}
 
 
 @pytest.fixture(scope="module")
@@ -496,7 +503,7 @@ def test_dashboard_settings_mapping_and_download_workflow(browser_context):
             close() { this.closed = true; }
         };
     """)
-    settings = {"providers": [], "max_concurrent": 3, "download_dir": "test-downloads"}
+    settings = saved_settings(download_dir="test-downloads")
     downloads = []
     task = {
         "id": "mapping-task", "title": "Sample", "url": "https://example.com/video.mp4",
@@ -569,7 +576,7 @@ def test_dashboard_download_form_uses_saved_default_quality_and_format(browser_c
         window.EventSource = class { constructor() {} addEventListener() {} close() {} };
         window.setInterval = () => 0;
     """)
-    settings = {"providers": [], "max_concurrent": 3, "download_dir": "d", "default_quality": "720p", "default_format": "mkv"}
+    settings = saved_settings(default_quality="720p", default_format="mkv")
     downloads = []
 
     def settings_response(route):
@@ -848,7 +855,7 @@ def open_rendered_dashboard(browser_context, tasks, settings=None):
         };
         window.setInterval = () => 0;
     """)
-    settings = settings if settings is not None else {"providers": [], "max_concurrent": 3, "download_dir": "d"}
+    settings = settings if settings is not None else saved_settings()
 
     def settings_response(route):
         if route.request.method == "POST":
@@ -945,7 +952,7 @@ def test_new_provider_limit_clamped_to_rendered_bounds(browser_context, entered,
 
     task = {"id": "t", "title": "T", "url": "https://example.com/v.mp4", "status": "queued",
             "provider_id": "example.com", "provider": "example.com"}
-    settings = {"providers": [], "max_concurrent": 3, "download_dir": "d"}
+    settings = saved_settings()
     page = open_rendered_dashboard(browser_context, [task], settings)
     try:
         page.goto(f"{BASE_TEST_URL}/")
@@ -964,8 +971,7 @@ def test_new_provider_limit_clamped_to_rendered_bounds(browser_context, entered,
 def test_settings_form_saves_provider_id_and_clamped_reserve(browser_context):
     from playwright.sync_api import expect
 
-    settings = {"providers": [{"id": "mysite", "name": "My Site!", "patterns": ["*example.com*"]}],
-                "max_concurrent": 3, "download_dir": "d", "min_free_space_mb": 500}
+    settings = saved_settings(providers=[{"id": "mysite", "name": "My Site!", "patterns": ["*example.com*"]}])
     page = open_rendered_dashboard(browser_context, [], settings)
     try:
         page.goto(f"{BASE_TEST_URL}/")
@@ -982,6 +988,72 @@ def test_settings_form_saves_provider_id_and_clamped_reserve(browser_context):
         assert settings["providers"] == [{"id": "mysite", "name": "My Site!", "patterns": ["*example.com*"],
                                           "max_concurrent": 3, "max_fragments": None}]
         assert settings["min_free_space_mb"] == FORM_LIMITS["free_space_mb"]["min"]
+    finally:
+        page.close()
+
+
+def test_provider_dialog_saves_only_the_provider_list(browser_context):
+    """Saving every setting would overwrite changes another tab made after the dialog's read."""
+    from playwright.sync_api import expect
+
+    task = {"id": "t", "title": "T", "url": "https://example.com/v.mp4", "status": "queued",
+            "provider_id": "example.com", "provider": "example.com"}
+    settings = saved_settings(providers=[{"id": "site", "name": "Site", "patterns": ["*site.com*"], "max_concurrent": 2}])
+    page = open_rendered_dashboard(browser_context, [task], settings)
+    posted = []
+    page.on("request", lambda request: posted.append(request.post_data_json)
+            if request.method == "POST" and request.url.endswith("/api/settings") else None)
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.locator(".btn-map-provider").click()
+        page.locator("#btn-submit-add-domain").click()
+        expect(page.locator("#modal-map-provider")).not_to_have_class("modal-backdrop open")
+        expect(page.locator("#toast-container .toast.success")).to_have_text("Added *example.com* to Site!")
+        assert posted == [{"providers": [
+            {"id": "site", "name": "Site", "patterns": ["*site.com*", "*example.com*"], "max_concurrent": 2}
+        ]}]
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize(
+    ("method", "status", "body", "toast"),
+    [
+        ("GET", 500, {"success": False, "error": "Settings unavailable"}, "Settings unavailable"),
+        ("GET", 502, None, "Failed to load settings"),
+        ("POST", 500, {"success": False, "error": "Could not save settings"}, "Could not save settings"),
+        ("POST", 422, {"detail": [{"type": "value_error", "loc": ["body", "download_dir"],
+                                   "msg": "Value error, Download directory must not be blank"}]},
+         "Download directory must not be blank"),
+    ],
+    ids=["load-error", "load-not-json", "save-error", "save-invalid"],
+)
+def test_settings_dialog_reports_api_failures(browser_context, method, status, body, toast):
+    from playwright.sync_api import expect
+
+    page = open_rendered_dashboard(browser_context, [])
+    settings = saved_settings()
+
+    def settings_response(route):
+        if route.request.method != method:
+            route.fulfill(json={"success": True, "settings": settings})
+        elif body is None:
+            route.fulfill(status=status, content_type="text/html", body="<html>Bad Gateway</html>")
+        else:
+            route.fulfill(status=status, json=body)
+
+    page.route(f"{BASE_TEST_URL}/api/settings", settings_response)
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.locator("#btn-open-settings").click()
+        if method == "POST":
+            page.locator('#form-settings button[type="submit"]').click()
+        expect(page.locator("#toast-container .toast.error")).to_have_text(toast)
+        # A failed load never opens the dialog; a failed save keeps it open for another try.
+        if method == "GET":
+            expect(page.locator("#modal-settings")).not_to_have_class("modal-backdrop open")
+        else:
+            expect(page.locator("#modal-settings")).to_have_class("modal-backdrop open")
     finally:
         page.close()
 
