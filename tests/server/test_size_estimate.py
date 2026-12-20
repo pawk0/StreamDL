@@ -509,8 +509,16 @@ def queued_task(task_id: str, **size: Any) -> dict[str, Any]:
              "stated": ("≈ 1.0 GB", "Size the page states for this file; rounded, and the download may pick another version")},
         ),
         ([queued_task("pending")], {"pending": None}),
+        (
+            # A resumed or retried task falls back to the size its earlier run reported.
+            [queued_task("resumed", total_bytes=GIB, total_str="1.0 GB", size_checked=True),
+             queued_task("both", total_bytes=GIB, total_str="1.0 GB", estimated_bytes=2 * GIB,
+                         estimated_str="2.0 GB", estimate_kind="exact")],
+            {"resumed": ("≈ 1.0 GB", "Download size reported when this download last ran"),
+             "both": ("2.0 GB", "Download size reported by the source")},
+        ),
     ],
-    ids=["mixed", "all-known", "none-known"],
+    ids=["mixed", "all-known", "none-known", "earlier-run"],
 )
 def test_dashboard_shows_queued_sizes(browser, tasks, card_sizes):
     from playwright.sync_api import expect

@@ -616,6 +616,8 @@ function apiErrorMessage(data, fallback) {
   if (data && typeof data.detail === "string") return data.detail;
   if (data && Array.isArray(data.detail)) {
     const messages = data.detail.filter(item => item && typeof item.msg === "string").map(item => {
+      // The server's own validators (server/models.py) write whole sentences; pydantic only prefixes them.
+      if (item.type === "value_error") return item.msg.replace(/^Value error, /, "");
       const location = Array.isArray(item.loc) ? item.loc.filter(part => typeof part === "string" || typeof part === "number").filter(part => part !== "body").join(".") : "";
       return location ? `${location}: ${item.msg}` : item.msg;
     });
