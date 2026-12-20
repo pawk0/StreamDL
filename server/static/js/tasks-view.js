@@ -70,6 +70,15 @@ function sizeEstimateHtml(task) {
   return '';
 }
 
+// Fragment requests a fragmented (HLS/DASH) download has in flight, as the server measures them;
+// nothing for downloads without fragments.
+function fragmentsHtml(task) {
+  const n = task.active_fragments;
+  if (!Number.isInteger(n) || n < 1) return '';
+  const label = `${n} parallel fragment${n === 1 ? '' : 's'}`;
+  return `<span class="task-fragments" title="Fragment requests in flight right now">🧩 ${label}</span>`;
+}
+
 // Second footer of the "Free Space" card: the extra disk space unfinished tasks (queued,
 // running, paused) still need. Empty when nothing is unfinished.
 function pendingNoteText(remainingSizeStr, unknownCount) {
@@ -343,6 +352,7 @@ export function createTasksView() {
         metricsHtml = `
           <span>${escapeHtml(task.downloaded_str)} / ${escapeHtml(task.total_str)}</span>
           <span>⚡ ${escapeHtml(task.speed)}</span>
+          ${fragmentsHtml(task)}
           <span>⏱️ ETA: ${escapeHtml(task.eta)}</span>
           <span>${typeof task.progress === 'number' ? task.progress.toFixed(1) : '0.0'}%</span>
         `;

@@ -362,12 +362,23 @@ class DiskReserveCheck:
         ensure_reserve(self._directory, self._min_free_bytes)
 
 
+# How recently a fragment worker must have reported to count as downloading a fragment.
+# yt-dlp reports each block read; blocks are sized for about a second of transfer.
+ACTIVE_FRAGMENT_WINDOW_SECONDS = 3.0
+
+
 class ProgressTracker:
     """Applies yt-dlp's progress and post-processor hook calls to a task.
 
     on_progress and on_postprocess are the hooks handed to yt-dlp. With
     concurrent_fragment_downloads > 1, yt-dlp calls on_progress from every fragment worker
     at once, so the tracker changes its own state and the task's only under one lock.
+
+    yt-dlp does not report how many fragments are in flight, only the configured thread
+    cap, and it uses fewer threads than that cap (one per stream when it splits the cap
+    between simultaneous streams, none once the fragments run out, one for ffmpeg or a
+    progressive file). Each fragment worker calls the hook from its own thread, so the
+    tracker counts the threads that reported within ACTIVE_FRAGMENT_WINDOW_SECONDS.
     """
 
     def __init__(
@@ -375,6 +386,7 @@ class ProgressTracker:
         task: DownloadTask,
         report_status: StatusReporter,
         check_disk: Callable[[], None] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._task = task
         self._report_status = report_status
@@ -385,6 +397,9 @@ class ProgressTracker:
         self._high_water: dict[str, int] = {}
         self._progress: dict[str, float] = {}
         self._events = 0
+        self._clock = clock
+        # Last progress call per fragment worker thread, by thread ident.
+        self._fragment_workers: dict[int, float] = {}
 
     @property
     def events(self) -> int:
@@ -413,6 +428,8 @@ class ProgressTracker:
                     self._check_disk()
                 self._apply_progress(d, tmpfn or fn)
             elif status == "finished":
+                self._fragment_workers.clear()
+                task.active_fragments = None
                 self._report_status(task, "processing", None)
                 task.progress = 100.0
                 task.speed = "Finalizing..."
@@ -478,6 +495,20 @@ class ProgressTracker:
         task.speed_raw = speed
         task.speed = f"{format_bytes(speed)}/s" if speed else "Calculating..."
         task.eta = format_eta(eta)
+        task.active_fragments = self._count_fragment_workers(frag_index, frag_count)
+
+    def _count_fragment_workers(self, frag_index: object, frag_count: object) -> int | None:
+        """Fragment worker threads that reported lately; None for a download without fragments.
+
+        The caller holds the lock.
+        """
+        if frag_index is None and frag_count is None:
+            return None
+        now = self._clock()
+        self._fragment_workers[threading.get_ident()] = now
+        cutoff = now - ACTIVE_FRAGMENT_WINDOW_SECONDS
+        self._fragment_workers = {k: t for k, t in self._fragment_workers.items() if t >= cutoff}
+        return len(self._fragment_workers)
 
 
 def _is_staged(path: str, staging: str) -> bool:

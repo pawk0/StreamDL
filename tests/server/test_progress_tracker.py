@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from server.engine import (
+    ACTIVE_FRAGMENT_WINDOW_SECONDS,
     DownloadCancelledError,
     DownloadPausedError,
     ProgressTracker,
@@ -119,6 +120,65 @@ def test_concurrent_progress_calls_are_serialized(task):
     assert task.downloaded_bytes == highest
     assert task.progress == round(highest / 10_000 * 100, 1)
     assert 1 <= tracker.events <= threads_count * calls_per_thread
+
+
+def fragment(index: int, count: int = 100) -> dict:
+    return downloading(index * 10, fragment_index=index, fragment_count=count)
+
+
+def report_from_workers(tracker: ProgressTracker, calls: list[dict]) -> None:
+    """Make each progress call from its own thread, as yt-dlp's fragment workers do.
+
+    The threads stay alive until all have reported, as pool threads do, because an
+    ended thread's ident can be reused.
+    """
+    done = threading.Barrier(len(calls))
+
+    def worker(call: dict) -> None:
+        tracker.on_progress(call)
+        done.wait(timeout=10)
+
+    threads = [threading.Thread(target=worker, args=(call,)) for call in calls]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+
+def test_active_fragments_count_workers_that_reported_recently(task):
+    now = [100.0]
+    tracker = ProgressTracker(task, StatusLog(), clock=lambda: now[0])
+
+    report_from_workers(tracker, [fragment(index) for index in range(3)])
+    assert task.active_fragments == 3
+    assert task.to_dict()["active_fragments"] == 3
+
+    # Repeated calls from one worker count once.
+    tracker.on_progress(fragment(3))
+    tracker.on_progress(fragment(4))
+    assert task.active_fragments == 4
+
+    # Workers that went quiet (pool winding down, fragments used up) drop out.
+    now[0] += ACTIVE_FRAGMENT_WINDOW_SECONDS + 0.1
+    tracker.on_progress(fragment(5))
+    assert task.active_fragments == 1
+
+    tracker.on_progress({"status": "finished", "filename": "video.mp4"})
+    assert task.active_fragments is None
+
+
+def test_active_fragments_absent_for_download_without_fragments(task):
+    tracker = ProgressTracker(task, StatusLog())
+    tracker.on_progress(downloading(10, 100))
+    assert task.active_fragments is None
+
+
+def test_reset_transfer_stats_clears_active_fragments(task):
+    tracker = ProgressTracker(task, StatusLog())
+    tracker.on_progress(fragment(1))
+    assert task.active_fragments == 1
+    task.reset_transfer_stats()
+    assert task.active_fragments is None
 
 
 def test_finished_call_reports_processing_and_sets_output(task, tmp_path):

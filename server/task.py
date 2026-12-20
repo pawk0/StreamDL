@@ -119,6 +119,9 @@ class DownloadTask:
         self.downloaded_bytes = 0
         self.total_bytes: int | float = 0
         self.eta = "--:--"
+        # Fragment requests the running download has in flight, as measured from yt-dlp's
+        # progress calls; None when it downloads no fragments (see ProgressTracker).
+        self.active_fragments: int | None = None
         self.error_message: str | None = None
         self.filepath: str | None = None
         self.filename: str | None = None
@@ -166,6 +169,7 @@ class DownloadTask:
         self.speed = "0 B/s"
         self.speed_raw = 0
         self.eta = "--:--"
+        self.active_fragments = None
 
     def track(self, path: str) -> None:
         """Remember a file the download wrote, so cleanup can find it."""
@@ -206,6 +210,7 @@ class DownloadTask:
             "total_bytes": self.total_bytes,
             "total_str": format_bytes(self.total_bytes) if self.total_bytes > 0 else "Unknown",
             "eta": self.eta,
+            "active_fragments": self.active_fragments,
             "error_message": self.error_message,
             "filename": self.filename,
             "filepath": self.filepath,
