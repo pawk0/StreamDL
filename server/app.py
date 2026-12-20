@@ -3,7 +3,7 @@ import os
 import socket
 import subprocess
 import sys
-from collections import Counter
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, override
@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.sse import EventSourceResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from fastapi.types import DecoratedCallable
 from starlette.responses import Response
 from starlette.types import Scope
 
@@ -29,14 +30,11 @@ from server.config import (
     MIN_CONCURRENT_FRAGMENTS,
     MIN_FREE_SPACE_MB,
     SERVER_PORT,
-    Settings,
     SettingsSaveError,
     load_settings,
-    min_free_space_bytes,
     save_settings,
 )
 from server.diagnostics import console_safe, debug_enabled
-from server.diskspace import disk_summary
 from server.downloader import DownloadManager, DuplicateTaskError, QueueMove
 from server.events import QueuePublisher
 from server.models import (
@@ -48,8 +46,8 @@ from server.models import (
     SettingsPatch,
     StatusResponse,
 )
-from server.task import ACTIVE_STATUSES, TaskStatus, remaining_bytes
-from server.utils import format_bytes, get_header
+from server.queue_view import queue_snapshot, queue_summary
+from server.utils import get_header
 from server.version import APP_VERSION
 
 logger = logging.getLogger("video_dl.app")
@@ -85,6 +83,31 @@ def error_response(message: str, status_code: int) -> JSONResponse:
 def error_responses(*status_codes: int) -> dict[int | str, dict[str, Any]]:
     """OpenAPI `responses` entry documenting DomainError bodies for these status codes."""
     return {code: {"model": DomainError} for code in status_codes}
+
+
+def action_route(
+    path: str, *error_codes: int, method: str = "POST"
+) -> Callable[[DecoratedCallable], DecoratedCallable]:
+    """Register an endpoint answering with an ActionResponse.
+
+    `error_codes` are the statuses whose DomainError bodies the endpoint documents.
+    """
+    return router.api_route(
+        path,
+        methods=[method],
+        response_model=ActionResponse,
+        response_model_exclude_unset=True,
+        responses=error_responses(*error_codes),
+    )
+
+
+def transition_result(
+    manager: DownloadManager, task_id: str, changed: bool, refusal: str
+) -> dict[str, Any] | JSONResponse:
+    """The task after a successful state change, or a 409 with `refusal` when it was refused."""
+    if changed:
+        return {"success": True, "task": manager.get_task(task_id)}
+    return error_response(refusal, 409)
 
 
 def containment_error(base: str, target: str, kind: str, allow_base: bool = True) -> str | None:
@@ -183,18 +206,8 @@ def get_status(manager: Manager):
     }
 
 
-@router.post(
-    "/api/download",
-    response_model=ActionResponse,
-    response_model_exclude_unset=True,
-    responses=error_responses(400, 409),
-)
-@router.post(
-    "/download",
-    response_model=ActionResponse,
-    response_model_exclude_unset=True,
-    responses=error_responses(400, 409),
-)
+@action_route("/api/download", 400, 409)
+@action_route("/download", 400, 409)
 def queue_download(body: DownloadRequest, manager: Manager):
     headers = dict(body.headers or {})
     if body.referer and not get_header(headers, "Referer"):
@@ -230,15 +243,10 @@ def queue_download(body: DownloadRequest, manager: Manager):
 
 @router.get("/api/queue", response_model=QueueResponse)
 def get_queue(manager: Manager):
-    return get_queue_for_manager(manager)
+    return queue_snapshot(manager)
 
 
-@router.post(
-    "/api/cancel/{task_id}",
-    response_model=ActionResponse,
-    response_model_exclude_unset=True,
-    responses=error_responses(404),
-)
+@action_route("/api/cancel/{task_id}", 404)
 def cancel_task(task_id: str, manager: Manager):
     success = manager.cancel_task(task_id)
     if success:
@@ -246,60 +254,27 @@ def cancel_task(task_id: str, manager: Manager):
     return error_response("Task not found or already finished", 404)
 
 
-@router.post(
-    "/api/pause/{task_id}",
-    response_model=ActionResponse,
-    response_model_exclude_unset=True,
-    responses=error_responses(409),
-)
+@action_route("/api/pause/{task_id}", 409)
 def pause_task(task_id: str, manager: Manager):
-    if manager.pause_task(task_id):
-        return {"success": True, "task": manager.get_task(task_id)}
-    return error_response("Task not found or cannot be paused", 409)
+    return transition_result(manager, task_id, manager.pause_task(task_id), "Task not found or cannot be paused")
 
 
-@router.post(
-    "/api/resume/{task_id}",
-    response_model=ActionResponse,
-    response_model_exclude_unset=True,
-    responses=error_responses(409),
-)
+@action_route("/api/resume/{task_id}", 409)
 def resume_task(task_id: str, manager: Manager):
-    if manager.resume_task(task_id):
-        return {"success": True, "task": manager.get_task(task_id)}
-    return error_response("Task not found or cannot be resumed", 409)
+    return transition_result(manager, task_id, manager.resume_task(task_id), "Task not found or cannot be resumed")
 
 
-@router.post(
-    "/api/start/{task_id}",
-    response_model=ActionResponse,
-    response_model_exclude_unset=True,
-    responses=error_responses(409),
-)
+@action_route("/api/start/{task_id}", 409)
 def start_task(task_id: str, manager: Manager):
-    if manager.start_task(task_id):
-        return {"success": True, "task": manager.get_task(task_id)}
-    return error_response("Task not found or not queued", 409)
+    return transition_result(manager, task_id, manager.start_task(task_id), "Task not found or not queued")
 
 
-@router.post(
-    "/api/move/{task_id}",
-    response_model=ActionResponse,
-    response_model_exclude_unset=True,
-    responses=error_responses(409),
-)
+@action_route("/api/move/{task_id}", 409)
 def move_task(task_id: str, to: QueueMove, manager: Manager):
-    if manager.move_task(task_id, to):
-        return {"success": True, "task": manager.get_task(task_id)}
-    return error_response("Task not found or not queued", 409)
+    return transition_result(manager, task_id, manager.move_task(task_id, to), "Task not found or not queued")
 
 
-@router.post(
-    "/api/retry/{task_id}",
-    response_model=ActionResponse,
-    response_model_exclude_unset=True,
-    responses=error_responses(409),
-)
+@action_route("/api/retry/{task_id}", 409)
 def retry_task(task_id: str, manager: Manager):
     try:
         retried = manager.retry_task(task_id)
@@ -308,44 +283,28 @@ def retry_task(task_id: str, manager: Manager):
         return error_response(
             "Another download with the same name or URL is already queued or downloading", 409
         )
-    if retried:
-        return {"success": True, "task": manager.get_task(task_id)}
-    return error_response("Task not found or has not failed", 409)
+    return transition_result(manager, task_id, retried, "Task not found or has not failed")
 
 
-@router.post(
-    "/api/clear", response_model=ActionResponse, response_model_exclude_unset=True
-)
+@action_route("/api/clear")
 def clear_tasks(manager: Manager):
     manager.clear_finished()
     return {"success": True, "message": "Cleared finished tasks"}
 
 
-@router.post(
-    "/api/clear/{task_id}",
-    response_model=ActionResponse,
-    response_model_exclude_unset=True,
-    responses=error_responses(409),
-)
+@action_route("/api/clear/{task_id}", 409)
 def clear_task(task_id: str, manager: Manager):
     if manager.clear_task(task_id):
         return {"success": True, "message": f"Task {task_id} cleared"}
     return error_response("Task not found or not finished", 409)
 
 
-@router.get(
-    "/api/settings", response_model=ActionResponse, response_model_exclude_unset=True
-)
+@action_route("/api/settings", method="GET")
 def manage_settings():
     return {"success": True, "settings": load_settings()}
 
 
-@router.post(
-    "/api/settings",
-    response_model=ActionResponse,
-    response_model_exclude_unset=True,
-    responses=error_responses(500),
-)
+@action_route("/api/settings", 500)
 def update_settings(body: SettingsPatch, manager: Manager):
     try:
         updated = save_settings(body.model_dump(exclude_unset=True))
@@ -356,12 +315,7 @@ def update_settings(body: SettingsPatch, manager: Manager):
     return {"success": True, "settings": updated}
 
 
-@router.post(
-    "/api/open-folder",
-    response_model=ActionResponse,
-    response_model_exclude_unset=True,
-    responses=error_responses(400, 403, 404, 500),
-)
+@action_route("/api/open-folder", 400, 403, 404, 500)
 def open_folder(body: FolderRequest | None = None):
     base_dir = os.path.realpath(load_settings()["download_dir"])
     req_folder = (body.folder or "").strip() if body else ""
@@ -388,12 +342,7 @@ def open_folder(body: FolderRequest | None = None):
         return error_response("Could not open the folder; see the server log for details", 500)
 
 
-@router.post(
-    "/api/open-file/{task_id}",
-    response_model=ActionResponse,
-    response_model_exclude_unset=True,
-    responses=error_responses(400, 403, 404, 500),
-)
+@action_route("/api/open-file/{task_id}", 400, 403, 404, 500)
 def open_file(task_id: str, manager: Manager):
     task = manager.get_task(task_id)
     if not task or not task.get("filepath"):
@@ -432,7 +381,7 @@ def create_app(manager: DownloadManager | None = None) -> FastAPI:
 
         active_manager = manager or DownloadManager()
         application.state.manager = active_manager
-        publisher = QueuePublisher(lambda: get_queue_for_manager(active_manager))
+        publisher = QueuePublisher(lambda: queue_snapshot(active_manager))
         application.state.publisher = publisher
         active_manager.start()
         try:
@@ -457,36 +406,6 @@ def create_app(manager: DownloadManager | None = None) -> FastAPI:
         name="static",
     )
     return application
-
-
-def download_disk_summary(settings: Settings) -> dict[str, Any] | None:
-    return disk_summary(settings["download_dir"], min_free_space_bytes(settings))
-
-
-def queue_summary(settings: Settings, tasks: list[dict[str, Any]]) -> dict[str, Any]:
-    """Counters, limits and free space shared by /api/status and the queue snapshot."""
-    statuses: Counter[TaskStatus] = Counter(t["status"] for t in tasks)
-    remaining = [remaining_bytes(t) for t in tasks]
-    left = sum(r for r in remaining if r)
-    return {
-        "active_count": sum(statuses[s] for s in ACTIVE_STATUSES),
-        "queued_count": statuses["queued"],
-        "remaining_bytes": left,
-        "remaining_size_str": format_bytes(left) if left else None,
-        "remaining_unknown_count": remaining.count(None),
-        "max_concurrent": settings["max_concurrent"],
-        "max_concurrent_per_provider": settings["max_concurrent_per_provider"],
-        "download_dir": settings["download_dir"],
-        "disk": download_disk_summary(settings),
-    }
-
-
-def get_queue_for_manager(manager: DownloadManager) -> dict[str, Any]:
-    settings = load_settings()
-    tasks = manager.get_all_tasks()
-    return QueueResponse.model_validate(
-        {"tasks": tasks, "providers": settings["providers"], **queue_summary(settings, tasks)}
-    ).model_dump()
 
 
 @router.get("/api/events", response_class=EventSourceResponse)
