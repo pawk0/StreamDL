@@ -407,6 +407,10 @@ def test_resolver_no_fallback_in_strict_mode(monkeypatch, caplog):
 # 6. Engine Execution & Structured SSL Error Reporting
 # =========================================================================
 
+def no_resolver(url, headers=None):
+    """Keep the URL as it is: the Doodstream resolver would fetch the real embed page."""
+
+
 def test_execute_download_provider_ssl_retry_in_auto_mode(monkeypatch, caplog):
     """When a provider download fails with SSL cert error in auto mode, execute_download retries with nocheckcertificate."""
     save_settings({"tls_mode": "auto"})
@@ -438,7 +442,7 @@ def test_execute_download_provider_ssl_retry_in_auto_mode(monkeypatch, caplog):
     monkeypatch.setattr("yt_dlp.YoutubeDL", MockYoutubeDL)
 
     with caplog.at_level("WARNING"):
-        execute_download(task, download_dir="C:\\Downloads")
+        execute_download(task, download_dir="C:\\Downloads", resolver=no_resolver)
 
     assert task.status == "completed"
     assert len(attempt_opts) == 2
@@ -539,7 +543,7 @@ def test_execute_download_strict_mode_fails_on_ssl(monkeypatch):
 
     monkeypatch.setattr("yt_dlp.YoutubeDL", MockYoutubeDL)
 
-    execute_download(task, download_dir="C:\\Downloads")
+    execute_download(task, download_dir="C:\\Downloads", resolver=no_resolver)
 
     assert task.status == "failed"
     assert attempts == 1
