@@ -436,7 +436,7 @@ def test_queue_and_sse_accept_estimated_sizes(streaming_server, manager, total_b
 
 
 @pytest.mark.parametrize("active_fragments", [None, 3], ids=["no-fragments", "fragmented"])
-def test_queue_and_sse_report_active_fragments(streaming_server, manager, active_fragments):
+def test_queue_and_sse_report_active_fragments_and_stream_type(streaming_server, manager, active_fragments):
     task = DownloadTask("fragments", "https://example.com/master.m3u8")
     task.status = "downloading"
     task.active_fragments = active_fragments
@@ -448,10 +448,12 @@ def test_queue_and_sse_report_active_fragments(streaming_server, manager, active
     with httpx2.Client(base_url=base, timeout=3) as client:
         snapshot = client.get("/api/queue").json()
         assert snapshot["tasks"][0]["active_fragments"] == active_fragments
+        assert snapshot["tasks"][0]["stream_type"] == "hls"
         with client.stream("GET", "/api/events") as stream:
             event = next_event(stream.iter_lines())
             data = next(line[6:] for line in event if line.startswith("data: "))
             assert json.loads(data)["tasks"][0]["active_fragments"] == active_fragments
+            assert json.loads(data)["tasks"][0]["stream_type"] == "hls"
 
 
 def test_uvicorn_shutdown_with_open_stream(streaming_server, caplog):

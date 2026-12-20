@@ -45,6 +45,7 @@ from server.diskspace import (
 )
 from server.patches import apply_ytdlp_patches
 from server.resolvers import UrlResolver, resolve_url
+from server.streams import stream_type_from_info
 from server.task import DownloadTask, apply_worker_status
 from server.utils import (
     FALLBACK_USER_AGENT,
@@ -276,11 +277,12 @@ NameClaimer = Callable[[DownloadTask, str, str], str]
 
 
 def apply_info_metadata(task: DownloadTask, info: Mapping[str, Any]) -> None:
-    """Adopt the title (only over a placeholder) and thumbnail yt-dlp extracted."""
+    """Adopt the title (only over a placeholder), thumbnail and stream type yt-dlp extracted."""
     extracted = info.get("title")
     if extracted and not is_generic_title(extracted) and is_generic_title(task.title):
         task.title = extracted
     task.thumbnail = info.get("thumbnail") or task.thumbnail
+    task.stream_type = stream_type_from_info(info) or task.stream_type
 
 
 def estimate_task_space(task: DownloadTask, info: Any) -> SpaceEstimate | None:
@@ -845,6 +847,7 @@ def _probe_once(
         info = ydl.extract_info(url, download=False)
         if not info:
             return None
+        task.stream_type = stream_type_from_info(info) or task.stream_type
         estimate = estimate_task_space(task, info)
         if estimate is not None and estimate.kind == "exact":
             return estimate
@@ -853,12 +856,13 @@ def _probe_once(
 
 
 def probe_download_size(task: DownloadTask, resolver: UrlResolver | None = None) -> SpaceEstimate | None:
-    """Estimate how many bytes a task will download, without downloading or changing it.
+    """Estimate how many bytes a task will download, without downloading.
 
     Uses the resolver, options, cookies and TLS fallback the download itself would, so the
     estimate matches the format the download picks. Returns the best-ranked estimate found
     (its `download` and `kind`), None when the size cannot be told, and raises when
-    extraction fails. The caller owns the task and offers the result to it.
+    extraction fails. The only change to the task is its stream type, which is display
+    only; the caller owns the task and offers the estimate to it.
     """
     settings = load_settings()
     url, headers = _resolve_stream(task, resolver or resolve_url)
