@@ -157,6 +157,8 @@ class TaskResponse(BaseModel):
     total_bytes: int | float
     total_str: str
     eta: str
+    # Fragment requests in flight, measured; None for downloads without fragments.
+    active_fragments: int | None = None
     error_message: str | None
     filename: str | None
     filepath: str | None
