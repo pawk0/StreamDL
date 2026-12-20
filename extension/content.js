@@ -1,18 +1,21 @@
 // Content script to detect HTML5 video sources rendered in the DOM, including iframes,
-// embedded player frames, and player sources reported by page_hooks.js.
+// embedded player frames, a site's own download buttons, and player sources reported by
+// page_hooks.js.
 (function () {
   // From utils.js, listed before this file in the manifest.
-  const { isHttpUrl, isLikelyPlayerEmbed } = globalThis.StreamDLUtils;
+  const { isHttpUrl, isLikelyPlayerEmbed, downloadLinkUrl, cleanLinkLabel } = globalThis.StreamDLUtils;
 
   const registeredUrls = new Set();
   const registeredEmbeds = new Set();
   const registeredPlayerSources = new Set();
+  const registeredDownloadLinks = new Set();
 
   // Same names as in page_hooks.js, which runs in the page's own JavaScript world.
   const PLAYER_SOURCE_EVENT = "streamdl:player-source";
   const BRIDGE_READY_EVENT = "streamdl:bridge-ready";
   // Bounds what a page can make this script send, however many events it fires.
   const MAX_PLAYER_SOURCES = 50;
+  const MAX_DOWNLOAD_LINKS = 50;
 
   function send(message) {
     try {
@@ -90,9 +93,31 @@
     });
   }
 
+  // A site's own download buttons, which keep their address in data-href instead of an
+  // <a href>: <span class="download-link" data-href=".../clip_720p.mp4/?download=true">.
+  // Only addresses of stream files count, so data-href on other elements is passed over.
+  // The button's text ("MP4 720p, 73.54 Mb") names the choice in the popup.
+  function checkDownloadLinks() {
+    if (registeredDownloadLinks.size >= MAX_DOWNLOAD_LINKS) return;
+    document.querySelectorAll("[data-href]").forEach((el) => {
+      if (registeredDownloadLinks.size >= MAX_DOWNLOAD_LINKS) return;
+      const url = downloadLinkUrl(el.getAttribute("data-href"), document.baseURI);
+      if (!url || registeredDownloadLinks.has(url)) return;
+      registeredDownloadLinks.add(url);
+      send({
+        action: "REGISTER_DOWNLOAD_LINK",
+        url,
+        label: cleanLinkLabel(el.textContent),
+        referer: window.location.href,
+        title: document.title || ""
+      });
+    });
+  }
+
   function checkPage() {
     checkMediaElements();
     checkEmbeds();
+    checkDownloadLinks();
   }
 
   // Sources a player was configured with, reported by page_hooks.js. The detail is a JSON
@@ -150,6 +175,6 @@
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ["src", "data-src", "data-lazy-src"]
+    attributeFilter: ["src", "data-src", "data-lazy-src", "data-href"]
   });
 })();

@@ -804,3 +804,144 @@ def test_embed_is_not_listed_after_its_stream(fresh_worker):
         {"action": "REGISTER_EMBED", "url": "https://voe.sx/e/abc123", "referer": PAGE},
     )
     assert [s["url"] for s in streams] == ["https://cdn.example.net/hls/abc/master.m3u8"]
+
+
+# --- A site's own download buttons ---
+
+LINK_720 = "https://site.example.com/get_file/3/4fbc/56000/56297/56297_720p.mp4/?v-acctoken=HTxq&download=true"
+LINK_480 = "https://site.example.com/get_file/3/dbde/56000/56297/56297.mp4/?v-acctoken=kLkw&download=true"
+
+
+def link_message(url, label="MP4 720p, 73.54 Mb"):
+    return {"action": "REGISTER_DOWNLOAD_LINK", "url": url, "label": label, "referer": PAGE, "title": "Clip"}
+
+
+def test_download_links_are_listed_apart_and_deduplicated(fresh_worker):
+    streams = send(
+        fresh_worker(),
+        link_message(LINK_720, "  MP4\n 720p,   73.54 Mb "),
+        link_message(LINK_480, "MP4 480p, 46.02 Mb"),
+        link_message(LINK_720),
+        link_message("https://site.example.com/members/login/", "Log in"),
+        link_message("javascript:alert(1)"),
+    )
+    assert [(s["url"], s["label"]) for s in streams] == [
+        (LINK_720, "MP4 720p, 73.54 Mb"),
+        (LINK_480, "MP4 480p, 46.02 Mb"),
+    ]
+    link = streams[0]
+    assert link["isDownloadLink"] is True
+    assert link["isMaster"] is False
+    assert link["type"] == "Download Link"
+    assert link["filename"] == "56297_720p.mp4"
+    assert link["referer"] == PAGE
+    assert link["title"] == "Clip"
+    assert link["headers"] == {}
+
+
+def test_captured_streams_keep_download_links_intact(fresh_worker):
+    page = fresh_worker()
+    send(page, {"action": "REGISTER_DOM_MEDIA", "url": LINK_480})
+    send(page, link_message(LINK_720))
+    streams = page.evaluate("""async ([same, sibling]) => {
+        window.__requestListeners[0]({tabId: 7, url: same, type: "media"});
+        window.__requestListeners[0]({tabId: 7, url: sibling, type: "media"});
+        window.__sendHeadersListeners[0]({tabId: 7, url: same,
+            requestHeaders: [{name: "Cookie", value: "stale=1"}, {name: "User-Agent", value: "UA"}]});
+        return await window.__getStreams(7);
+    }""", [LINK_720, "https://site.example.com/get_file/3/4fbc/56000/56297/56297_1080p.mp4/?t=1"])
+    by_url = {s["url"]: s for s in streams}
+    assert len(streams) == 3
+    assert by_url[LINK_720]["isDownloadLink"] is True
+    assert by_url[LINK_720]["headers"] == {}
+    assert by_url[LINK_480]["type"] == "MP4 Video"
+
+    # A link for an address already captured takes its place.
+    streams = send(page, link_message(LINK_480, "MP4 480p, 46.02 Mb"))
+    assert [s["url"] for s in streams if s["url"] == LINK_480] == [LINK_480]
+    assert next(s for s in streams if s["url"] == LINK_480)["isDownloadLink"] is True
+
+
+MOCK_COOKIES_JS = """cookies => {
+    window.__cookieQueries = [];
+    window.chrome.cookies = {
+        getAllCookieStores: () => Promise.resolve([
+            {id: "0", tabIds: [3]},
+            {id: "private", tabIds: [7]},
+        ]),
+        getAll: (details) => {
+            window.__cookieQueries.push(details);
+            return Promise.resolve(details.storeId === "private" ? cookies : [{name: "other", value: "store"}]);
+        },
+    };
+}"""
+
+SEND_POPUP_DOWNLOAD_JS = """([payload, tabId]) => new Promise(resolve =>
+    window.__messageListeners[0]({action: "SEND_DOWNLOAD", payload, tabId}, window.__POPUP_SENDER, resolve))"""
+
+
+def queue_from_popup(page, url, tab_id=7, headers=None):
+    payloads = []
+
+    def capture_download(route):
+        payloads.append(route.request.post_data_json)
+        route.fulfill(status=200, content_type="application/json", body='{"success": true}')
+
+    page.route("**/api/download", capture_download)
+    payload = {"url": url, "referer": PAGE, "page_url": PAGE, "headers": headers or {}}
+    result = page.evaluate(SEND_POPUP_DOWNLOAD_JS, [payload, tab_id])
+    page.unroute("**/api/download")
+    assert result["success"] is True
+    assert len(payloads) == 1
+    return payloads[0]["headers"]
+
+
+def test_download_link_is_queued_with_the_tabs_cookies(fresh_worker):
+    page = fresh_worker()
+    send(page, link_message(LINK_720))
+    page.evaluate(MOCK_COOKIES_JS, [
+        {"name": "PHPSESSID", "value": "sess", "path": "/"},
+        {"name": "member_id", "value": "member", "path": "/"},
+    ])
+    headers = queue_from_popup(page, LINK_720, headers={"cookie": "old=1"})
+    assert headers["Cookie"] == "PHPSESSID=sess; member_id=member"
+    assert "cookie" not in headers
+    assert headers["Referer"] == PAGE
+    assert page.evaluate("() => window.__cookieQueries") == [{"url": LINK_720, "storeId": "private"}]
+
+
+CROSS_SITE_LINK = "https://bank.example.org/statements/2026.mp4"
+
+
+@pytest.mark.parametrize(
+    ("url", "tab_id", "cookies_api"),
+    [
+        (LINK_480, 7, True),
+        (LINK_720, 3, True),
+        (LINK_720, None, True),
+        (LINK_720, 7, False),
+        (CROSS_SITE_LINK, 7, True),
+    ],
+    ids=["not-a-link", "other-tab", "no-tab", "no-cookies-api", "other-site"],
+)
+def test_only_listed_same_site_download_links_get_cookies(fresh_worker, url, tab_id, cookies_api):
+    page = fresh_worker()
+    send(page, link_message(LINK_720), link_message(CROSS_SITE_LINK))
+    if cookies_api:
+        page.evaluate(MOCK_COOKIES_JS, [{"name": "PHPSESSID", "value": "sess", "path": "/"}])
+    headers = queue_from_popup(page, url, tab_id=tab_id, headers={"Cookie": "captured=1"})
+    assert headers["Cookie"] == "captured=1"
+
+
+def test_unreadable_cookies_leave_download_unchanged(fresh_worker):
+    page = fresh_worker()
+    send(page, link_message(LINK_720))
+    page.evaluate("""() => {
+        window.chrome.cookies = {
+            getAllCookieStores: () => Promise.resolve([]),
+            getAll: () => Promise.reject(new Error("firstPartyDomain is required")),
+        };
+    }""")
+    headers = queue_from_popup(page, LINK_720)
+    assert "Cookie" not in headers
+    assert headers["Referer"] == PAGE

@@ -178,3 +178,78 @@ def test_pages_without_players_are_untouched(browser):
     assert page.evaluate("() => [window.__before, window.__after]") == ["undefined,undefined", 5]
     assert page.evaluate("() => window.__messages") == []
     page.close()
+
+
+PREVIEW_LINK = (
+    "https://site.example.com/get_file/3/8a70/56000/56297/56297_preview.mp4/"
+    "?v-acctoken=CTrM&download=true&download_filename=sample-clip_preview.mp4"
+)
+LINK_720 = (
+    "https://site.example.com/get_file/3/4fbc/56000/56297/56297_720p.mp4/"
+    "?v-acctoken=HTxq&download=true&download_filename=sample-clip_720p.mp4"
+)
+
+DOWNLOAD_BUTTONS_HTML = """<!DOCTYPE html><html><head><title>Sample clip</title></head><body>
+<div class="download-video-tab">Download
+    <ul class="download-list">
+        <li><span class="download-link"
+                  data-href="https://site.example.com/get_file/3/8a70/56000/56297/56297_preview.mp4/?v-acctoken=CTrM&amp;download=true&amp;download_filename=sample-clip_preview.mp4"
+                  data-attach-session="PHPSESSID">MP4 Preview, 70.54 Kb</span></li>
+        <li><span class="download-link"
+                  data-href="https://site.example.com/get_file/3/4fbc/56000/56297/56297_720p.mp4/?v-acctoken=HTxq&amp;download=true&amp;download_filename=sample-clip_720p.mp4"
+                  data-attach-session="PHPSESSID">MP4  720p, 73.54 Mb</span></li>
+        <li><span class="download-link" data-href="/get_file/3/dbde/56000/56297/56297.mp4/?download=true"
+                  data-attach-session="PHPSESSID">MP4  480p, 46.02 Mb</span></li>
+    </ul>
+</div>
+<nav><span data-href="/members/login/">Log in</span><div data-href="https://site.example.com/videos/latest/">Latest</div></nav>
+<script>
+  setTimeout(() => {
+    const late = document.createElement("span");
+    late.textContent = "MP4 1080p, 117.00 Mb";
+    late.dataset.href = "https://site.example.com/get_file/3/8d2c/56000/56297/56297_1080p.mp4/?download=true";
+    document.querySelector(".download-list").appendChild(late);
+  }, 50);
+</script>
+</body></html>"""
+
+
+def test_download_buttons_are_listed_with_their_text(browser):
+    page = open_page(browser, {PAGE_URL: DOWNLOAD_BUTTONS_HTML}, EXTENSION_SCRIPTS)
+    page.wait_for_function("() => window.__messages.some(m => m.url && m.url.includes('_1080p.mp4'))")
+    links = page.evaluate("""() => window.__messages
+        .filter(m => m.action === 'REGISTER_DOWNLOAD_LINK')
+        .map(m => [m.url, m.label, m.referer, m.title])""")
+    assert links == [
+        [PREVIEW_LINK, "MP4 Preview, 70.54 Kb", PAGE_URL, "Sample clip"],
+        [LINK_720, "MP4 720p, 73.54 Mb", PAGE_URL, "Sample clip"],
+        ["https://site.example.com/get_file/3/dbde/56000/56297/56297.mp4/?download=true",
+         "MP4 480p, 46.02 Mb", PAGE_URL, "Sample clip"],
+        ["https://site.example.com/get_file/3/8d2c/56000/56297/56297_1080p.mp4/?download=true",
+         "MP4 1080p, 117.00 Mb", PAGE_URL, "Sample clip"],
+    ]
+    assert [m["action"] for m in page.evaluate("() => window.__messages")] == ["REGISTER_DOWNLOAD_LINK"] * 4
+    page.close()
+
+
+# What a Firefox content script sees of a page's URLSearchParams: its iterators are not
+# iterable through the Xray wrapper, so for...of over them throws; forEach still works.
+XRAY_ITERATORS_JS = """
+for (const name of ["values", "keys", "entries"]) {
+  URLSearchParams.prototype[name] = function () { return { next: () => ({ done: true }) }; };
+}
+delete URLSearchParams.prototype[Symbol.iterator];
+"""
+
+
+def test_download_buttons_are_listed_through_firefox_xray_wrappers(browser):
+    scripts = [MOCK_RUNTIME_JS, XRAY_ITERATORS_JS, PAGE_HOOKS_JS, UTILS_JS, CONTENT_JS]
+    page = open_page(browser, {PAGE_URL: DOWNLOAD_BUTTONS_HTML}, scripts)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.wait_for_function("() => window.__messages.some(m => m.url && m.url.includes('_1080p.mp4'))")
+    urls = page.evaluate("() => window.__messages.filter(m => m.action === 'REGISTER_DOWNLOAD_LINK').map(m => m.url)")
+    assert urls[:2] == [PREVIEW_LINK, LINK_720]
+    assert len(urls) == 4
+    assert errors == []
+    page.close()

@@ -31,6 +31,7 @@ MOCK_CHROME_JS = """
 (() => {
     const config = %s;
     window.__sentDownloads = [];
+    window.__sentTabIds = [];
     window.__clearedTabs = [];
     window.chrome = {
         runtime: {
@@ -40,6 +41,7 @@ MOCK_CHROME_JS = """
                     cb({ streams: config.streams });
                 } else if (message.action === "SEND_DOWNLOAD") {
                     window.__sentDownloads.push(message.payload);
+                    window.__sentTabIds.push(message.tabId);
                     cb({ success: true, task: { title: "Video", status: "queued" } });
                 } else if (message.action === "CLEAR_TAB_STREAMS") {
                     window.__clearedTabs.push(message.tabId);
@@ -70,9 +72,9 @@ def browser():
         browser.close()
 
 
-def open_popup(browser, providers, settings=None):
+def open_popup(browser, providers, settings=None, streams=STREAMS):
     page = browser.new_page()
-    config = {"streams": STREAMS, "serverUrl": SERVER_URL, "providers": providers}
+    config = {"streams": streams, "serverUrl": SERVER_URL, "providers": providers}
     page.add_init_script(MOCK_CHROME_JS % json.dumps(config))
     page.route(f"{SERVER_URL}/api/status", lambda route: route.fulfill(json={"active_count": 0}))
     page.route(
@@ -80,7 +82,7 @@ def open_popup(browser, providers, settings=None):
         lambda route: route.fulfill(json={"settings": {"providers": providers, **(settings or {})}}),
     )
     page.goto(POPUP_HTML.as_uri())
-    page.wait_for_function("document.getElementById('select-stream-choice').options.length === 2")
+    page.wait_for_function(f"document.getElementById('select-stream-choice').options.length === {len(streams)}")
     return page
 
 
@@ -170,5 +172,46 @@ def test_clear_button_forgets_tab_streams(browser):
         assert page.is_hidden("#group-other-streams")
         assert page.is_disabled("#btn-download-stream")
         assert page.is_disabled("#btn-clear-streams")
+    finally:
+        page.close()
+
+
+def download_link(name, label):
+    return {
+        "url": f"https://site.example.com/get_file/3/0517/56000/56297/{name}/?download=true",
+        "type": "Download Link",
+        "isDownloadLink": True,
+        "isMaster": False,
+        "label": label,
+        "referer": "https://site.example.com/watch",
+        "headers": {},
+        "title": "Video",
+    }
+
+
+def test_download_links_preselect_best_quality_and_send_tab(browser):
+    streams = [
+        STREAMS[1],
+        download_link("56297_preview.mp4", "MP4 Preview, 70.54 Kb"),
+        download_link("56297_720p.mp4", "MP4 720p, 73.54 Mb"),
+        download_link("56297_1080p.mp4", "MP4 1080p, 117.00 Mb"),
+    ]
+    page = open_popup(browser, [], streams=streams)
+    try:
+        labels = page.eval_on_selector_all("#select-stream-choice option", "opts => opts.map(o => o.textContent)")
+        assert labels[:3] == [
+            "[Download] MP4 1080p, 117.00 Mb (example.com)",
+            "[Download] MP4 720p, 73.54 Mb (example.com)",
+            "[Download] MP4 Preview, 70.54 Kb (example.com)",
+        ]
+        assert page.text_content("#stream-filename") == "MP4 1080p, 117.00 Mb"
+        assert page.text_content("#stream-type-badge") == "Download Link"
+
+        page.click("#btn-download-stream")
+        page.wait_for_function("window.__sentDownloads.length === 1")
+        payload = page.evaluate("window.__sentDownloads[0]")
+        assert payload["url"] == streams[3]["url"]
+        assert payload["referer"] == "https://site.example.com/watch"
+        assert page.evaluate("window.__sentTabIds") == [1]
     finally:
         page.close()

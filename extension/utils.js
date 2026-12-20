@@ -191,11 +191,13 @@ function embeddedUrlFilenames(url) {
     return [];
   }
   const names = [];
-  for (const value of params.values()) {
-    if (!/^https?:\/\//i.test(value)) continue;
+  // forEach, not for...of: in a Firefox content script the URL is seen through an Xray
+  // wrapper, and iterators of Xray-wrapped objects are not iterable there.
+  params.forEach((value) => {
+    if (!/^https?:\/\//i.test(value)) return;
     const name = urlPathname(value).split("/").pop();
     if (name) names.push(name);
-  }
+  });
   return names;
 }
 
@@ -284,6 +286,65 @@ function analyzeStreamUrl(url, typeHint = "", contentType = "") {
   }
 
   return { type, isMaster, isVariant, filename };
+}
+
+/**
+ * The address a download button points at, such as a site's own
+ * <span class="download-link" data-href="/get_file/.../clip_720p.mp4/?download=true">,
+ * resolved against `baseUrl`; "" unless it is an http(s) URL whose file is a stream file
+ * (.mp4, .webm, .m3u8 or .mpd). The file name may end in "/", as "clip.mp4/?download=true".
+ */
+function downloadLinkUrl(value, baseUrl) {
+  if (!value || typeof value !== "string") return "";
+  let url;
+  try {
+    url = new URL(value.trim(), baseUrl).href;
+  } catch (e) {
+    return "";
+  }
+  if (!isHttpUrl(url)) return "";
+  const name = urlPathname(url).replace(/\/+$/, "").split("/").pop() || "";
+  if (!STREAM_EXTENSIONS.some((ext) => name.endsWith(ext))) return "";
+  return analyzeStreamUrl(url) ? url : "";
+}
+
+// Longest download button text kept; the page decides what it says.
+const MAX_LINK_LABEL_LENGTH = 100;
+
+/**
+ * A download button's text on one line, such as "MP4 720p, 73.54 Mb".
+ */
+function cleanLinkLabel(text) {
+  if (!text || typeof text !== "string") return "";
+  return text.replace(/\s+/g, " ").trim().slice(0, MAX_LINK_LABEL_LENGTH);
+}
+
+/**
+ * The height a download link offers, from its label, else its file name: 720 for
+ * "MP4 720p" or "clip_720p.mp4". -1 for a preview, 0 when unknown.
+ */
+function downloadLinkHeight(stream) {
+  const texts = [stream.label, extractFilename(stream.url)].filter((t) => typeof t === "string");
+  for (const text of texts) {
+    const match = /(?:^|[^a-z0-9])(\d{3,4})p(?![a-z0-9])/i.exec(text);
+    if (match) return Number(match[1]);
+  }
+  return texts.some((t) => /preview/i.test(t)) ? -1 : 0;
+}
+
+/**
+ * A Cookie header from cookies.getAll() results, ordered like a browser sends them:
+ * longer paths first, otherwise as given.
+ */
+function formatCookieHeader(cookies) {
+  if (!Array.isArray(cookies)) return "";
+  const pathLength = (c) => (typeof c.path === "string" ? c.path.length : 0);
+  return cookies
+    .filter((c) => c && typeof c.name === "string" && typeof c.value === "string" && (c.name || c.value))
+    .map((c, i) => ({ c, i }))
+    .sort((a, b) => pathLength(b.c) - pathLength(a.c) || a.i - b.i)
+    .map(({ c }) => (c.name ? `${c.name}=${c.value}` : c.value))
+    .join("; ");
 }
 
 // A positive whole byte count from a header value, or null.
@@ -388,12 +449,19 @@ function isStreamFromEmbed(embedUrl, referer) {
 }
 
 /**
- * Detected streams in display order: streams first (as stored), embedded players after,
- * so a captured stream is preselected over the player page it came from.
+ * Detected streams in display order: a page's download links first, highest quality first
+ * and previews last; then captured streams (as stored); embedded players last, so a
+ * captured stream is preselected over the player page it came from.
  */
 function orderStreamsForDisplay(streams) {
   const list = Array.isArray(streams) ? streams : [];
-  return [...list.filter((s) => !s.isEmbed), ...list.filter((s) => s.isEmbed)];
+  const links = list.filter((s) => s.isDownloadLink);
+  const heights = new Map(links.map((s) => [s, downloadLinkHeight(s)]));
+  return [
+    ...links.sort((a, b) => heights.get(b) - heights.get(a)),
+    ...list.filter((s) => !s.isDownloadLink && !s.isEmbed),
+    ...list.filter((s) => !s.isDownloadLink && s.isEmbed),
+  ];
 }
 
 /**
@@ -514,9 +582,10 @@ function formatStreamLabel(stream, configuredProviders = []) {
     const u = new URL(stream.url);
     const fn = extractFilename(stream.url);
     const provider = detectProvider(stream.url, stream.referer, configuredProviders);
-    const prefix = stream.isEmbed ? "[Embed] " : stream.isMaster ? "⭐ [Master] " : "";
+    const prefix = stream.isDownloadLink ? "[Download] " : stream.isEmbed ? "[Embed] " : stream.isMaster ? "⭐ [Master] " : "";
+    const name = (stream.isDownloadLink && stream.label) || fn;
     const size = formatBytes(stream.size);
-    return `${prefix}${fn} (${provider || u.hostname})${size ? ` · ${size}` : ""}`;
+    return `${prefix}${name} (${provider || u.hostname})${size ? ` · ${size}` : ""}`;
   } catch (e) {
     return stream.url.substring(0, 45) + "...";
   }
@@ -551,6 +620,10 @@ if (typeof globalThis !== "undefined") {
     isHttpUrl,
     isLikelyPlayerEmbed,
     isStreamFromEmbed,
+    downloadLinkUrl,
+    cleanLinkLabel,
+    downloadLinkHeight,
+    formatCookieHeader,
     orderStreamsForDisplay,
     deriveOriginFromReferer,
     fillRequestHeaders,
@@ -582,6 +655,10 @@ if (typeof module !== "undefined" && module.exports) {
     isHttpUrl,
     isLikelyPlayerEmbed,
     isStreamFromEmbed,
+    downloadLinkUrl,
+    cleanLinkLabel,
+    downloadLinkHeight,
+    formatCookieHeader,
     orderStreamsForDisplay,
     deriveOriginFromReferer,
     fillRequestHeaders,
