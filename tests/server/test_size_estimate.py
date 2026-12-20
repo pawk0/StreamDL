@@ -342,7 +342,7 @@ def test_remaining_bytes(task, left):
     assert remaining_bytes(task) == left
 
 
-RANKED = ["exact", "measured", "approx", "bitrate", "hint"]
+RANKED = ["exact", "measured", "approx", "bitrate", "hint", "stated"]
 
 
 @pytest.mark.parametrize("current", [None, *RANKED])
@@ -417,8 +417,8 @@ def test_download_api_takes_size_hint_from_extension(client, manager, size_hint,
 @pytest.mark.parametrize(
     ("size_estimate", "expected"),
     [
-        (75842273, (75842273, "hint")),
-        (MAX_SIZE_HINT_BYTES, (MAX_SIZE_HINT_BYTES, "hint")),
+        (75842273, (75842273, "stated")),
+        (MAX_SIZE_HINT_BYTES, (MAX_SIZE_HINT_BYTES, "stated")),
         (MAX_SIZE_HINT_BYTES + 1, (None, None)),
         (0, (None, None)),
         (-1, (None, None)),
@@ -428,7 +428,7 @@ def test_download_api_takes_size_hint_from_extension(client, manager, size_hint,
         (None, (None, None)),
     ],
 )
-def test_download_api_takes_page_stated_size_as_hint(client, manager, size_estimate, expected):
+def test_download_api_takes_page_stated_size(client, manager, size_estimate, expected):
     response = client.post(
         "/api/download", json={"url": MEDIA_URL, "title": "Stated", "size_estimate": size_estimate}
     )
@@ -501,10 +501,12 @@ def queued_task(task_id: str, **size: Any) -> dict[str, Any]:
             # Exact and measured sizes need no "≈"; a hint shows before any lookup ran.
             [queued_task("exact", estimated_bytes=GIB, estimated_str="1.0 GB", estimate_kind="exact", size_checked=True),
              queued_task("measured", estimated_bytes=GIB, estimated_str="1.0 GB", estimate_kind="measured"),
-             queued_task("hint", estimated_bytes=GIB, estimated_str="1.0 GB", estimate_kind="hint")],
+             queued_task("hint", estimated_bytes=GIB, estimated_str="1.0 GB", estimate_kind="hint"),
+             queued_task("stated", estimated_bytes=GIB, estimated_str="1.0 GB", estimate_kind="stated")],
             {"exact": ("1.0 GB", "Download size reported by the source"),
              "measured": ("1.0 GB", "Download size measured from the server response"),
-             "hint": ("≈ 1.0 GB", "Size the browser saw; the download may pick another version")},
+             "hint": ("≈ 1.0 GB", "Size the browser saw; the download may pick another version"),
+             "stated": ("≈ 1.0 GB", "Size the page states for this file; rounded, and the download may pick another version")},
         ),
         ([queued_task("pending")], {"pending": None}),
     ],

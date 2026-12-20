@@ -53,6 +53,7 @@ const ESTIMATE_KINDS = {
   approx: { exact: false, title: 'Approximate download size reported by the source' },
   bitrate: { exact: false, title: 'Download size estimated from bitrate and duration' },
   hint: { exact: false, title: 'Size the browser saw; the download may pick another version' },
+  stated: { exact: false, title: 'Size the page states for this file; rounded, and the download may pick another version' },
 };
 const ROUGH_ESTIMATE = { exact: false, title: 'Estimated download size' };
 
