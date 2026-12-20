@@ -1,5 +1,6 @@
 import logging
 import sys
+import time
 import urllib.parse
 from functools import wraps
 from typing import Any, cast
@@ -10,7 +11,7 @@ import yt_dlp.utils._utils
 from yt_dlp.networking.common import Request, RequestHandler, Response
 from yt_dlp.networking.exceptions import HTTPError
 
-from server.diagnostics import redact_url, summarize_headers
+from server.diagnostics import redact_url, summarize_cookies, summarize_headers
 
 logger = logging.getLogger("video_dl.patches")
 
@@ -33,7 +34,8 @@ def apply_ytdlp_patches() -> None:
 
     2. HTTP media headers:
        Treat an empty Accept-Language override as omission after all yt-dlp defaults
-       are merged, and report redacted manifest requests and HTTP failures.
+       are merged, and report redacted manifest requests and HTTP failures, with the names
+       and remaining lifetimes (never the values) of the cookies each request sends.
     """
     _patch_http_headers()
     orig_determine_ext: Any = getattr(yt_dlp.utils, "_orig_determine_ext", None)
@@ -111,6 +113,16 @@ def _patch_http_headers() -> None:
         return
     original_send = handler_type.send
 
+    # self is Any: _get_cookiejar is private and absent from the stubs.
+    def sent_cookies(self: Any, request: Request) -> str:
+        """The cookies the jar sends with `request`; expired ones are left out, as on the wire."""
+        try:
+            cookies = self._get_cookiejar(request).get_cookies_for_url(request.url)
+        except (AttributeError, ValueError) as err:
+            logger.debug("Could not list cookies for %s: %s", redact_url(request.url), err)
+            return "<unknown>"
+        return summarize_cookies(cookies, time.time())
+
     @wraps(original)
     # self is Any: the logger and helpers used below are private and absent from the stubs.
     def get_headers(self: Any, request: Request) -> dict[str, str]:
@@ -124,13 +136,15 @@ def _patch_http_headers() -> None:
             f"{prefix}[http] {request.method} {redact_url(request.url)} "  # noqa: G004 - yt-dlp's _YDLLogger takes one preformatted message, not %-args
             f"via {self.RH_NAME}; headers={summarize_headers(headers)}; "
             f"Accept-Language={'present' if any(k.lower() == 'accept-language' for k in headers) else 'absent'}; "
-            f"cookie_jar={'present' if len(self._get_cookiejar(request)) else 'empty'}; "
+            f"cookies={sent_cookies(self, request)}; "
             f"proxy_schemes={sorted(self._get_proxies(request))}"
         )
         return headers
 
     @wraps(original_send)
     def send(self: Any, request: Request) -> Response:
+        # Read before sending: the response may set new cookies.
+        cookies = sent_cookies(self, request)
         try:
             response = original_send(self, request)
         except HTTPError as exc:
@@ -142,7 +156,7 @@ def _patch_http_headers() -> None:
             self._logger.warning(
                 f"[http] HTTP {exc.status} {request.method} {redact_url(request.url)} "  # noqa: G004 - yt-dlp's _YDLLogger takes one preformatted message, not %-args
                 f"via {self.RH_NAME}; response_url={redact_url(exc.response.url)}; "
-                f"response_headers={summarize_headers(response_headers)}"
+                f"cookies={cookies}; response_headers={summarize_headers(response_headers)}"
             )
             raise
         if urllib.parse.urlsplit(request.url).path.lower().endswith((".m3u8", ".mpd")):

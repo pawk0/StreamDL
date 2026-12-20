@@ -4,7 +4,8 @@ import logging
 import os
 import re
 import urllib.parse
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from http.cookiejar import Cookie
 
 logger = logging.getLogger("video_dl.http")
 
@@ -47,6 +48,25 @@ def summarize_headers(headers: Mapping[str, str]) -> dict[str, str]:
         else:
             result[name] = "<present>" if value else "<empty>"
     return result
+
+
+# Characters a cookie name may show in a log line; anything else becomes "?".
+_COOKIE_NAME_UNSAFE = re.compile(r"[^\x21-\x7e]")
+_COOKIE_NAME_MAX = 64
+
+
+def summarize_cookies(cookies: Iterable[Cookie], now: float) -> str:
+    """The names of the cookies a request sends, with each one's remaining lifetime; never values.
+
+    Shows whether short-lived session cookies (such as an anti-bot service's) were still sent,
+    e.g. "[__ddg1_ 31535999s, __ddg8_ 412s, sid session]".
+    """
+    parts = []
+    for cookie in sorted(cookies, key=lambda c: c.name):
+        name = _COOKIE_NAME_UNSAFE.sub("?", cookie.name[:_COOKIE_NAME_MAX])
+        lifetime = "session" if cookie.expires is None else f"{max(int(cookie.expires - now), 0)}s"
+        parts.append(f"{name} {lifetime}")
+    return f"[{', '.join(parts)}]"
 
 
 # yt-dlp reports retry exhaustion through error() before raising; the engine decides the outcome.

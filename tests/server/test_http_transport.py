@@ -1,5 +1,7 @@
 import logging
 import threading
+import time
+from http.cookiejar import Cookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, cast, override
 
@@ -12,6 +14,7 @@ from server.diagnostics import (
     YtdlpLogger,
     redact_message,
     redact_url,
+    summarize_cookies,
     summarize_headers,
 )
 from server.engine import (
@@ -31,6 +34,13 @@ def media_server():
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             received.append((self.path, self.headers))
+            if self.path.startswith("/limited"):
+                # An anti-bot rate limit: an HTML challenge page with no Retry-After.
+                self.send_response(429)
+                self.send_header("Server", "ddos-guard")
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                return
             if self.path.startswith("/redirect"):
                 self.send_response(302)
                 self.send_header("Location", "/master.m3u8?t=redirect-secret")
@@ -275,3 +285,58 @@ def test_transport_patch_is_idempotent():
     patched = cast(Any, RequestHandler)._get_headers
     apply_ytdlp_patches()
     assert cast(Any, RequestHandler)._get_headers is patched
+
+
+def _cookie(name: str, expires: float | None, domain: str = "127.0.0.1", value: str = "cookie-secret") -> Cookie:
+    return Cookie(
+        version=0, name=name, value=value, port=None, port_specified=False,
+        domain=domain, domain_specified=False, domain_initial_dot=False,
+        path="/", path_specified=True, secure=False, expires=None if expires is None else int(expires),
+        discard=expires is None, comment=None, comment_url=None, rest={},
+    )
+
+
+@pytest.mark.parametrize(
+    ("cookies", "expected"),
+    [
+        pytest.param([], "[]", id="none"),
+        pytest.param([_cookie("sid", None)], "[sid session]", id="session-cookie"),
+        pytest.param(
+            [_cookie("__ddg8_", 1_412), _cookie("__ddg1_", 1_000 + 31_536_000)],
+            "[__ddg1_ 31536000s, __ddg8_ 412s]", id="sorted-with-lifetimes",
+        ),
+        pytest.param([_cookie("old", 900)], "[old 0s]", id="past-expiry-clamped"),
+        pytest.param([_cookie("bad\r\nname x", None)], "[bad??name?x session]", id="unsafe-characters"),
+        pytest.param([_cookie("n" * 100, None)], f"[{'n' * 64} session]", id="long-name-truncated"),
+    ],
+)
+def test_summarize_cookies(cookies, expected):
+    summary = summarize_cookies(cookies, now=1_000)
+    assert summary == expected
+    assert "cookie-secret" not in summary
+
+
+def test_rate_limit_warning_names_sent_cookies(media_server, tmp_path, caplog):
+    base, received = media_server
+    opts = build_ydl_options(DownloadTask("cookie-log", base), str(tmp_path), lambda d: None, lambda d: None)
+    opts["proxy"] = ""
+    opts["logger"] = YtdlpLogger("cookie-log")
+    now = time.time()
+    with YoutubeDL(cast(Any, opts)) as ydl:
+        ydl.cookiejar.set_cookie(_cookie("__ddg1_", now + 31_536_000))
+        ydl.cookiejar.set_cookie(_cookie("__ddg8_", now + 600))
+        ydl.cookiejar.set_cookie(_cookie("__ddg9_", now - 60))
+        ydl.cookiejar.set_cookie(_cookie("other_host", now + 600, domain="other.example"))
+        with caplog.at_level(logging.DEBUG, logger="video_dl"), pytest.raises(HTTPError) as error:
+            ydl.urlopen(base + "/limited/seg326.ts")
+        error.value.close()
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "HTTP 429" in warnings[0]
+    assert "cookies=[__ddg1_ " in warnings[0]
+    assert ", __ddg8_ " in warnings[0]
+    # Expired and other hosts' cookies are not sent, so the log leaves them out too.
+    for absent in ("__ddg9_", "other_host", "cookie-secret"):
+        assert absent not in caplog.text
+    assert "cookies=[__ddg1_ " in caplog.text.split("HTTP 429")[0]
+    assert "__ddg9_" not in received[0][1].get("Cookie", "")
