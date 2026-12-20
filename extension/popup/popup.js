@@ -42,14 +42,39 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   }
 
-  // Banner display helper
-  function showBanner(text, type = "success") {
+  // Banner display helper. A new message restarts the timer, so an earlier
+  // message's timeout can't hide it early. Plain text wraps to at most three lines;
+  // `name` (e.g. a video title) is instead shown on one line between `text` and
+  // `suffix`, cut short with an ellipsis so the words around it stay visible.
+  // The full message is always in the tooltip.
+  let bannerTimer = null;
+  function showBanner(text, type = "success", { name, suffix = "" } = {}) {
+    clearTimeout(bannerTimer);
     messageBanner.className = `message-banner ${type}`;
-    messageBanner.textContent = text;
-    setTimeout(() => {
+    messageBanner.replaceChildren();
+    const body = document.createElement("span");
+    if (name === undefined) {
+      body.className = "banner-text";
+      body.textContent = text;
+    } else {
+      body.className = "banner-line";
+      const nameEl = document.createElement("span");
+      nameEl.className = "banner-name";
+      nameEl.textContent = name;
+      body.append(text, nameEl, suffix);
+    }
+    messageBanner.appendChild(body);
+    messageBanner.title = body.textContent;
+    bannerTimer = setTimeout(() => {
       messageBanner.className = "message-banner";
     }, 4500);
   }
+
+  // Clicking the banner dismisses it, in case it covers a control.
+  messageBanner.addEventListener("click", () => {
+    clearTimeout(bannerTimer);
+    messageBanner.className = "message-banner";
+  });
 
   // Copy Stream URL
   if (btnCopyUrl) {
@@ -263,7 +288,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         chrome.runtime.sendMessage({ action: "SEND_DOWNLOAD", payload, tabId: activeTab ? activeTab.id : undefined }, resolve);
       });
       if (res && res.success) {
-        showBanner(`Queued: ${res.task.title || "Video"} (${res.task.status})`, "success");
+        showBanner("Queued: ", "success", { name: res.task.title || "Video", suffix: ` (${res.task.status})` });
       } else {
         showBanner(res?.error || "Failed to queue download", "error");
       }
