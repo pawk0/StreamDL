@@ -837,6 +837,30 @@ def test_download_links_are_listed_apart_and_deduplicated(fresh_worker):
     assert link["referer"] == PAGE
     assert link["title"] == "Clip"
     assert link["headers"] == {}
+    # The size the button states, kept apart from `size`, the length the browser saw.
+    assert link["labelSize"] == round(73.54 * 1024**2)
+    assert "size" not in link
+
+
+def test_download_link_without_stated_size_has_no_label_size(fresh_worker):
+    streams = send(fresh_worker(), link_message(LINK_720, "Download 720p"))
+    assert "labelSize" not in streams[0]
+
+
+def test_download_request_forwards_size_estimate(extension_page):
+    payloads = []
+
+    def capture_download(route):
+        payloads.append(route.request.post_data_json)
+        route.fulfill(status=200, content_type="application/json", body='{"success": true}')
+
+    extension_page.route("**/api/download", capture_download)
+    extension_page.evaluate("""() => sendDownloadRequest(
+        {url: "https://cdn.example.com/v.mp4", size_hint: 75839012, size_estimate: 75842273})""")
+    extension_page.evaluate("""() => sendDownloadRequest({url: "https://cdn.example.com/w.mp4"})""")
+    extension_page.unroute("**/api/download")
+    assert (payloads[0]["size_hint"], payloads[0]["size_estimate"]) == (75839012, 75842273)
+    assert "size_estimate" not in payloads[1]
 
 
 def test_captured_streams_keep_download_links_intact(fresh_worker):

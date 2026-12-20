@@ -319,6 +319,25 @@ function cleanLinkLabel(text) {
   return text.replace(/\s+/g, " ").trim().slice(0, MAX_LINK_LABEL_LENGTH);
 }
 
+const LABEL_SIZE_UNITS = { b: 0, k: 1, m: 2, g: 3, t: 4 };
+
+/**
+ * The file size a download button states, in bytes: 75842273 for "MP4 720p, 72.33 Mb".
+ * The last size in the text counts. Sites write "Mb" and "MB" alike for megabytes, so any
+ * B/KB/MB/GB/TB (or KiB...) is read as bytes, 1024-based like the dashboard shows sizes.
+ * The result is rounded and rough. Null when the text states no size.
+ */
+function labelSizeBytes(text) {
+  if (!text || typeof text !== "string") return null;
+  const pattern = /(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)\s*([kmgt]?)(?:i?b)(?![a-z])/gi;
+  let last = null;
+  for (const match of text.matchAll(pattern)) last = match;
+  if (!last) return null;
+  const digits = /^\d{1,3}(?:,\d{3})+/.test(last[1]) ? last[1].replace(/,/g, "") : last[1].replace(",", ".");
+  const bytes = Math.round(Number(digits) * 1024 ** LABEL_SIZE_UNITS[last[2].toLowerCase() || "b"]);
+  return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : null;
+}
+
 /**
  * The height a download link offers, from its label, else its file name: 720 for
  * "MP4 720p" or "clip_720p.mp4". -1 for a preview, 0 when unknown.
@@ -622,6 +641,7 @@ if (typeof globalThis !== "undefined") {
     isStreamFromEmbed,
     downloadLinkUrl,
     cleanLinkLabel,
+    labelSizeBytes,
     downloadLinkHeight,
     formatCookieHeader,
     orderStreamsForDisplay,
@@ -657,6 +677,7 @@ if (typeof module !== "undefined" && module.exports) {
     isStreamFromEmbed,
     downloadLinkUrl,
     cleanLinkLabel,
+    labelSizeBytes,
     downloadLinkHeight,
     formatCookieHeader,
     orderStreamsForDisplay,

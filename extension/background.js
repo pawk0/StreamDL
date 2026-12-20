@@ -179,19 +179,23 @@ function registerEmbed(tabId, url, { referer = "", title = "" } = {}) {
 
 // Lists a file a site's own download button offers (see content.js), named by the button's
 // text. Each link is its own entry, even beside others in the same directory, and replaces
-// a captured stream with the same address. Its cookies are read when it is queued.
+// a captured stream with the same address. Its cookies are read when it is queued. A size
+// the text states is kept as labelSize, apart from `size`, the length the browser saw.
 function registerDownloadLink(tabId, url, { referer = "", title = "", label = "" } = {}) {
   if (tabId < 0 || !downloadLinkUrl(url)) return;
   const current = streamsByTab.get(tabId) || [];
   if (current.some((s) => s.isDownloadLink && s.url === url)) return;
   const tabStreams = current.filter((s) => s.url !== url);
+  const name = cleanLinkLabel(label);
+  const labelSize = labelSizeBytes(name);
   tabStreams.push({
     url,
     type: "Download Link",
     isDownloadLink: true,
     isMaster: false,
     filename: extractFilename(url),
-    label: cleanLinkLabel(label),
+    label: name,
+    ...(labelSize ? { labelSize } : {}),
     referer,
     headers: {},
     title,
@@ -494,7 +498,10 @@ async function withDownloadLinkCookies(payload, tabId) {
 // Send download command to the local StreamDL server. The popup and the context menu both
 // come through here, so this is the one place request headers are filled in.
 // quality/format left undefined are dropped by JSON.stringify, so the server applies its defaults.
-async function sendDownloadRequest({ url, title, referer, page_url: pageUrl, headers: customHeaders, provider, quality, format, size_hint: sizeHint }) {
+async function sendDownloadRequest({
+  url, title, referer, page_url: pageUrl, headers: customHeaders, provider, quality, format,
+  size_hint: sizeHint, size_estimate: sizeEstimate,
+}) {
   const serverUrl = await getServerUrl();
   // The worker's navigator.userAgent is the browser's real one, as in the popup.
   const userAgent = typeof navigator !== "undefined" ? navigator.userAgent : "";
@@ -515,7 +522,9 @@ async function sendDownloadRequest({ url, title, referer, page_url: pageUrl, hea
         // The tab the stream was found on, shown on the dashboard. Only http(s) pages are sent.
         page_url: isHttpUrl(pageUrl) ? pageUrl : undefined,
         // Total length the browser saw for this URL; the server only displays it.
-        size_hint: sizeHint
+        size_hint: sizeHint,
+        // A size the page states, such as a download button's; ranks below any other size.
+        size_estimate: sizeEstimate
       })
     });
   } catch (netErr) {

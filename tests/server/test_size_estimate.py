@@ -414,6 +414,51 @@ def test_download_api_takes_size_hint_from_extension(client, manager, size_hint,
     assert manager.tasks[data["id"]].size_hint == expected[0]
 
 
+@pytest.mark.parametrize(
+    ("size_estimate", "expected"),
+    [
+        (75842273, (75842273, "hint")),
+        (MAX_SIZE_HINT_BYTES, (MAX_SIZE_HINT_BYTES, "hint")),
+        (MAX_SIZE_HINT_BYTES + 1, (None, None)),
+        (0, (None, None)),
+        (-1, (None, None)),
+        (1.5, (None, None)),
+        ("75842273", (None, None)),
+        (True, (None, None)),
+        (None, (None, None)),
+    ],
+)
+def test_download_api_takes_page_stated_size_as_hint(client, manager, size_estimate, expected):
+    response = client.post(
+        "/api/download", json={"url": MEDIA_URL, "title": "Stated", "size_estimate": size_estimate}
+    )
+
+    assert response.status_code == 200
+    data = response.json()["task"]
+    assert (data["estimated_bytes"], data["estimate_kind"]) == expected
+    # Only a length the browser saw may later count as measured.
+    assert manager.tasks[data["id"]].size_hint is None
+
+
+def test_browser_length_replaces_page_stated_size(client, manager):
+    response = client.post(
+        "/api/download", json={"url": MEDIA_URL, "title": "Both", "size_estimate": 75842273, "size_hint": 75839012}
+    )
+
+    data = response.json()["task"]
+    assert (data["estimated_bytes"], data["estimate_kind"]) == (75839012, "hint")
+    assert manager.tasks[data["id"]].size_hint == 75839012
+
+
+def test_page_stated_size_is_never_promoted_to_measured(manager):
+    task = manager.add_task(url=MEDIA_URL, title="Stated", size_estimate=75842273)
+    selected = {"url": MEDIA_URL, "protocol": "https"}
+
+    assert engine.hinted_estimate(task, selected) is None
+    assert task.offer_estimate(75839012, "measured") is True
+    assert (task.estimated_bytes, task.estimate_kind) == (75839012, "measured")
+
+
 @pytest.mark.manual_dispatch
 def test_manager_that_was_never_started_does_not_probe(manager, monkeypatch):
     calls = []

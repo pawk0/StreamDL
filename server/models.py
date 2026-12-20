@@ -62,8 +62,11 @@ class DownloadRequest(BaseModel):
 
     # Total length the browser saw for `url`; display only, so an unusable value is dropped.
     size_hint: int | None = None
+    # A size the page states for the file, such as a download button's "72.33 Mb": rounded
+    # and of unknown units, so it only ever ranks as a hint and never counts as measured.
+    size_estimate: int | None = None
 
-    @field_validator("size_hint", mode="before")
+    @field_validator("size_hint", "size_estimate", mode="before")
     @classmethod
     def plausible_size(cls, value: Any) -> int | None:
         if isinstance(value, bool) or not isinstance(value, int) or not 0 < value <= MAX_SIZE_HINT_BYTES:
