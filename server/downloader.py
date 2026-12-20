@@ -11,6 +11,7 @@ from server.cleanup import cleanup_task_files
 from server.config import load_settings, match_provider, resolve_provider_limit
 from server.diagnostics import redact_message, redact_url
 from server.engine import execute_download, probe_download_size
+from server.reservations import NameReservations
 from server.task import (
     CLEARABLE_STATUSES,
     FINAL_STATUSES,
@@ -21,14 +22,7 @@ from server.task import (
     WorkerStatus,
     apply_worker_status,
 )
-from server.utils import (
-    get_header,
-    get_unique_base,
-    normalize_url,
-    sanitize_filename,
-    staging_dir,
-    title_stem,
-)
+from server.utils import get_header, normalize_url, staging_dir, title_stem
 
 logger = logging.getLogger("video_dl.downloader")
 
@@ -64,6 +58,8 @@ class DownloadManager:
         below; workers report through _report_status (see apply_worker_status), and
         _finish_worker_locked settles the state once a worker has exited.
       - A task has a running worker exactly while it is in self._active_threads.
+      - Output names that tasks have reserved live in self._reservations; its class
+        docstring lists when a task reserves, keeps and releases one.
       - A task's files are deleted only while no worker runs it. A task cancelled or
         cleared mid-run is cleaned up by its own worker thread once the engine returns.
       - Size probes only read metadata: they never change a task's status or files, and
@@ -78,7 +74,7 @@ class DownloadManager:
         self._active_threads: dict[str, threading.Thread] = {}
         # Size lookups for queued tasks (see SIZE_PROBE_LIMIT).
         self._probe_threads: dict[str, threading.Thread] = {}
-        self._reserved_names: dict[str, str] = {}
+        self._reservations = NameReservations()
         # Finished tasks cleared while their worker was still unwinding; it cleans them up on exit.
         self._cleanup_on_exit: set[str] = set()
         self._stop_dispatcher = False
@@ -149,23 +145,12 @@ class DownloadManager:
         task_id = str(uuid.uuid4())[:8]
 
         with self._lock:
-            # Prune reservations for tasks that failed or were cancelled
-            dead_ids = [
-                tid for tid, t in self.tasks.items()
-                if t.status in UNSUCCESSFUL_STATUSES and tid in self._reserved_names
-            ]
-            for tid in dead_ids:
-                del self._reserved_names[tid]
-
             self._raise_if_duplicate_locked(url, title)
 
-            # Compute unique title and register reservation under lock
+            # A placeholder title reserves nothing; the worker claims the extracted name.
             final_title = title
             if title and title_stem(title):
-                download_dir = load_settings()["download_dir"]
-                reserved_set = set(self._reserved_names.values())
-                final_title = get_unique_base(download_dir, title, reserved_names=reserved_set)
-                self._reserved_names[task_id] = sanitize_filename(final_title).lower()
+                final_title = self._reservations.claim(task_id, load_settings()["download_dir"], title)
 
             task = DownloadTask(
                 task_id=task_id,
@@ -289,18 +274,17 @@ class DownloadManager:
                 return False
             self._raise_if_duplicate_locked(task.url, task.title, exclude_id=task_id)
 
+            # The retry keeps its output name, so it must not share it with a live task.
             clean_title = title_stem(task.title)
             if clean_title:
-                reserved = clean_title.lower()
                 if any(
-                    name == reserved and tid != task_id and tid in self.tasks
-                    and self.tasks[tid].status in LIVE_STATUSES
-                    for tid, name in self._reserved_names.items()
+                    (other := self.tasks.get(tid)) and other.status in LIVE_STATUSES
+                    for tid in self._reservations.conflicts(task_id, clean_title)
                 ):
                     raise DuplicateTaskError(
                         f"Another task is already downloading to '{clean_title}'"
                     )
-                self._reserved_names[task_id] = reserved
+                self._reservations.reserve(task_id, clean_title)
 
             self._append_to_queue_locked(task)
             task.status = "queued"
@@ -349,7 +333,7 @@ class DownloadManager:
 
             task.cancel_requested = True
             task.status = "cancelled"
-            self._reserved_names.pop(task_id, None)
+            self._reservations.release(task_id)
             worker = self._active_threads.get(task_id)
             if worker is None:
                 task.completed_at = time.time()
@@ -393,7 +377,7 @@ class DownloadManager:
         A task whose worker is still unwinding is left for that worker to clean up.
         """
         task = self.tasks.pop(task_id)
-        self._reserved_names.pop(task_id, None)
+        self._reservations.release(task_id)
         if task_id in self.task_order:
             self.task_order.remove(task_id)
         if task.status not in UNSUCCESSFUL_STATUSES:
@@ -557,10 +541,7 @@ class DownloadManager:
         Runs under the lock, so two workers that resolve the same title cannot both claim it.
         """
         with self._lock:
-            reserved = {name for tid, name in self._reserved_names.items() if tid != task.id}
-            unique = get_unique_base(download_dir, stem, reserved_names=reserved)
-            self._reserved_names[task.id] = sanitize_filename(unique).lower()
-            return unique
+            return self._reservations.claim(task.id, download_dir, stem)
 
     def _report_status(self, task: DownloadTask, status: WorkerStatus, error_message: str | None = None) -> bool:
         """Apply a status reported by a worker; False tells it the task was cancelled."""
@@ -587,7 +568,7 @@ class DownloadManager:
             task.error_message = task.error_message or "Download worker exited unexpectedly."
             task.completed_at = time.time()
         if task.status in UNSUCCESSFUL_STATUSES:
-            self._reserved_names.pop(task.id, None)
+            self._reservations.release(task.id)
         return needs_cleanup
 
     def _execute_download(self, task: DownloadTask):

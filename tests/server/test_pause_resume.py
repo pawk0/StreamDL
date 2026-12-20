@@ -35,7 +35,7 @@ def test_pause_releases_slot_resume_requeues_start_bypasses_limits(manager, monk
         assert manager.pause_task(first.id)
         wait_until(lambda: first.status == "paused" and second.id in runs)
         assert first.id not in manager._active_threads
-        assert first.id in manager._reserved_names
+        assert first.id in manager._reservations
         assert third.status == "queued"
 
         # Resume re-queues at the end of the queue instead of exceeding the limit.

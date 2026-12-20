@@ -242,28 +242,37 @@ def test_cancelled_task_releases_reservation(manager):
 
     t1 = manager.add_task(url=url1, title=title)
     assert t1.title == "Burned Title"
-    assert t1.id in manager._reserved_names
+    assert t1.id in manager._reservations
 
     # Cancel task 1
     assert manager.cancel_task(t1.id) is True
-    assert t1.id not in manager._reserved_names
+    assert t1.id not in manager._reservations
 
     # Enqueuing new task can reuse the title without burning it
     t2 = manager.add_task(url=url2, title=title)
     assert t2.title == "Burned Title"
 
 
-def test_failed_task_releases_reservation(manager):
-    """Failing a task releases its name reservation."""
+def test_failed_task_releases_reservation_once_worker_exits(manager, monkeypatch):
+    """A failed task keeps its name while its worker unwinds, then releases it."""
     title = "Failing Task"
+    added_while_unwinding = []
+
+    def execute(task, report_status, claim_name=None):
+        report_status(task, "failed", "boom")
+        # The worker has not exited yet, so its name must not be handed out.
+        added_while_unwinding.append(manager.add_task(url="https://example.com/during", title=title))
+
+    monkeypatch.setattr("server.downloader.execute_download", execute)
     t1 = manager.add_task(url="https://example.com/fail", title=title)
     assert t1.title == "Failing Task"
+    manager._execute_download(t1)
 
-    # Mark failed and execute cleanup loop logic
-    t1.status = "failed"
-    # Calling add_task will prune dead reservations
-    t2 = manager.add_task(url="https://example.com/retry", title=title)
-    assert t2.title == "Failing Task"
+    assert t1.status == "failed"
+    assert t1.id not in manager._reservations
+    assert [t.title for t in added_while_unwinding] == ["Failing Task (1)"]
+    t3 = manager.add_task(url="https://example.com/after", title=title)
+    assert t3.title == "Failing Task"
 
 
 def test_disk_file_preserves_unavailability(isolated_env, manager):
@@ -463,15 +472,15 @@ def test_worker_name_claims_respect_other_tasks(manager, isolated_env):
     assert manager._claim_name(t1, download_dir, "clip") == "clip"
     assert manager._claim_name(t2, download_dir, "clip") == "clip (1)"
     assert manager._claim_name(t1, download_dir, "clip") == "clip"
-    assert manager._reserved_names[t1.id] == "clip"
-    assert manager._reserved_names[t2.id] == "clip (1)"
+    assert manager._reservations.get(t1.id) == "clip"
+    assert manager._reservations.get(t2.id) == "clip (1)"
 
 
 def test_extracted_title_avoids_name_reserved_by_queued_task(manager, isolated_env, video_server):
     """An untitled task must not take a name a queued task reserved but has not written yet."""
     download_dir = isolated_env["download_dir"]
     reserved = manager.add_task(url="https://other.example/clip.mp4", title="clip")
-    assert manager._reserved_names[reserved.id] == "clip"
+    assert manager._reservations.get(reserved.id) == "clip"
     assert not any(download_dir.iterdir())
 
     # The test server serves any path; the generic extractor names the task after it.
@@ -482,8 +491,8 @@ def test_extracted_title_avoids_name_reserved_by_queued_task(manager, isolated_e
     assert untitled.title == "clip (1)"
     assert untitled.filepath
     assert Path(untitled.filepath).name == "clip (1).mp4"
-    assert manager._reserved_names[reserved.id] == "clip"
-    assert manager._reserved_names[untitled.id] == "clip (1)"
+    assert manager._reservations.get(reserved.id) == "clip"
+    assert manager._reservations.get(untitled.id) == "clip (1)"
 
 
 def test_symbols_only_title_same_url_rejected(manager):
@@ -495,7 +504,7 @@ def test_symbols_only_title_same_url_rejected(manager):
     url = "https://example.com/symbols_stream"
     t1 = manager.add_task(url=url, title=":::***???")
     # Symbols-only title is generic, so title remains as provided or None without reserving 'video'
-    assert t1.id not in manager._reserved_names
+    assert t1.id not in manager._reservations
 
     with pytest.raises(DuplicateTaskError):
         manager.add_task(url=url, title=":::***???")
@@ -688,11 +697,11 @@ def test_clear_finished_preserves_active_task_reservations(manager):
 
     manager.clear_finished()
 
-    # Active task remains in tasks and _reserved_names
+    # Active task remains in tasks and keeps its name reservation
     assert t_active.id in manager.tasks
-    assert t_active.id in manager._reserved_names
+    assert t_active.id in manager._reservations
     assert t_failed.id in manager.tasks
-    assert t_failed.id in manager._reserved_names
+    assert t_failed.id in manager._reservations
     assert t_completed.id not in manager.tasks
 
     # Duplicate of active task is still rejected
