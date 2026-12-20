@@ -1,5 +1,6 @@
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -27,7 +28,7 @@ def test_retry_requeues_failed_task_with_same_output(client, manager, monkeypatc
     monkeypatch.setattr("server.downloader.execute_download", execute)
     task = manager.add_task("https://example.com/retry.mp4", title="Retry Me")
     wait_until(lambda: task.status == "failed" and task.id not in manager._active_threads)
-    assert task.id not in manager._reservations
+    assert manager._reservations.get(task.id) == "retry me"
     first_template = task.output_template
 
     response = client.post(f"/api/retry/{task.id}")
@@ -143,3 +144,45 @@ def test_retry_refused_after_shutdown(manager):
     manager.stop()
     assert not manager.retry_task(task.id)
     assert task.status == "failed"
+
+
+@pytest.mark.manual_dispatch
+def test_failed_task_keeps_its_name_from_later_tasks(manager, monkeypatch, isolated_env):
+    """A listed failed task keeps its output name, so its retry and its cleanup never reach another task's file."""
+    download_dir = isolated_env["download_dir"]
+
+    def execute(task, report_status, claim_name):
+        # Like the engine: claim and pin a name unless a retry kept one, then fail before writing.
+        if not task.output_template:
+            stem = claim_name(task, str(download_dir), task.title)
+            task.output_template = f"{stem}.%(ext)s"
+            task.set_output(str(download_dir / f"{stem}.mp4"))
+            task.track(task.filepath)
+        task.started_at = time.time()
+        if task.url.endswith("/fails.mp4"):
+            report_status(task, "failed", "not enough disk space")
+            return
+        Path(task.filepath).write_bytes(b"finished video")
+        report_status(task, "completed", None)
+
+    monkeypatch.setattr("server.downloader.execute_download", execute)
+    failed = manager.add_task("https://example.com/fails.mp4", title="My Clip")
+    manager._execute_download(failed)
+    assert failed.status == "failed"
+    assert manager._reservations.get(failed.id) == "my clip"
+
+    other = manager.add_task("https://example.com/works.mp4", title="My Clip")
+    manager._execute_download(other)
+    assert other.status == "completed"
+    assert other.title == "My Clip (1)"
+    assert other.filepath != failed.filepath
+
+    assert manager.retry_task(failed.id)
+    manager._execute_download(failed)
+    assert failed.status == "failed"
+    assert failed.title == "My Clip"
+    assert failed.output_template == "My Clip.%(ext)s"
+
+    assert manager.clear_task(failed.id)
+    assert failed.id not in manager._reservations
+    assert Path(other.filepath).read_bytes() == b"finished video"
