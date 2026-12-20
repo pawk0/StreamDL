@@ -6,7 +6,7 @@ from typing import ClassVar, override
 
 import pytest
 
-from server import engine
+from server import config, engine
 from server.config import (
     DEFAULT_CONCURRENT_FRAGMENTS,
     DEFAULT_SETTINGS,
@@ -14,6 +14,7 @@ from server.config import (
     clamp_provider_fragments,
     load_settings,
     resolve_fragment_limit,
+    resolve_provider_limit,
     save_settings,
 )
 from server.engine import build_ydl_options, execute_download
@@ -125,6 +126,15 @@ def test_resolve_fragment_limit_prefers_provider_value(provider_id, expected):
     }
     assert resolve_fragment_limit(settings, provider_id) == expected
 
+
+
+def test_provider_lookups_fall_back_to_built_in_providers(monkeypatch):
+    """Without a provider list, both per-provider limits read the built-in providers."""
+    builtin = {"id": "builtin", "name": "Built-in", "patterns": [], "max_concurrent": 2, "max_fragments": 8}
+    monkeypatch.setattr(config, "DEFAULT_PROVIDERS", [builtin])
+    settings = {"concurrent_fragment_downloads": 4, "max_concurrent_per_provider": 1}
+    assert resolve_fragment_limit(settings, "builtin") == 8
+    assert resolve_provider_limit("builtin", settings) == 2
 
 def test_save_settings_stores_provider_fragment_limit():
     saved = save_settings({
