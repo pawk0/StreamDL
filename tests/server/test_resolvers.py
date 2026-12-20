@@ -239,7 +239,7 @@ def test_resolve_doodstream_custom_user_agent_propagation(monkeypatch):
     embed_url = "https://dood.to/e/testua123"
     captured_requests = []
 
-    def mock_urlopen(req, timeout=12):
+    def mock_urlopen(req, timeout=12, context=None):
         captured_requests.append(req)
 
         class MockResp:
@@ -286,7 +286,7 @@ def test_resolve_doodstream_requests_full_pass_md5_path(monkeypatch):
     ).encode()
     requested = []
 
-    def mock_urlopen(req, timeout=12):
+    def mock_urlopen(req, timeout=12, context=None):
         requested.append(req.full_url)
         if "/pass_md5/" in req.full_url and not req.full_url.endswith(REAL_PASS_PATH):
             raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)  # pyrefly: ignore [bad-argument-type] - mock HTTPError
@@ -316,7 +316,7 @@ def test_resolve_doodstream_requests_full_pass_md5_path(monkeypatch):
 def test_resolve_doodstream_case_insensitive_user_agent(monkeypatch):
     embed_url = "https://dood.to/e/caseua123"
 
-    def mock_urlopen(req, timeout=12):
+    def mock_urlopen(req, timeout=12, context=None):
         class MockResp:
             def read(self):
                 if "/pass_md5/" in req.full_url:
@@ -344,7 +344,7 @@ def test_resolve_doodstream_default_user_agent(monkeypatch):
     embed_url = "https://dood.to/e/defua123"
     captured_requests = []
 
-    def mock_urlopen(req, timeout=12):
+    def mock_urlopen(req, timeout=12, context=None):
         captured_requests.append(req)
 
         class MockResp:
@@ -378,7 +378,7 @@ def test_resolve_doodstream_rejects_ssrf_stream_base(monkeypatch, caplog):
     """If pass_url returns a file:// or non-HTTP scheme, resolver must reject it and return None."""
     embed_url = "https://dood.to/e/ssrf123"
 
-    def mock_urlopen(req, timeout=12):
+    def mock_urlopen(req, timeout=12, context=None):
         class MockResp:
             def read(self):
                 if "/pass_md5/" in req.full_url:
@@ -414,7 +414,7 @@ def test_resolve_doodstream_rejects_invalid_embed_url(caplog):
 # =========================================================================
 
 def test_resolve_doodstream_http_error(monkeypatch, caplog):
-    def mock_urlopen(req, timeout=12):
+    def mock_urlopen(req, timeout=12, context=None):
         raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, None)  # pyrefly: ignore [bad-argument-type] - mock HTTPError
 
     monkeypatch.setattr("urllib.request.urlopen", mock_urlopen)
@@ -426,7 +426,7 @@ def test_resolve_doodstream_http_error(monkeypatch, caplog):
 
 
 def test_resolve_doodstream_url_error(monkeypatch, caplog):
-    def mock_urlopen(req, timeout=12):
+    def mock_urlopen(req, timeout=12, context=None):
         raise urllib.error.URLError("Connection refused")
 
     monkeypatch.setattr("urllib.request.urlopen", mock_urlopen)
@@ -438,7 +438,7 @@ def test_resolve_doodstream_url_error(monkeypatch, caplog):
 
 
 def test_resolve_doodstream_timeout_error(monkeypatch, caplog):
-    def mock_urlopen(req, timeout=12):
+    def mock_urlopen(req, timeout=12, context=None):
         raise TimeoutError("Request timed out after 12s")
 
     monkeypatch.setattr("urllib.request.urlopen", mock_urlopen)
@@ -452,7 +452,7 @@ def test_resolve_doodstream_timeout_error(monkeypatch, caplog):
 @pytest.mark.parametrize("fail_pass_fetch", [False, True], ids=["resolved", "pass-url-error"])
 def test_resolve_doodstream_logs_no_tokens(monkeypatch, caplog, fail_pass_fetch):
     """Logs name the page without its query and never the pass_md5 path or stream token."""
-    def mock_urlopen(req, timeout=12):
+    def mock_urlopen(req, timeout=12, context=None):
         if "/pass_md5/" in req.full_url:
             if fail_pass_fetch:
                 raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, None)  # pyrefly: ignore [bad-argument-type] - mock HTTPError
@@ -485,7 +485,7 @@ def test_resolve_doodstream_logs_no_tokens(monkeypatch, caplog, fail_pass_fetch)
 
 
 def test_resolve_doodstream_missing_pass_md5(monkeypatch, caplog):
-    def mock_urlopen(req, timeout=12):
+    def mock_urlopen(req, timeout=12, context=None):
         class MockResp:
             def read(self):
                 return b"<html><body>No pass md5 pattern here</body></html>"

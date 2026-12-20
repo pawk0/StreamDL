@@ -12,6 +12,7 @@ from server.config import (
     load_settings,
     match_provider,
     save_settings,
+    tls_fallback_provider,
     tls_fallback_provider_name,
 )
 from server.engine import build_ydl_options, execute_download
@@ -406,6 +407,10 @@ def test_resolver_no_fallback_in_strict_mode(monkeypatch, caplog):
 # 6. Engine Execution & Structured SSL Error Reporting
 # =========================================================================
 
+def no_resolver(url, headers=None):
+    """Keep the URL as it is: the Doodstream resolver would fetch the real embed page."""
+
+
 def test_execute_download_provider_ssl_retry_in_auto_mode(monkeypatch, caplog):
     """When a provider download fails with SSL cert error in auto mode, execute_download retries with nocheckcertificate."""
     save_settings({"tls_mode": "auto"})
@@ -437,7 +442,7 @@ def test_execute_download_provider_ssl_retry_in_auto_mode(monkeypatch, caplog):
     monkeypatch.setattr("yt_dlp.YoutubeDL", MockYoutubeDL)
 
     with caplog.at_level("WARNING"):
-        execute_download(task, download_dir="C:\\Downloads")
+        execute_download(task, download_dir="C:\\Downloads", resolver=no_resolver)
 
     assert task.status == "completed"
     assert len(attempt_opts) == 2
@@ -538,7 +543,7 @@ def test_execute_download_strict_mode_fails_on_ssl(monkeypatch):
 
     monkeypatch.setattr("yt_dlp.YoutubeDL", MockYoutubeDL)
 
-    execute_download(task, download_dir="C:\\Downloads")
+    execute_download(task, download_dir="C:\\Downloads", resolver=no_resolver)
 
     assert task.status == "failed"
     assert attempts == 1
@@ -556,6 +561,28 @@ def test_execute_download_strict_mode_fails_on_ssl(monkeypatch):
 ])
 def test_tls_fallback_provider_name_matches_url_host_only(url, expected):
     assert tls_fallback_provider_name(url, settings=DEFAULT_SETTINGS) == expected
+
+
+_CERT_ERROR = ssl.SSLCertVerificationError("certificate verify failed: self-signed certificate")
+
+
+@pytest.mark.parametrize(("err", "url", "tls_mode", "expected"), [
+    pytest.param(_CERT_ERROR, "https://dood.to/e/x", "auto", "Doodstream", id="auto-provider-host"),
+    pytest.param(
+        DownloadError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed"),
+        "https://node1.cloudatacdn.com/v.mp4", "auto", "Doodstream", id="auto-ytdlp-error",
+    ),
+    pytest.param(_CERT_ERROR, "https://media.example.net/v.mp4", "auto", None, id="auto-unmatched-host"),
+    pytest.param(_CERT_ERROR, "https://dood.to.attacker.net/e/x", "auto", None, id="auto-suffix-attack"),
+    pytest.param(_CERT_ERROR, "https://dood.to/e/x", "strict", None, id="strict"),
+    pytest.param(_CERT_ERROR, "https://dood.to/e/x", "permissive", None, id="permissive"),
+    pytest.param(
+        urllib.error.URLError("connection refused"), "https://dood.to/e/x", "auto", None, id="not-a-cert-error",
+    ),
+])
+def test_tls_fallback_provider_rule(err, url, tls_mode, expected):
+    """Only auto mode, only certificate failures and only provider hosts fall back."""
+    assert tls_fallback_provider(err, url, tls_mode, DEFAULT_SETTINGS) == expected
 
 
 def test_tls_fallback_ignores_fallback_ids_that_equal_a_provider_id():

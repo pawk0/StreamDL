@@ -16,14 +16,13 @@ from server.config import (
     DOODSTREAM_DOMAINS,
     load_settings,
     match_provider,
-    tls_fallback_provider_name,
+    tls_fallback_provider,
 )
 from server.diagnostics import redact_url
 from server.utils import (
     FALLBACK_USER_AGENT,
     get_header,
     is_domain_or_subdomain,
-    is_tls_cert_error,
     is_valid_http_url,
 )
 
@@ -53,9 +52,9 @@ def open_url_with_tls_policy(
     """
     Opens a urllib Request respecting the configured tls_mode policy:
       - 'permissive': uses scoped unverified SSL context.
-      - 'auto': tries verified SSL context first; if an SSL certificate verification
-        error occurs on a domain matching a configured provider, logs a loud warning
-        and retries with a scoped unverified SSL context.
+      - 'auto': tries verified SSL context first; when tls_fallback_provider allows a
+        fallback for the failure, logs a loud warning and retries with a scoped
+        unverified SSL context.
       - 'strict': uses verified SSL context with zero fallback.
     Never monkeypatches process-wide SSL contexts.
     """
@@ -65,15 +64,8 @@ def open_url_with_tls_policy(
     if tls_mode is None:
         tls_mode = load_settings()["tls_mode"]
 
-    def _safe_urlopen(r: urllib.request.Request, to: int, ctx: ssl.SSLContext | None) -> Any:
-        try:
-            if ctx is not None:
-                return urllib.request.urlopen(r, timeout=to, context=ctx)  # noqa: S310 - scheme checked by open_url_with_tls_policy
-            return urllib.request.urlopen(r, timeout=to)  # noqa: S310 - scheme checked by open_url_with_tls_policy
-        except TypeError as te:
-            if "context" in str(te):
-                return urllib.request.urlopen(r, timeout=to)  # noqa: S310 - scheme checked by open_url_with_tls_policy
-            raise
+    def _safe_urlopen(r: urllib.request.Request, to: int, ctx: ssl.SSLContext) -> Any:
+        return urllib.request.urlopen(r, timeout=to, context=ctx)  # noqa: S310 - scheme checked by open_url_with_tls_policy
 
     # 1. Permissive mode: scoped unverified context
     if tls_mode == "permissive":
@@ -85,20 +77,18 @@ def open_url_with_tls_policy(
     try:
         return _safe_urlopen(req, timeout, verified_ctx)
     except (urllib.error.URLError, ssl.SSLError, OSError) as e:
-        if is_tls_cert_error(e) and tls_mode == "auto":
-            req_url = req.full_url if hasattr(req, "full_url") else str(req)
-            pname = tls_fallback_provider_name(req_url)
-            if pname is not None:
-                logger.warning(
-                    "TLS certificate verification failed for %s (%s); "
-                    "falling back to unverified TLS for matched provider '%s' rotating domain.",
-                    redact_url(req_url),
-                    e,
-                    pname,
-                )
-                unverified_ctx = ssl._create_unverified_context()  # noqa: S323 - auto mode, matched provider only
-                return _safe_urlopen(req, timeout, unverified_ctx)
-        raise
+        pname = tls_fallback_provider(e, req.full_url, tls_mode)
+        if pname is None:
+            raise
+        logger.warning(
+            "TLS certificate verification failed for %s (%s); "
+            "falling back to unverified TLS for matched provider '%s' rotating domain.",
+            redact_url(req.full_url),
+            e,
+            pname,
+        )
+        unverified_ctx = ssl._create_unverified_context()  # noqa: S323 - auto mode, matched provider only
+        return _safe_urlopen(req, timeout, unverified_ctx)
 
 
 def is_doodstream_url(url: str | None, settings: Mapping[str, Any] | None = None) -> bool:

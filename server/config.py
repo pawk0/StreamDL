@@ -10,7 +10,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, TypedDict, get_args
 
-from server.utils import effective_download_dir, is_domain_or_subdomain, registrable_domain, site_label
+from server.utils import (
+    effective_download_dir,
+    is_domain_or_subdomain,
+    is_tls_cert_error,
+    registrable_domain,
+    site_label,
+)
 
 logger = logging.getLogger("video_dl.config")
 
@@ -507,6 +513,26 @@ def tls_fallback_provider_name(url: str, settings: Mapping[str, Any] | None = No
     if provider is None:
         return None
     return str(provider.get("name", "Provider"))
+
+
+def tls_fallback_provider(
+    err: BaseException,
+    url: str,
+    tls_mode: str,
+    settings: Mapping[str, Any] | None = None,
+) -> str | None:
+    """
+    The name of the provider whose host `url` is on, when the verified request to it that
+    raised `err` may be retried once with certificate checks off; None when it may not.
+
+    The one rule for every request StreamDL makes: only "auto" TLS mode falls back, only
+    after a certificate verification failure, and only for a host that a configured provider
+    matches (see tls_fallback_provider_name). Callers retry only requests that verified
+    certificates, so a retry without checks is never retried again.
+    """
+    if tls_mode != "auto" or not is_tls_cert_error(err):
+        return None
+    return tls_fallback_provider_name(url, settings=settings)
 
 
 def _provider_limit(provider: Mapping[str, Any] | None, settings: Mapping[str, Any]) -> int:
