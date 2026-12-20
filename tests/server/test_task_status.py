@@ -79,6 +79,37 @@ def test_final_report_records_outcome_and_clears_requests():
     assert pausing.completed_at is None
 
 
+def test_reset_for_retry_clears_the_attempt_but_keeps_the_output():
+    task = make_task("failed", cancel=True, pause=True, resume=True)
+    task.error_message = "HTTP 500"
+    task.progress = 42.0
+    task.speed, task.speed_raw, task.eta = "1 MB/s", 1_000_000, "00:10"
+    task.started_at, task.completed_at, task.file_size = 1.0, 2.0, 123
+    task.output_template = "/downloads/video.%(ext)s"
+    task.tracked_files = {"/downloads/video.mp4.part"}
+    task.downloaded_bytes = 500
+
+    task.reset_for_retry()
+
+    assert (task.cancel_requested, task.pause_requested, task.resume_requested) == (False, False, False)
+    assert task.error_message is None
+    assert task.progress == 0.0
+    assert (task.speed, task.speed_raw, task.eta) == ("0 B/s", 0, "--:--")
+    assert (task.started_at, task.completed_at, task.file_size) == (None, None, None)
+    # The retry writes to the same file and may continue the partial download.
+    assert task.output_template == "/downloads/video.%(ext)s"
+    assert task.tracked_files == {"/downloads/video.mp4.part"}
+    assert task.downloaded_bytes == 500
+    # Status belongs to the manager.
+    assert task.status == "failed"
+
+
+def test_clear_pause_requests_leaves_cancellation():
+    task = make_task("resuming", cancel=True, pause=True, resume=True)
+    task.clear_pause_requests()
+    assert (task.cancel_requested, task.pause_requested, task.resume_requested) == (True, False, False)
+
+
 @pytest.mark.parametrize("status", ["queued", "paused", "resuming", "bogus"])
 def test_workers_cannot_report_manager_statuses(status):
     with pytest.raises(ValueError, match="cannot report"):

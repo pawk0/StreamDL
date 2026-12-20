@@ -94,8 +94,7 @@ def apply_worker_status(task: "DownloadTask", status: WorkerStatus, error_messag
     else:
         task.status = status
         task.completed_at = time.time()
-        task.pause_requested = False
-        task.resume_requested = False
+        task.clear_pause_requests()
         if status == "failed":
             task.error_message = error_message
     return True
@@ -193,6 +192,26 @@ class DownloadTask:
         self.speed_raw = 0
         self.eta = "--:--"
         self.active_fragments = None
+
+    def clear_pause_requests(self) -> None:
+        """Drop a pending pause and resume once the task is re-queued, started or finished."""
+        self.pause_requested = False
+        self.resume_requested = False
+
+    def reset_for_retry(self) -> None:
+        """Clear the outcome of a failed attempt so the task can run again.
+
+        The output name, tracked files and byte counts stay, so the retry writes to the
+        same file and can continue from the partial download. Status is the caller's.
+        """
+        self.clear_pause_requests()
+        self.cancel_requested = False
+        self.error_message = None
+        self.progress = 0.0
+        self.reset_transfer_stats()
+        self.started_at = None
+        self.completed_at = None
+        self.file_size = None
 
     def track(self, path: str) -> None:
         """Remember a file the download wrote, so cleanup can find it."""
