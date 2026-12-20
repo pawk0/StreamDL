@@ -27,7 +27,7 @@ def test_retry_requeues_failed_task_with_same_output(client, manager, monkeypatc
     monkeypatch.setattr("server.downloader.execute_download", execute)
     task = manager.add_task("https://example.com/retry.mp4", title="Retry Me")
     wait_until(lambda: task.status == "failed" and task.id not in manager._active_threads)
-    assert task.id not in manager._reserved_names
+    assert task.id not in manager._reservations
     first_template = task.output_template
 
     response = client.post(f"/api/retry/{task.id}")
@@ -65,7 +65,7 @@ def test_retry_waits_for_a_free_slot_at_the_end_of_the_queue(manager):
     assert task.to_dict()["page_url"] == "https://example.com/watch"
     assert task.completed_at is None
     assert task.file_size is None
-    assert manager._reserved_names[task.id] == "my clip"
+    assert manager._reservations.get(task.id) == "my clip"
     assert task.id not in manager._active_threads
 
 
@@ -98,14 +98,14 @@ def test_retry_rejects_live_duplicates(client, manager, conflict):
     else:
         other = DownloadTask("other", "https://example.com/b.mp4", title="Other")
         manager.tasks[other.id] = other
-        manager._reserved_names[other.id] = "my clip"
+        manager._reservations.reserve(other.id, "my clip")
 
     response = client.post(f"/api/retry/{failed.id}")
     assert response.status_code == 409
     assert response.json()["error"] == "Another download with the same name or URL is already queued or downloading"
     assert failed.status == "failed"
     assert failed.error_message == "boom"
-    assert failed.id not in manager._reserved_names
+    assert failed.id not in manager._reservations
 
 
 def test_retry_waits_for_failed_worker_to_unwind(manager, monkeypatch):

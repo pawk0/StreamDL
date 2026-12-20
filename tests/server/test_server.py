@@ -123,14 +123,16 @@ def test_clear_finished_keeps_failed_tasks(client, manager, monkeypatch):
         for task in tasks.values():
             manager.tasks[task.id] = task
             manager.task_order.append(task.id)
-            manager._reserved_names[task.id] = task.id
+            manager._reservations.reserve(task.id, task.id)
 
     res = client.post("/api/clear")
 
     assert res.status_code == 200
     remaining = [item["status"] for item in client.get("/api/queue").json()["tasks"]]
     assert remaining == ["failed", "queued", "paused"]
-    assert set(manager._reserved_names) == {tasks[s].id for s in ("failed", "queued", "paused")}
+    assert {t.id for t in tasks.values() if t.id in manager._reservations} == {
+        tasks[s].id for s in ("failed", "queued", "paused")
+    }
     # Failed tasks keep their partial files so a retry can resume.
     assert cleaned == [tasks["cancelled"].id]
 
@@ -149,7 +151,8 @@ def test_clear_one_finished_task(client, manager, tmp_path, monkeypatch, status)
     with manager._lock:
         manager.tasks.update({task.id: task, other.id: other})
         manager.task_order.extend([task.id, other.id])
-        manager._reserved_names.update({task.id: "target", other.id: "other"})
+        manager._reservations.reserve(task.id, "target")
+        manager._reservations.reserve(other.id, "other")
 
     response = client.post(f"/api/clear/{task.id}")
 
@@ -157,7 +160,8 @@ def test_clear_one_finished_task(client, manager, tmp_path, monkeypatch, status)
     assert response.json()["success"] is True
     assert [item["id"] for item in client.get("/api/queue").json()["tasks"]] == [other.id]
     assert manager.task_order == [other.id]
-    assert manager._reserved_names == {other.id: "other"}
+    assert task.id not in manager._reservations
+    assert manager._reservations.get(other.id) == "other"
     assert output.read_bytes() == b"downloaded video"
     # A cleared failed task can no longer resume, so it is cleaned up like a cancelled one.
     assert cleaned == ([] if status == "completed" else [task.id])
@@ -198,7 +202,7 @@ def test_file_cleanup_runs_outside_manager_lock(manager, monkeypatch, action, in
     with manager._lock:
         manager.tasks[task.id] = task
         manager.task_order.append(task.id)
-        manager._reserved_names[task.id] = "target"
+        manager._reservations.reserve(task.id, "target")
 
     if action == "cancel":
         assert manager.cancel_task(task.id) is True
@@ -212,7 +216,7 @@ def test_file_cleanup_runs_outside_manager_lock(manager, monkeypatch, action, in
         assert task.id not in manager.tasks
 
     assert lock_held == [False]
-    assert task.id not in manager._reserved_names
+    assert task.id not in manager._reservations
 
 
 def test_title_sanitization_and_generic_check():
