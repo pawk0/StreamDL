@@ -1316,6 +1316,14 @@ input[type="range"] {
   #btn-open-folder > span {
     display: none;
   }
+  /* Tighter tabs, so the five filters wrap onto as few lines as the width allows. */
+  .queue-tabs {
+    gap: 4px;
+  }
+  .tab-btn {
+    padding: 6px 9px;
+    font-size: 0.82rem;
+  }
 }
 
 .badge-paused, .badge-pausing, .badge-resuming {

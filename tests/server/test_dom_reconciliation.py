@@ -775,6 +775,11 @@ def test_failed_tab_shows_only_failed_tasks(browser_context):
         page.locator('.tab-btn[data-filter="completed"]').click()
         expect(page.locator(".task-item")).to_have_count(1)
         expect(page.locator('.task-item[data-id="done"]')).to_be_visible()
+
+        expect(page.locator("#count-cancelled")).to_have_text("1")
+        page.locator('.tab-btn[data-filter="cancelled"]').click()
+        expect(page.locator(".task-item")).to_have_count(1)
+        expect(page.locator('.task-item[data-id="stopped"]')).to_be_visible()
     finally:
         page.close()
 
@@ -810,6 +815,10 @@ def test_filter_tabs_switch_without_the_server(browser_context):
         expect(page.locator(".task-item")).to_have_count(0)
         expect(page.locator("#empty-state")).to_be_visible()
         expect(page.locator("#empty-state-title")).to_have_text("No failed downloads")
+
+        page.locator('.tab-btn[data-filter="cancelled"]').click()
+        expect(page.locator(".task-item")).to_have_count(0)
+        expect(page.locator("#empty-state-title")).to_have_text("No cancelled downloads")
 
         page.locator('.tab-btn[data-filter="active"]').click()
         expect(page.locator(".task-item")).to_have_count(1)

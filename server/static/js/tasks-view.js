@@ -101,6 +101,11 @@ const FILTERS = {
     title: 'No failed downloads',
     text: 'Downloads that fail appear here so you can retry them.',
   },
+  cancelled: {
+    matches: t => t.status === 'cancelled',
+    title: 'No cancelled downloads',
+    text: 'Downloads you cancel appear here until you clear them.',
+  },
 };
 
 // Tasks "Clear Finished" removes: failed tasks stay so they can be retried (clear_finished in server/downloader.py).
@@ -137,6 +142,7 @@ export function createTasksView() {
   const countActive = document.getElementById('count-active');
   const countCompleted = document.getElementById('count-completed');
   const countFailed = document.getElementById('count-failed');
+  const countCancelled = document.getElementById('count-cancelled');
 
   const tabBtns = document.querySelectorAll('.tab-btn');
   const btnClearFinished = document.getElementById('btn-clear-completed');
@@ -161,6 +167,7 @@ export function createTasksView() {
     let queuedTasks = 0;
     let completedTasks = 0;
     let failedTasks = 0;
+    let cancelledTasks = 0;
 
     tasks.forEach(t => {
       if (ACTIVE_STATUSES.includes(t.status)) {
@@ -172,6 +179,8 @@ export function createTasksView() {
         completedTasks++;
       } else if (t.status === 'failed') {
         failedTasks++;
+      } else if (t.status === 'cancelled') {
+        cancelledTasks++;
       }
     });
 
@@ -193,6 +202,7 @@ export function createTasksView() {
     countActive.textContent = tasks.filter(t => LIVE_STATUSES.includes(t.status)).length;
     countCompleted.textContent = completedTasks;
     countFailed.textContent = failedTasks;
+    countCancelled.textContent = cancelledTasks;
 
     const clearable = tasks.filter(t => CLEARABLE_STATUSES.includes(t.status)).length;
     if (btnClearFinished) btnClearFinished.disabled = clearable === 0;
