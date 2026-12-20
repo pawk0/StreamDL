@@ -910,9 +910,6 @@ def test_download_link_is_queued_with_the_tabs_cookies(fresh_worker):
     assert page.evaluate("() => window.__cookieQueries") == [{"url": LINK_720, "storeId": "private"}]
 
 
-CROSS_SITE_LINK = "https://bank.example.org/statements/2026.mp4"
-
-
 @pytest.mark.parametrize(
     ("url", "tab_id", "cookies_api"),
     [
@@ -920,17 +917,39 @@ CROSS_SITE_LINK = "https://bank.example.org/statements/2026.mp4"
         (LINK_720, 3, True),
         (LINK_720, None, True),
         (LINK_720, 7, False),
-        (CROSS_SITE_LINK, 7, True),
     ],
-    ids=["not-a-link", "other-tab", "no-tab", "no-cookies-api", "other-site"],
+    ids=["not-a-link", "other-tab", "no-tab", "no-cookies-api"],
 )
-def test_only_listed_same_site_download_links_get_cookies(fresh_worker, url, tab_id, cookies_api):
+def test_only_listed_download_links_get_cookies(fresh_worker, url, tab_id, cookies_api):
     page = fresh_worker()
-    send(page, link_message(LINK_720), link_message(CROSS_SITE_LINK))
+    send(page, link_message(LINK_720))
     if cookies_api:
         page.evaluate(MOCK_COOKIES_JS, [{"name": "PHPSESSID", "value": "sess", "path": "/"}])
     headers = queue_from_popup(page, url, tab_id=tab_id, headers={"Cookie": "captured=1"})
     assert headers["Cookie"] == "captured=1"
+
+
+@pytest.mark.parametrize(
+    ("page_url", "link_url", "gets_cookies"),
+    [
+        ("https://site.example.com/watch/clip", "https://site.example.com/v/clip.mp4", True),
+        ("http://site.example.com/watch/clip", "https://site.example.com/v/clip.mp4", True),
+        ("https://Site.Example.com./watch/clip", "https://site.example.com/v/clip.mp4", True),
+        ("https://attacker.github.io/page", "https://victim.github.io/v/clip.mp4", False),
+        ("https://www.example.com/watch/clip", "https://cdn.example.com/v/clip.mp4", False),
+        ("https://example.com/watch/clip", "https://www.example.com/v/clip.mp4", False),
+        ("https://site.example.com/watch/clip", "https://bank.example.org/statements/2026.mp4", False),
+    ],
+    ids=["same-host", "other-scheme", "case-and-trailing-dot", "shared-hosting-neighbour",
+         "sibling-subdomain", "parent-domain", "other-site"],
+)
+def test_cookies_only_for_links_on_the_page_host(fresh_worker, page_url, link_url, gets_cookies):
+    page = fresh_worker()
+    send(page, {"action": "REGISTER_DOWNLOAD_LINK", "url": link_url, "label": "MP4", "referer": page_url},
+         tab_url=page_url)
+    page.evaluate(MOCK_COOKIES_JS, [{"name": "PHPSESSID", "value": "sess", "path": "/"}])
+    headers = queue_from_popup(page, link_url)
+    assert headers.get("Cookie") == ("PHPSESSID=sess" if gets_cookies else None)
 
 
 def test_unreadable_cookies_leave_download_unchanged(fresh_worker):

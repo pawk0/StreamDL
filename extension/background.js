@@ -472,21 +472,17 @@ async function tabCookieHeader(url, tabId) {
   }
 }
 
-// The site a URL belongs to ("example.com" for "https://www.example.com/x"), or "".
-function siteOf(url) {
-  return registrableDomain(urlHostname(url));
-}
-
 // A download link's file is served only to the signed-in browser, which sends its cookies
 // with the request even though the page never fetched it. The popup's payload for a link
 // listed on `tabId` gets the cookies the browser would send, read now so they are current.
-// Only for a link to the site of the page it was found on: a page cannot get another
-// site's cookies read by listing that site's address.
+// Only for a link to the host of the page it was found on: a page cannot get another
+// host's cookies read by listing its address. Hosts are compared whole, not by site, since
+// shared hosting such as user1.github.io and user2.github.io puts strangers on one domain.
 async function withDownloadLinkCookies(payload, tabId) {
   if (!payload || !Number.isInteger(tabId)) return payload;
   await streamsReady;
   const link = (streamsByTab.get(tabId) || []).find((s) => s.isDownloadLink && s.url === payload.url);
-  if (!link || !siteOf(link.url) || siteOf(link.url) !== siteOf(link.referer)) return payload;
+  if (!link || !urlHostname(link.url) || urlHostname(link.url) !== urlHostname(link.referer)) return payload;
   const cookie = await tabCookieHeader(payload.url, tabId);
   if (!cookie) return payload;
   const headers = Object.fromEntries(
