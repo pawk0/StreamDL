@@ -44,7 +44,8 @@ from server.diskspace import (
     is_disk_full_error,
 )
 from server.patches import apply_ytdlp_patches
-from server.resolvers import UrlResolver, resolve_url
+from server.providers import resolve_url
+from server.resolvers import UrlResolver
 from server.streams import stream_type_from_info
 from server.task import DownloadTask, WorkerStatus, apply_worker_status
 from server.utils import (

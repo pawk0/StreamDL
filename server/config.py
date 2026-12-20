@@ -103,7 +103,7 @@ def __getattr__(name: str):
 DEFAULT_DOWNLOAD_DIR = str(Path.home() / "Downloads" / "VideoDL")
 
 # Built-in Doodstream domains. Each also covers its subdomains. The Doodstream resolver
-# (server/resolvers.py) and the browser extension (DOODSTREAM_DOMAINS in extension/utils.js,
+# (server/providers/doodstream.py) and the browser extension (DOODSTREAM_DOMAINS in extension/utils.js,
 # kept equal by tests/extension/test_utils.py) read this list, so a mirror added here
 # reaches every component.
 DOODSTREAM_DOMAINS: tuple[str, ...] = (

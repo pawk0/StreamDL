@@ -209,7 +209,8 @@ StreamDL/
 │   ├── task.py                 # DownloadTask model & progress state
 │   ├── cleanup.py              # Windows handle release & temp file cleanup
 │   ├── diskspace.py            # Free-space probing, size estimates & admission checks
-│   ├── resolvers.py            # Video host resolvers (e.g. Doodstream)
+│   ├── resolvers.py            # Generic resolver registry & TLS-policy URL opener
+│   ├── providers/              # Host-specific resolvers (e.g. doodstream.py)
 │   ├── utils.py                # Pure formatting & filename sanitation utils
 │   ├── version.py              # App version, read from pyproject.toml
 │   ├── static/
