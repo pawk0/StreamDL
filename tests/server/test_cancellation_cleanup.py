@@ -172,9 +172,8 @@ def test_cancel_task_method_and_clear_finished(manager, tmp_path):
     assert manager.get_task(task.id) is None
 
 
-@pytest.mark.parametrize("action", ["clear_task", "clear_finished"])
 @pytest.mark.manual_dispatch
-def test_clearing_failed_task_removes_all_its_files(manager, tmp_path, monkeypatch, action):
+def test_clearing_failed_task_removes_all_its_files(manager, tmp_path, monkeypatch):
     download_dir = tmp_path / "failed_downloads"
     download_dir.mkdir()
     save_settings({"download_dir": str(download_dir)})
@@ -206,11 +205,12 @@ def test_clearing_failed_task_removes_all_its_files(manager, tmp_path, monkeypat
     assert task.status == "failed"
     assert sorted(_names(download_dir)) == sorted([*leftovers, "Unrelated.mp4.part"])
 
-    if action == "clear_task":
-        assert manager.clear_task(task.id) is True
-    else:
-        manager.clear_finished()
+    # Bulk clearing skips failed tasks, so they stay retryable with their files intact.
+    manager.clear_finished()
+    assert manager.get_task(task.id)["status"] == "failed"
+    assert sorted(_names(download_dir)) == sorted([*leftovers, "Unrelated.mp4.part"])
 
+    assert manager.clear_task(task.id) is True
     assert manager.get_task(task.id) is None
     assert _names(download_dir) == ["Unrelated.mp4.part"]
 
