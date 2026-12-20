@@ -1,5 +1,6 @@
 import logging
 import sys
+import time
 import urllib.parse
 from functools import wraps
 from typing import Any, cast
@@ -10,7 +11,8 @@ import yt_dlp.utils._utils
 from yt_dlp.networking.common import Request, RequestHandler, Response
 from yt_dlp.networking.exceptions import HTTPError
 
-from server.diagnostics import redact_url, summarize_headers
+from server.diagnostics import redact_url, summarize_cookies, summarize_headers
+from server.ratelimit import REQUEST_GATE_PARAM, RequestGate
 
 logger = logging.getLogger("video_dl.patches")
 
@@ -33,9 +35,16 @@ def apply_ytdlp_patches() -> None:
 
     2. HTTP media headers:
        Treat an empty Accept-Language override as omission after all yt-dlp defaults
-       are merged, and report redacted manifest requests and HTTP failures.
+       are merged, and report redacted manifest requests and HTTP failures, with the names
+       and remaining lifetimes (never the values) of the cookies each request sends.
+
+    3. Request gate:
+       Every request a YoutubeDL sends (extraction, manifests, fragments, files) first
+       passes the RequestGate in its params, which paces requests to a host and holds them
+       while the host cools down after an HTTP 429 (see server/ratelimit.py).
     """
     _patch_http_headers()
+    _patch_request_gate()
     orig_determine_ext: Any = getattr(yt_dlp.utils, "_orig_determine_ext", None)
     if orig_determine_ext is None:
         orig_determine_ext = yt_dlp.utils.determine_ext
@@ -102,6 +111,40 @@ def apply_ytdlp_patches() -> None:
                 logger.debug("Could not patch determine_ext on module %s: %s", getattr(mod, "__name__", mod), mod_err)
 
 
+def _request_url(req: object) -> str | None:
+    """The URL of a request YoutubeDL.urlopen accepts: a str, a yt-dlp or a urllib Request."""
+    if isinstance(req, str):
+        return req
+    url = getattr(req, "url", None) or getattr(req, "full_url", None)
+    return url if isinstance(url, str) else None
+
+
+def _patch_request_gate() -> None:
+    """Route YoutubeDL.urlopen through the RequestGate stored in the instance's params."""
+    ydl_type = cast(Any, yt_dlp.YoutubeDL)
+    original = ydl_type.urlopen
+    if getattr(original, "_video_dl_patched", False):
+        return
+
+    @wraps(original)
+    def urlopen(self: Any, req: Any) -> Any:
+        gate = self.params.get(REQUEST_GATE_PARAM)
+        url = _request_url(req)
+        if not isinstance(gate, RequestGate) or url is None:
+            return original(self, req)
+        gate.before(url)
+        try:
+            response = original(self, req)
+        except HTTPError as err:
+            gate.after(url, err.status, err.response.headers.get("Retry-After"), err.response.url)
+            raise
+        gate.after(url, response.status, response_url=response.url)
+        return response
+
+    cast(Any, urlopen)._video_dl_patched = True
+    ydl_type.urlopen = urlopen
+
+
 def _patch_http_headers() -> None:
     """Omit empty language headers after yt-dlp merges all request defaults."""
     # Private transport methods are missing from the third-party type stubs.
@@ -110,6 +153,16 @@ def _patch_http_headers() -> None:
     if getattr(original, "_video_dl_patched", False):
         return
     original_send = handler_type.send
+
+    # self is Any: _get_cookiejar is private and absent from the stubs.
+    def sent_cookies(self: Any, request: Request) -> str:
+        """The cookies the jar sends with `request`; expired ones are left out, as on the wire."""
+        try:
+            cookies = self._get_cookiejar(request).get_cookies_for_url(request.url)
+        except (AttributeError, ValueError) as err:
+            logger.debug("Could not list cookies for %s: %s", redact_url(request.url), err)
+            return "<unknown>"
+        return summarize_cookies(cookies, time.time())
 
     @wraps(original)
     # self is Any: the logger and helpers used below are private and absent from the stubs.
@@ -124,13 +177,15 @@ def _patch_http_headers() -> None:
             f"{prefix}[http] {request.method} {redact_url(request.url)} "  # noqa: G004 - yt-dlp's _YDLLogger takes one preformatted message, not %-args
             f"via {self.RH_NAME}; headers={summarize_headers(headers)}; "
             f"Accept-Language={'present' if any(k.lower() == 'accept-language' for k in headers) else 'absent'}; "
-            f"cookie_jar={'present' if len(self._get_cookiejar(request)) else 'empty'}; "
+            f"cookies={sent_cookies(self, request)}; "
             f"proxy_schemes={sorted(self._get_proxies(request))}"
         )
         return headers
 
     @wraps(original_send)
     def send(self: Any, request: Request) -> Response:
+        # Read before sending: the response may set new cookies.
+        cookies = sent_cookies(self, request)
         try:
             response = original_send(self, request)
         except HTTPError as exc:
@@ -142,7 +197,7 @@ def _patch_http_headers() -> None:
             self._logger.warning(
                 f"[http] HTTP {exc.status} {request.method} {redact_url(request.url)} "  # noqa: G004 - yt-dlp's _YDLLogger takes one preformatted message, not %-args
                 f"via {self.RH_NAME}; response_url={redact_url(exc.response.url)}; "
-                f"response_headers={summarize_headers(response_headers)}"
+                f"cookies={cookies}; response_headers={summarize_headers(response_headers)}"
             )
             raise
         if urllib.parse.urlsplit(request.url).path.lower().endswith((".m3u8", ".mpd")):

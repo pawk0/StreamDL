@@ -12,10 +12,11 @@ from yt_dlp.networking.exceptions import HTTPError, RequestError
 from yt_dlp.utils import DownloadError
 
 from server import engine
-from server.config import save_settings
+from server.config import load_settings, save_settings
 from server.diskspace import SpaceEstimate
-from server.engine import execute_download, probe_download_size
+from server.engine import SizeProbeDeferred, execute_download, probe_download_size
 from server.models import MAX_SIZE_HINT_BYTES
+from server.ratelimit import GROUP_HOLD_MARGIN_SECONDS, REQUEST_GATE_PARAM, HostThrottle, group_held
 from server.task import DownloadTask, remaining_bytes
 from tests.waiting import run_dispatch_pass, wait_until
 
@@ -623,3 +624,110 @@ def test_dashboard_shows_remaining_download_size(browser, queue, note, short):
             expect(pending).to_have_attribute("title", "Disk space unfinished downloads still need")
     finally:
         page.close()
+
+
+class SteppedClock:
+    """A monotonic clock for the shared throttle that only moves when the test advances it."""
+
+    def __init__(self) -> None:
+        self.now = 1_000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def held_throttle(monkeypatch):
+    """The shared host throttle on a clock the test controls, with providers alpha and beta."""
+    clock = SteppedClock()
+    throttle = HostThrottle(clock=clock)
+    monkeypatch.setattr("server.ratelimit.HOST_THROTTLE", throttle)
+    save_settings({"providers": [
+        {"name": "Alpha", "patterns": ["*alpha.example*"]},
+        {"name": "Beta", "patterns": ["*beta.example*"]},
+    ]})
+    return throttle, clock
+
+
+def test_provider_held_after_429_gets_no_size_lookups(manager, monkeypatch, held_throttle):
+    throttle, clock = held_throttle
+    # The 429 came from the provider's media host, not the page host its tasks are queued under.
+    throttle.rate_limited("cdn.alpha.example", 30.0, group="alpha")
+    probe = BlockingProbe()
+    probe.let_through("a1", "b1")
+    monkeypatch.setattr("server.downloader.probe_download_size", probe)
+    fill_the_only_slot(manager)
+
+    a1 = manager.add_task("https://alpha.example/a1.mp4", title="a1")
+    b1 = manager.add_task("https://beta.example/b1.mp4", title="b1")
+    assert (a1.provider_id, b1.provider_id) == ("alpha", "beta")
+    wait_until(lambda: b1.size_checked)
+    run_dispatch_pass(manager)
+    assert probe.started == ["b1"]
+    assert not a1.size_checked
+
+    # Still held after the cooldown, for the margin that lets the downloads resume first.
+    clock.now += 30.0 + GROUP_HOLD_MARGIN_SECONDS - 1
+    run_dispatch_pass(manager)
+    assert probe.started == ["b1"]
+
+    clock.now += 2
+    wait_until(lambda: a1.size_checked)
+    assert probe.started == ["b1", "a1"]
+
+
+def test_deferred_size_lookup_runs_again_once_released(manager, monkeypatch, held_throttle):
+    throttle, clock = held_throttle
+    calls = []
+
+    def probe(task):
+        calls.append(task.title)
+        if len(calls) == 1:
+            # The lookup's own request was refused: the provider is now held.
+            throttle.rate_limited("alpha.example", 10.0, group=task.provider_id)
+            raise SizeProbeDeferred("provider alpha answered HTTP 429 lately")
+        return SpaceEstimate(GIB)
+
+    monkeypatch.setattr("server.downloader.probe_download_size", probe)
+    fill_the_only_slot(manager)
+    task = manager.add_task("https://alpha.example/a1.mp4", title="a1")
+    wait_until(lambda: len(calls) == 1)
+    run_dispatch_pass(manager)
+    # Deferred is not checked: the dashboard keeps showing the lookup as pending.
+    assert not task.size_checked
+    assert task.estimated_bytes is None
+
+    clock.now += 10.0 + GROUP_HOLD_MARGIN_SECONDS + 1
+    wait_until(lambda: task.size_checked)
+    assert calls == ["a1", "a1"]
+    assert (task.estimated_bytes, task.estimate_kind) == (GIB, "exact")
+
+
+def test_size_lookup_for_held_provider_sends_no_request(probe_ydl, held_throttle):
+    throttle, _ = held_throttle
+    throttle.rate_limited("alpha.example", 30.0, group="alpha")
+    resolved = []
+    task = DownloadTask("probe", "https://alpha.example/a1.mp4")
+
+    with pytest.raises(SizeProbeDeferred):
+        probe_download_size(task, resolver=lambda url, headers: resolved.append(url))
+    # Neither the resolver, whose requests bypass the request gate, nor yt-dlp ran.
+    assert resolved == []
+    assert probe_ydl.extractions == []
+
+
+@pytest.mark.usefixtures("held_throttle")
+def test_size_lookup_stops_at_its_next_request_once_provider_is_held():
+    task = DownloadTask("probe", "https://alpha.example/a1.mp4")
+    assert task.provider_id == "alpha"
+    opts = engine._task_ydl_options(
+        task, load_settings(), "d", {}, lambda d: None, lambda d: None, check=lambda: engine._probe_check(task),
+    )
+    gate = opts[REQUEST_GATE_PARAM]
+    gate.before("https://alpha.example/a1.mp4")
+    # The lookup's first request was refused; its gate holds the task's provider...
+    gate.after("https://cdn.alpha.example/master.m3u8", 429)
+    assert group_held("alpha")
+    # ...so the lookup gives up its slot at its next request instead of waiting out the cooldown.
+    with pytest.raises(SizeProbeDeferred):
+        gate.before("https://cdn.alpha.example/master.m3u8")

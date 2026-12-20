@@ -31,6 +31,7 @@ from server.diskspace import (
 from server.engine import execute_download
 from server.task import DownloadTask
 from server.utils import staging_dir
+from tests.ydl_fakes import ReplaysExtraction
 
 MIB = 1024 * 1024
 GIB = 1024 * MIB
@@ -296,7 +297,7 @@ def test_error_helpers_see_through_ytdlp_wrapping():
     assert not is_disk_full_error(None)
 
 
-class SizedYDL:
+class SizedYDL(ReplaysExtraction):
     """Fake YoutubeDL that reports a known size up front, then writes a partial file with progress."""
 
     filesize: ClassVar[int] = 0

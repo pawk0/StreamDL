@@ -21,6 +21,7 @@ from server.engine import build_ydl_options, execute_download
 from server.models import SettingsPatch
 from server.task import DownloadTask
 from server.utils import STAGING_DIR_NAME
+from tests.ydl_fakes import ReplaysExtraction
 
 
 def _options(**kwargs):
@@ -256,7 +257,7 @@ def test_parallel_fragment_progress_never_moves_backwards(isolated_env, monkeypa
     assert progress[-1] == 100
 
 
-class EstimateYDL:
+class EstimateYDL(ReplaysExtraction):
     """Fake YoutubeDL replaying (stream, downloaded, estimate) events and recording task progress."""
 
     events: ClassVar[tuple[tuple[str, int, int], ...]] = ()

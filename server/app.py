@@ -26,9 +26,11 @@ from server.config import (
     MAX_CONCURRENT,
     MAX_CONCURRENT_FRAGMENTS,
     MAX_FREE_SPACE_MB,
+    MAX_REQUEST_DELAY_MS,
     MIN_CONCURRENT,
     MIN_CONCURRENT_FRAGMENTS,
     MIN_FREE_SPACE_MB,
+    MIN_REQUEST_DELAY_MS,
     SERVER_PORT,
     SettingsSaveError,
     load_settings,
@@ -179,6 +181,7 @@ FORM_LIMITS = {
     "concurrent": {"min": MIN_CONCURRENT, "max": MAX_CONCURRENT},
     "fragments": {"min": MIN_CONCURRENT_FRAGMENTS, "max": MAX_CONCURRENT_FRAGMENTS},
     "free_space_mb": {"min": MIN_FREE_SPACE_MB, "max": MAX_FREE_SPACE_MB},
+    "request_delay_ms": {"min": MIN_REQUEST_DELAY_MS, "max": MAX_REQUEST_DELAY_MS},
 }
 
 

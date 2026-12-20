@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from server.app import create_app
 from server.config import DEFAULT_PROVIDERS, DEFAULT_SETTINGS
 from server.downloader import DownloadManager
+from server.ratelimit import HostThrottle
 from tests.waiting import PassCountingEvent
 
 
@@ -20,7 +21,8 @@ def isolated_env(tmp_path, monkeypatch, request):
     2. Sets VIDEO_DL_SETTINGS_FILE.
     3. Creates and shuts down a fresh manager for each test.
     4. Guarantees that production settings.json is never touched, clears VIDEO_DL_DEBUG and
-       restores the "video_dl" log level that a debug_logging save changes.
+       restores the "video_dl" log level that a debug_logging save changes, and gives the
+       test its own host throttle, so no 429 cooldown or request pacing carries over.
     5. Outside live tests, replaces the engine the dispatcher runs with a fake that
        idles until paused or cancelled, and the queued-task size probe with one that
        finds no size, so queued tasks never reach the network.
@@ -39,6 +41,8 @@ def isolated_env(tmp_path, monkeypatch, request):
         json.dump(initial_settings, f, indent=2)
 
     monkeypatch.setenv("VIDEO_DL_SETTINGS_FILE", str(test_settings_file))
+    # Host cooldowns and pacing are process-wide; each test starts with none.
+    monkeypatch.setattr("server.ratelimit.HOST_THROTTLE", HostThrottle())
     # Saving settings sets the shared "video_dl" log level (debug_logging); later tests need it back.
     monkeypatch.delenv("VIDEO_DL_DEBUG", raising=False)
     video_dl_logger = logging.getLogger("video_dl")

@@ -32,6 +32,7 @@ from tests.host_cases import (
     REGISTRABLE_DOMAIN_CASES,
     SITE_LABEL_CASES,
 )
+from tests.ydl_fakes import ReplaysExtraction
 
 # =========================================================================
 # 1. Exact Suffix Hostname Matching Tests
@@ -377,7 +378,7 @@ def test_execute_download_provider_ssl_retry_in_auto_mode(monkeypatch, caplog):
     task = DownloadTask(task_id="task_ssl_retry", url="https://doodstream.com/e/retry123", title="SSL Video")
     attempt_opts = []
 
-    class MockYoutubeDL:
+    class MockYoutubeDL(ReplaysExtraction):
         def __init__(self, opts):
             self.opts = opts
             attempt_opts.append(opts)
@@ -419,7 +420,7 @@ def test_tls_fallback_warning_redacts_url_query(monkeypatch, caplog):
     url = "https://doodstream.com/e/retry123?token=url-secret"
     task = DownloadTask(task_id="task_ssl_redact", url=url, title="SSL Video")
 
-    class MockYoutubeDL:
+    class MockYoutubeDL(ReplaysExtraction):
         def __init__(self, opts):
             self.params = opts
 
@@ -455,7 +456,7 @@ def test_execute_download_non_provider_ssl_fails_with_structured_error(monkeypat
     save_settings({"tls_mode": "auto"})
     task = DownloadTask(task_id="task_ssl_fail", url="https://random-unknown-site.org/video.mp4")
 
-    class MockYoutubeDL:
+    class MockYoutubeDL(ReplaysExtraction):
         def __init__(self, opts):
             self.opts = opts
             self.params = opts
@@ -485,7 +486,7 @@ def test_execute_download_strict_mode_fails_on_ssl(monkeypatch):
     task = DownloadTask(task_id="task_strict_fail", url="https://doodstream.com/e/fail")
     attempts = 0
 
-    class MockYoutubeDL:
+    class MockYoutubeDL(ReplaysExtraction):
         def __init__(self, opts):
             nonlocal attempts
             attempts += 1
@@ -563,7 +564,7 @@ def test_execute_download_no_tls_retry_for_media_host_on_provider_page(monkeypat
     assert task.provider_id == "doodstream"
     attempt_opts = []
 
-    class MockYoutubeDL:
+    class MockYoutubeDL(ReplaysExtraction):
         def __init__(self, opts):
             self.opts = opts
             self.params = opts

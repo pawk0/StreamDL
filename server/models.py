@@ -12,9 +12,11 @@ from server.config import (
     MAX_CONCURRENT,
     MAX_CONCURRENT_FRAGMENTS,
     MAX_FREE_SPACE_MB,
+    MAX_REQUEST_DELAY_MS,
     MIN_CONCURRENT,
     MIN_CONCURRENT_FRAGMENTS,
     MIN_FREE_SPACE_MB,
+    MIN_REQUEST_DELAY_MS,
     MediaFormat,
     ProviderConfig,
     Quality,
@@ -104,6 +106,8 @@ class Provider(BaseModel):
     max_concurrent: int | None = Field(default=None, ge=MIN_CONCURRENT, le=MAX_CONCURRENT)
     # Parallel fragment requests for this provider; None inherits concurrent_fragment_downloads.
     max_fragments: int | None = Field(default=None, ge=MIN_CONCURRENT_FRAGMENTS, le=MAX_CONCURRENT_FRAGMENTS)
+    # Least time between this provider's requests to one host (ms); None or 0 sends them unpaced.
+    request_delay_ms: int | None = Field(default=None, ge=MIN_REQUEST_DELAY_MS, le=MAX_REQUEST_DELAY_MS)
 
 
 class SettingsPatch(BaseModel):

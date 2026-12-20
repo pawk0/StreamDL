@@ -1060,7 +1060,8 @@ a.task-url-text:focus-visible {
 }
 
 .provider-limit-input,
-.provider-fragments-input {
+.provider-fragments-input,
+.provider-delay-input {
   width: 100%;
   box-sizing: border-box;
   text-align: center;
@@ -1088,7 +1089,8 @@ a.task-url-text:focus-visible {
   }
 }
 
-.provider-fragments-input::placeholder {
+.provider-fragments-input::placeholder,
+.provider-delay-input::placeholder {
   color: var(--text-dim);
   font-weight: 400;
 }

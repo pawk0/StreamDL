@@ -14,7 +14,7 @@ import yt_dlp
 from yt_dlp.cookies import LenientSimpleCookie
 from yt_dlp.networking import HEADRequest
 from yt_dlp.networking.exceptions import RequestError, SSLError, TransportError
-from yt_dlp.utils import ContentTooShortError, DownloadError, replace_extension
+from yt_dlp.utils import ContentTooShortError, DownloadError, ReExtractInfo, replace_extension
 
 from server.cleanup import release_file_handles
 from server.config import (
@@ -23,6 +23,7 @@ from server.config import (
     load_settings,
     min_free_space_bytes,
     resolve_fragment_limit,
+    resolve_request_delay,
     tls_fallback_provider,
 )
 from server.diagnostics import (
@@ -45,6 +46,7 @@ from server.diskspace import (
 )
 from server.patches import apply_ytdlp_patches
 from server.providers import resolve_url
+from server.ratelimit import REQUEST_GATE_PARAM, RequestGate, group_held
 from server.resolvers import UrlResolver
 from server.streams import stream_type_from_info
 from server.task import DownloadTask, WorkerStatus, apply_worker_status
@@ -705,7 +707,7 @@ class _DownloadJob:
         # A run repeated after a failure extracts and downloads again.
         task.post_processing = False
         with open_ydl(opts, self.url, self.headers) as ydl:
-            self._prepare(ydl)
+            extracted = self._prepare(ydl)
             raise_if_interrupted(task)
 
             # Keep the same naming policy even if metadata pre-extraction failed.
@@ -715,14 +717,34 @@ class _DownloadJob:
             # Refuse to start when the estimated output (or, if unknown, the reserve) does not fit.
             SPACE_LEDGER.claim(task.id, self.download_dir, self.space_estimate, task.tracked_files, self.min_free_bytes)
 
-            info = ydl.extract_info(self.url, download=True)
+            info = self._download(ydl, extracted)
             if info:
                 apply_info_metadata(task, info)
                 _settle_output(task, info, self.staging)
             _reject_text_output(task)
 
-    def _prepare(self, ydl: Any) -> None:
-        """Extract metadata without downloading: title, thumbnail, space estimate and name."""
+    def _download(self, ydl: Any, extracted: dict[str, Any] | None) -> Any:
+        """Download from the pre-extraction result; extract again only when there is none.
+
+        Extracting again would repeat every page and manifest request, which hosts that
+        rate-limit count against the download. The result is reused the way yt-dlp's
+        --load-info-json does: without its selection keys, so the formats are selected again
+        from the stored list, against the output template _prepare pinned.
+        """
+        if extracted is not None and extracted.get("_type", "video") == "video":
+            reusable = ydl.sanitize_info(dict(extracted), remove_private_keys=True)
+            try:
+                return ydl.process_ie_result(reusable, download=True)
+            except ReExtractInfo as err:
+                # yt-dlp asks for fresh data, as its own extract_info loop would provide.
+                logger.info("Task %s: yt-dlp asked to extract again: %s", self.task.id, redact_message(str(err)))
+        return ydl.extract_info(self.url, download=True)
+
+    def _prepare(self, ydl: Any) -> dict[str, Any] | None:
+        """Extract metadata without downloading: title, thumbnail, space estimate and name.
+
+        Returns the extraction result for the download to reuse, or None when it failed.
+        """
         task = self.task
         try:
             info = ydl.extract_info(self.url, download=False)
@@ -737,8 +759,13 @@ class _DownloadJob:
                         task.offer_estimate(found.download, found.kind)
                 task.size_checked = True
                 self._claim_planned_name(ydl, info)
+            return info or None
+        except (DownloadCancelledError, DownloadPausedError):
+            # A cancel or pause while a request waited for a host's cooldown.
+            raise
         except Exception as extract_err:  # noqa: BLE001 - non-fatal pre-extraction failure should not abort download
             logger.warning("Task %s metadata pre-extraction failed; retrying download: %s", task.id, redact_message(str(extract_err)))
+            return None
 
     def _claim_planned_name(self, ydl: Any, info: Mapping[str, Any]) -> None:
         """Claim a collision-free name for the planned file and pin it in the output template."""
@@ -815,9 +842,17 @@ def _task_ydl_options(
     headers: dict[str, str],
     progress_hook: Callable[[dict[str, Any]], None],
     postprocessor_hook: Callable[[dict[str, Any]], None],
+    on_cooldown: Callable[[float | None], None] | None = None,
+    check: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
-    """The yt-dlp options a task runs with under the current settings."""
-    return build_ydl_options(
+    """The yt-dlp options a task runs with under the current settings.
+
+    Its requests pass a RequestGate that paces them by the provider's request delay and
+    holds them while a host cools down after a 429; a 429 also holds the task's provider.
+    `check` runs before each request and ends a wait by raising; by default it raises once
+    the task is cancelled or paused.
+    """
+    opts = build_ydl_options(
         task=task,
         download_dir=download_dir,
         progress_hook=progress_hook,
@@ -826,6 +861,24 @@ def _task_ydl_options(
         tls_mode=settings["tls_mode"],
         concurrent_fragments=resolve_fragment_limit(settings, task.provider_id),
     )
+    opts[REQUEST_GATE_PARAM] = RequestGate(
+        task.id,
+        resolve_request_delay(settings, task.provider_id),
+        check=check or (lambda: raise_if_interrupted(task)),
+        on_cooldown=on_cooldown,
+        group=task.provider_id,
+    )
+    return opts
+
+
+def _show_cooldown(task: DownloadTask, remaining: float | None) -> None:
+    """Show a running task held by a host's 429 cooldown, and clear it once requests resume."""
+    if remaining is None:
+        task.reset_transfer_stats()
+        return
+    task.speed = "Rate limited"
+    task.speed_raw = 0
+    task.eta = format_eta(remaining)
 
 
 def _ignore_hook(_d: Mapping[str, Any]) -> None:
@@ -870,18 +923,36 @@ def _probe_once(
         return best_estimate(estimate, hinted_estimate(task, info) or _head_estimate(ydl, info))
 
 
+class SizeProbeDeferred(Exception):  # noqa: N818 - a deferral the caller retries, not an error
+    """A size lookup stopped because its provider answered 429 lately; try it again later."""
+
+
+def _probe_check(task: DownloadTask) -> None:
+    """Stop a size lookup that waits for the task, or for a provider held after a 429."""
+    raise_if_interrupted(task)
+    if group_held(task.provider_id):
+        raise SizeProbeDeferred(f"provider {task.provider_id} answered HTTP 429 lately")
+
+
 def probe_download_size(task: DownloadTask, resolver: UrlResolver | None = None) -> SpaceEstimate | None:
     """Estimate how many bytes a task will download, without downloading.
 
     Uses the resolver, options, cookies and TLS fallback the download itself would, so the
     estimate matches the format the download picks. Returns the best-ranked estimate found
     (its `download` and `kind`), None when the size cannot be told, and raises when
-    extraction fails. The only change to the task is its stream type, which is display
-    only; the caller owns the task and offers the estimate to it.
+    extraction fails. Raises SizeProbeDeferred, before or between its requests, while the
+    task's provider is held after a 429: the lookup is optional, and the host is sensitive.
+    The only change to the task is its stream type, which is display only; the caller owns
+    the task and offers the estimate to it.
     """
+    # Before the resolver too: its requests do not pass the request gate.
+    _probe_check(task)
     settings = load_settings()
     url, headers = _resolve_stream(task, resolver or resolve_url)
-    opts = _task_ydl_options(task, settings, settings["download_dir"], headers, _ignore_hook, _ignore_hook)
+    opts = _task_ydl_options(
+        task, settings, settings["download_dir"], headers, _ignore_hook, _ignore_hook,
+        check=lambda: _probe_check(task),
+    )
     try:
         return _probe_once(task, opts, url, headers)
     except Exception as err:
@@ -985,6 +1056,7 @@ def execute_download(
     )
     ydl_opts = _task_ydl_options(
         task, settings, download_dir, download_headers, tracker.on_progress, tracker.on_postprocess,
+        on_cooldown=lambda remaining: _show_cooldown(task, remaining),
     )
     job = _DownloadJob(task, download_dir, download_url, download_headers, settings, claim_name, tracker)
 
