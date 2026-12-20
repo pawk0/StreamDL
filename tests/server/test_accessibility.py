@@ -34,7 +34,7 @@ def test_dashboard_buttons_have_aria_labels(client):
     assert buttons_by_id["btn-open-folder"].get("aria-label") == "Open Downloads Directory"
 
     assert "btn-clear-completed" in buttons_by_id
-    assert buttons_by_id["btn-clear-completed"].get("aria-label") == "Clear completed and failed tasks"
+    assert buttons_by_id["btn-clear-completed"].get("aria-label") == "Clear completed and cancelled tasks"
 
     assert "btn-close-settings" in buttons_by_id
     assert buttons_by_id["btn-close-settings"].get("aria-label") == "Close Settings"

@@ -110,6 +110,31 @@ def test_clear_finished(client, manager):
     assert len(manager.get_all_tasks()) == 0
 
 
+def test_clear_finished_keeps_failed_tasks(client, manager, monkeypatch):
+    monkeypatch.setattr(manager, "_start_task_locked", lambda task: None)
+    cleaned = []
+    monkeypatch.setattr("server.downloader.cleanup_task_files", lambda task: cleaned.append(task.id))
+    tasks = {}
+    for status in ("completed", "failed", "cancelled", "queued", "paused"):
+        task = DownloadTask(status, f"https://example.com/{status}.mp4")
+        task.status = status
+        tasks[status] = task
+    with manager._lock:
+        for task in tasks.values():
+            manager.tasks[task.id] = task
+            manager.task_order.append(task.id)
+            manager._reserved_names[task.id] = task.id
+
+    res = client.post("/api/clear")
+
+    assert res.status_code == 200
+    remaining = [item["status"] for item in client.get("/api/queue").json()["tasks"]]
+    assert remaining == ["failed", "queued", "paused"]
+    assert set(manager._reserved_names) == {tasks[s].id for s in ("failed", "queued", "paused")}
+    # Failed tasks keep their partial files so a retry can resume.
+    assert cleaned == [tasks["cancelled"].id]
+
+
 @pytest.mark.parametrize("status", ["completed", "failed", "cancelled"])
 def test_clear_one_finished_task(client, manager, tmp_path, monkeypatch, status):
     task = DownloadTask("target", "https://example.com/target.mp4")
@@ -159,7 +184,6 @@ def test_clear_task_rejects_unfinished_or_missing(client, manager, monkeypatch, 
     ("clear_task", "cancelled"),
     ("clear_task", "failed"),
     ("clear_finished", "cancelled"),
-    ("clear_finished", "failed"),
 ])
 @pytest.mark.manual_dispatch
 def test_file_cleanup_runs_outside_manager_lock(manager, monkeypatch, action, initial_status):

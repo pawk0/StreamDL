@@ -676,8 +676,8 @@ def test_multi_digit_counter_boundary_and_length_truncation(tmp_path):
 
 def test_clear_finished_preserves_active_task_reservations(manager):
     """
-    Calling manager.clear_finished() must purge completed/failed tasks
-    while preserving active (queued/downloading) tasks and their name reservations.
+    Calling manager.clear_finished() must purge completed tasks while preserving
+    active (queued/downloading) and failed tasks and their name reservations.
     """
     t_active = manager.add_task(url="https://example.com/active", title="Active Task")
     t_failed = manager.add_task(url="https://example.com/failed", title="Failed Task")
@@ -691,7 +691,8 @@ def test_clear_finished_preserves_active_task_reservations(manager):
     # Active task remains in tasks and _reserved_names
     assert t_active.id in manager.tasks
     assert t_active.id in manager._reserved_names
-    assert t_failed.id not in manager.tasks
+    assert t_failed.id in manager.tasks
+    assert t_failed.id in manager._reserved_names
     assert t_completed.id not in manager.tasks
 
     # Duplicate of active task is still rejected

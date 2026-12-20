@@ -413,10 +413,11 @@ class DownloadManager:
         return True
 
     def clear_finished(self):
+        """Remove completed and cancelled tasks; failed tasks stay listed so they can be retried."""
         with self._lock:
             to_remove = [
                 tid for tid, t in self.tasks.items()
-                if t.status in FINAL_STATUSES
+                if t.status in FINAL_STATUSES and t.status != "failed"
             ]
             removed = [self._remove_finished_task_locked(tid) for tid in to_remove]
         for task in removed:
