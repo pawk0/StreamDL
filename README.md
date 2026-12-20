@@ -209,6 +209,7 @@ StreamDL/
 │   ├── task.py                 # DownloadTask model & progress state
 │   ├── cleanup.py              # Windows handle release & temp file cleanup
 │   ├── diskspace.py            # Free-space probing, size estimates & admission checks
+│   ├── queue_view.py           # Queue counters & snapshot for /api/status, /api/queue & events
 │   ├── resolvers.py            # Generic resolver registry & TLS-policy URL opener
 │   ├── providers/              # Host-specific resolvers (e.g. doodstream.py)
 │   ├── utils.py                # Pure formatting & filename sanitation utils
