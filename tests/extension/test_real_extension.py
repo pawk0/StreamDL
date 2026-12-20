@@ -131,6 +131,11 @@ def serve_page(route: Route) -> None:
 
 
 def launch_chromium(playwright: Any, profile: str, cleanup: contextlib.ExitStack) -> tuple[BrowserContext, ReadStreams]:
+    # No network prediction: Chromium would otherwise preconnect to PAGE_URL's host on navigation,
+    # outside the routes that keep this test offline.
+    preferences = Path(profile) / "Default" / "Preferences"
+    preferences.parent.mkdir(parents=True, exist_ok=True)
+    preferences.write_text(json.dumps({"net": {"network_prediction_options": 2}}))
     # The full Chromium build: the headless shell Playwright uses by default runs no extensions.
     context = playwright.chromium.launch_persistent_context(
         profile, headless=True, channel="chromium",
