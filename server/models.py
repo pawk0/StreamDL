@@ -16,7 +16,9 @@ from server.config import (
     MIN_CONCURRENT_FRAGMENTS,
     MIN_FREE_SPACE_MB,
     MediaFormat,
+    ProviderConfig,
     Quality,
+    Settings,
     TlsMode,
 )
 from server.diskspace import EstimateKind
@@ -179,31 +181,12 @@ class TaskResponse(BaseModel):
     completed_at: float | None
 
 
-class ProviderResponse(BaseModel):
-    id: str
-    name: str
-    patterns: list[str]
-    max_concurrent: int | None = None
-    max_fragments: int | None = None
-
-
-class SettingsResponse(BaseModel):
-    download_dir: str
-    max_concurrent: int
-    max_concurrent_per_provider: int
-    default_quality: str
-    default_format: str
-    providers: list[ProviderResponse]
-    tls_mode: str
-    concurrent_fragment_downloads: int
-    min_free_space_mb: int
-
-
 class ActionResponse(BaseModel):
     success: bool
     message: str | None = None
     task: TaskResponse | None = None
-    settings: SettingsResponse | None = None
+    # The settings as load_settings() returns them, so the Literal choices carry into the schema.
+    settings: Settings | None = None
     path: str | None = None
     file: str | None = None
 
@@ -223,8 +206,9 @@ class DiskSpaceResponse(BaseModel):
     low: bool
 
 
-class QueueResponse(BaseModel):
-    tasks: list[TaskResponse]
+class QueueSummary(BaseModel):
+    """Counters, limits and free space shared by /api/status and /api/queue."""
+
     active_count: int
     queued_count: int
     # Estimated extra disk space all unfinished tasks (queued, running, paused) still need,
@@ -234,27 +218,20 @@ class QueueResponse(BaseModel):
     remaining_unknown_count: int = 0
     max_concurrent: int
     max_concurrent_per_provider: int
-    providers: list[ProviderResponse]
     download_dir: str | None
     disk: DiskSpaceResponse | None = None
 
 
-class StatusResponse(BaseModel):
+class QueueResponse(QueueSummary):
+    tasks: list[TaskResponse]
+    providers: list[ProviderConfig]
+
+
+class StatusResponse(QueueSummary):
     status: str
     version: str
-    active_count: int
-    queued_count: int
-    # Estimated extra disk space all unfinished tasks (queued, running, paused) still need,
-    # and how many of them have no known size.
-    remaining_bytes: int = 0
-    remaining_size_str: str | None = None
-    remaining_unknown_count: int = 0
     completed_count: int
     total_tasks: int
-    max_concurrent: int
-    max_concurrent_per_provider: int
-    download_dir: str | None
-    disk: DiskSpaceResponse | None = None
 
 
 class DomainError(BaseModel):
