@@ -779,3 +779,29 @@ def test_download_links_lead_display_order_by_quality(browser_page):
 def test_format_stream_label_names_download_links(browser_page, label, expected):
     stream = {"url": KVS_LINK, "isDownloadLink": True, "isMaster": False, "label": label, "referer": ""}
     assert browser_page.evaluate("s => StreamDLUtils.formatStreamLabel(s, [])", stream) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("MP4  720p, 64.18 Mb", round(64.18 * 1024**2)),
+        ("MP4 Preview, 87.05 Kb", round(87.05 * 1024)),
+        ("MP4 1080p, 1,234.5 MB", round(1234.5 * 1024**2)),
+        ("1,5 GB", round(1.5 * 1024**3)),
+        ("2.1 GiB", round(2.1 * 1024**3)),
+        ("Size: 812 B", 812),
+        ("0.5 TB", round(0.5 * 1024**4)),
+        ("Download (10 MB) or stream (20 MB)", 20 * 1024**2),
+        ("MP4 720p, 64.18 Mb (H.264)", round(64.18 * 1024**2)),
+        ("MP4 1080p", None),
+        ("HD 1080p 60fps", None),
+        ("4 Kbps stream", None),
+        ("0 MB", None),
+        ("", None),
+        (None, None),
+    ],
+    ids=["mb", "kb", "thousands-separator", "decimal-comma", "gib", "bytes", "tb", "last-size-counts",
+         "trailing-text", "no-size", "no-unit", "bitrate", "zero", "empty", "missing"],
+)
+def test_label_size_bytes(browser_page, text, expected):
+    assert browser_page.evaluate("t => StreamDLUtils.labelSizeBytes(t)", text) == expected

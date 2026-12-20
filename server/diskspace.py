@@ -52,8 +52,9 @@ class DiskUsage:
 #   approx    the source's approximate size
 #   bitrate   bitrate x duration
 #   hint      a length the browser saw, maybe for another version of the media
-EstimateKind = Literal["exact", "measured", "approx", "bitrate", "hint"]
-ESTIMATE_RANK: dict[str, int] = {"exact": 0, "measured": 1, "approx": 2, "bitrate": 3, "hint": 4}
+#   stated    a size the page states for the file, such as a download button's "72.33 Mb"
+EstimateKind = Literal["exact", "measured", "approx", "bitrate", "hint", "stated"]
+ESTIMATE_RANK: dict[str, int] = {"exact": 0, "measured": 1, "approx": 2, "bitrate": 3, "hint": 4, "stated": 5}
 
 
 def replaces_estimate(current: str | None, new: str) -> bool:

@@ -141,6 +141,7 @@ class DownloadManager:
         provider_limit: int | None = None,
         page_url: str | None = None,
         size_hint: int | None = None,
+        size_estimate: int | None = None,
     ) -> DownloadTask:
         task_id = str(uuid.uuid4())[:8]
 
@@ -175,6 +176,10 @@ class DownloadManager:
                 provider_limit=provider_limit,
                 page_url=page_url,
             )
+            # A size the page states ranks below a length the browser saw, whichever comes
+            # first. Only size_hint can later count as measured.
+            if size_estimate:
+                task.offer_estimate(size_estimate, "stated")
             if size_hint:
                 task.size_hint = size_hint
                 task.offer_estimate(size_hint, "hint")

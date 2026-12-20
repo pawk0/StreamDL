@@ -176,13 +176,14 @@ def test_clear_button_forgets_tab_streams(browser):
         page.close()
 
 
-def download_link(name, label):
+def download_link(name, label, label_size=None):
     return {
         "url": f"https://site.example.com/get_file/3/0517/56000/56297/{name}/?download=true",
         "type": "Download Link",
         "isDownloadLink": True,
         "isMaster": False,
         "label": label,
+        **({"labelSize": label_size} if label_size else {}),
         "referer": "https://site.example.com/watch",
         "headers": {},
         "title": "Video",
@@ -194,7 +195,7 @@ def test_download_links_preselect_best_quality_and_send_tab(browser):
         STREAMS[1],
         download_link("56297_preview.mp4", "MP4 Preview, 70.54 Kb"),
         download_link("56297_720p.mp4", "MP4 720p, 73.54 Mb"),
-        download_link("56297_1080p.mp4", "MP4 1080p, 117.00 Mb"),
+        download_link("56297_1080p.mp4", "MP4 1080p, 117.00 Mb", label_size=122683392),
     ]
     page = open_popup(browser, [], streams=streams)
     try:
@@ -211,6 +212,9 @@ def test_download_links_preselect_best_quality_and_send_tab(browser):
         page.wait_for_function("window.__sentDownloads.length === 1")
         payload = page.evaluate("window.__sentDownloads[0]")
         assert payload["url"] == streams[3]["url"]
+        # The size the button states goes as a rough estimate, never as the measured size_hint.
+        assert payload["size_estimate"] == streams[3]["labelSize"]
+        assert payload.get("size_hint") is None
         assert payload["referer"] == "https://site.example.com/watch"
         assert page.evaluate("window.__sentTabIds") == [1]
     finally:

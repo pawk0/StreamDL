@@ -241,7 +241,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   // User-Agent, and a download link's cookies from the active tab. The active tab's URL
   // goes along as page_url for the dashboard.
   // Resolves once the outcome is shown.
-  async function queueDownload({ url, referer, headers, sizeHint }) {
+  async function queueDownload({ url, referer, headers, sizeHint, sizeEstimate }) {
     try {
       if (!(await checkServer())) {
         showBanner("Local server is offline! Start run_server.bat", "error");
@@ -257,6 +257,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         quality: selectQuality.value,
         format: selectFormat.value,
         size_hint: sizeHint,
+        size_estimate: sizeEstimate,
       };
       const res = await new Promise((resolve) => {
         chrome.runtime.sendMessage({ action: "SEND_DOWNLOAD", payload, tabId: activeTab ? activeTab.id : undefined }, resolve);
@@ -286,6 +287,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         referer: selectedStream?.referer || (activeTab ? activeTab.url : undefined),
         headers: selectedStream?.headers,
         sizeHint: selectedStream?.size,
+        sizeEstimate: selectedStream?.labelSize,
       });
     } finally {
       btnDownloadStream.disabled = false;
