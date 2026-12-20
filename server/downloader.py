@@ -102,8 +102,7 @@ class DownloadManager:
             for task in self.tasks.values():
                 task.resume_requested = False
                 if task.status in LIVE_STATUSES - {"paused"}:
-                    task.pause_requested = True
-                    task.status = "pausing" if task.id in self._active_threads else "paused"
+                    self._request_pause_locked(task)
             threads = list(self._active_threads.values())
             if self._dispatcher_thread:
                 threads.append(self._dispatcher_thread)
@@ -183,10 +182,19 @@ class DownloadManager:
             task = self.tasks.get(task_id)
             if not task or task.status not in PAUSABLE_STATUSES or task.pause_requested:
                 return False
-            task.pause_requested = True
-            task.status = "pausing" if task_id in self._active_threads else "paused"
-            task.reset_transfer_stats()
+            self._request_pause_locked(task)
             return True
+
+    def _request_pause_locked(self, task: DownloadTask) -> None:
+        """Ask the task to pause: a running worker stops first, anything else pauses now."""
+        task.pause_requested = True
+        task.status = "pausing" if self._has_live_worker_locked(task.id) else "paused"
+        task.reset_transfer_stats()
+
+    def _has_live_worker_locked(self, task_id: str) -> bool:
+        """True while the task's worker thread is still running (call under the lock)."""
+        thread = self._active_threads.get(task_id)
+        return thread is not None and thread.is_alive()
 
     def resume_task(self, task_id: str) -> bool:
         """Return a paused task to the end of the queue.
@@ -200,8 +208,7 @@ class DownloadManager:
                 return False
             if task.status in FINAL_STATUSES:
                 return False
-            thread = self._active_threads.get(task_id)
-            if thread and thread.is_alive():
+            if self._has_live_worker_locked(task_id):
                 # Re-queue only after the old worker releases its file handles.
                 task.resume_requested = True
                 task.status = "resuming"
@@ -216,8 +223,7 @@ class DownloadManager:
             task = self.tasks.get(task_id)
             if self._stop_dispatcher or not task or task.status != "queued" or task.cancel_requested:
                 return False
-            thread = self._active_threads.get(task_id)
-            if thread and thread.is_alive():
+            if self._has_live_worker_locked(task_id):
                 return False
             self._start_task_locked(task)
         logger.info("Task %s force-started past queue limits", task_id)
@@ -268,8 +274,7 @@ class DownloadManager:
             task = self.tasks.get(task_id)
             if self._stop_dispatcher or not task or task.status != "failed":
                 return False
-            thread = self._active_threads.get(task_id)
-            if thread and thread.is_alive():
+            if self._has_live_worker_locked(task_id):
                 # The failed worker has not unwound yet; starting now would overlap it.
                 return False
             self._raise_if_duplicate_locked(task.url, task.title, exclude_id=task_id)
@@ -287,16 +292,8 @@ class DownloadManager:
                 self._reservations.reserve(task_id, clean_title)
 
             self._append_to_queue_locked(task)
+            task.reset_for_retry()
             task.status = "queued"
-            task.error_message = None
-            task.cancel_requested = False
-            task.pause_requested = False
-            task.resume_requested = False
-            task.progress = 0.0
-            task.reset_transfer_stats()
-            task.started_at = None
-            task.completed_at = None
-            task.file_size = None
         self._wake.set()
         logger.info("Task %s re-queued for retry", task_id)
         return True
@@ -309,15 +306,13 @@ class DownloadManager:
     def _requeue_locked(self, task: DownloadTask) -> None:
         """Put a paused task back at the end of the queue; the dispatcher applies the limits."""
         self._append_to_queue_locked(task)
-        task.pause_requested = False
-        task.resume_requested = False
+        task.clear_pause_requests()
         task.status = "queued"
         task.reset_transfer_stats()
 
     def _start_task_locked(self, task: DownloadTask) -> None:
         """Start a worker under the manager lock; limits are the caller's responsibility."""
-        task.pause_requested = False
-        task.resume_requested = False
+        task.clear_pause_requests()
         task.status = "downloading"
         task.completed_at = None
         task.error_message = None
