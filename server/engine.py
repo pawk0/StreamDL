@@ -23,7 +23,7 @@ from server.config import (
     load_settings,
     min_free_space_bytes,
     resolve_fragment_limit,
-    tls_fallback_provider_name,
+    tls_fallback_provider,
 )
 from server.diagnostics import (
     YtdlpLogger,
@@ -629,8 +629,8 @@ class _DownloadJob:
     def run_with_tls_fallback(self, opts: dict[str, Any]) -> None:
         """Run the download; on a certificate failure apply the configured TLS mode.
 
-        In "auto" mode a provider that opted into the fallback gets one more attempt with
-        verification off; otherwise the failure becomes a TLS verification error.
+        When tls_fallback_provider allows it, the run is repeated once with verification
+        off; otherwise the failure becomes a TLS verification error.
         """
         task = self.task
         try:
@@ -644,9 +644,10 @@ class _DownloadJob:
                 raise
             if self.tls_mode == "strict":
                 raise tls_verification_error(self.url, first_err, strict=True) from first_err
-            if self.tls_mode != "auto" or opts.get("nocheckcertificate"):
+            if opts.get("nocheckcertificate"):
+                # Permissive mode: verification was already off, so there is nothing to relax.
                 raise
-            provider_display = tls_fallback_provider_name(self.url, settings=self.settings)
+            provider_display = tls_fallback_provider(first_err, self.url, self.tls_mode, self.settings)
             if provider_display is None:
                 raise tls_verification_error(self.url, first_err, strict=False) from first_err
             logger.warning(
@@ -870,13 +871,8 @@ def probe_download_size(task: DownloadTask, resolver: UrlResolver | None = None)
     try:
         return _probe_once(task, opts, url, headers)
     except Exception as err:
-        # Same rule as _DownloadJob.run_with_tls_fallback: only opted-in providers in auto mode.
-        if (
-            not is_tls_cert_error(err)
-            or settings["tls_mode"] != "auto"
-            or opts.get("nocheckcertificate")
-            or tls_fallback_provider_name(url, settings=settings) is None
-        ):
+        # A lookup that already ran without certificate checks has nothing to fall back to.
+        if opts.get("nocheckcertificate") or tls_fallback_provider(err, url, settings["tls_mode"], settings) is None:
             raise
         return _probe_once(task, {**opts, "nocheckcertificate": True}, url, headers)
 
