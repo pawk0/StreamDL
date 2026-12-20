@@ -275,6 +275,25 @@ def site_label(hostname: str | None) -> str:
     return domain.split(".")[0]
 
 
+def host_matches_pattern(hostname: str | None, pattern: str) -> bool:
+    """
+    Whether a provider pattern matches a hostname. "*dood.to*" matches dood.to and its
+    subdomains; a pattern without a dot, such as "*dood*", matches by site name (see
+    site_label), also as a prefix of three or more characters ("*dood*" matches
+    doodstream.com). Labels left of the site name never count: they are chosen by
+    whoever owns the site, so "dood.to.attacker.net" is not a dood site.
+    """
+    core = pattern.strip().lower().strip("*").lstrip(".").rstrip(".")
+    if not hostname or not core:
+        return False
+    if is_domain_or_subdomain(hostname, core):
+        return True
+    if "." in core:
+        return False
+    label = site_label(hostname)
+    return label == core or (len(core) >= 3 and label.startswith(core))
+
+
 # Messages that name a certificate verification failure in any error.
 _CERT_FAILURE_MARKERS = (
     "certificate verify failed",

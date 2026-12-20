@@ -6,6 +6,12 @@ from playwright.sync_api import sync_playwright
 
 from server.config import DEFAULT_PROVIDERS, DOODSTREAM_DOMAINS, match_provider
 from server.utils import format_bytes, url_origin
+from tests.host_cases import (
+    DOMAIN_OR_SUBDOMAIN_CASES,
+    HOST_PATTERN_CASES,
+    REGISTRABLE_DOMAIN_CASES,
+    SITE_LABEL_CASES,
+)
 
 EXTENSION_DIR = Path(__file__).resolve().parent.parent.parent / "extension"
 UTILS_JS = (EXTENSION_DIR / "utils.js").read_text(encoding="utf-8")
@@ -451,19 +457,39 @@ def test_detect_provider_fallback_matches_server(browser_page, url: str):
     assert res == name
 
 
+@pytest.mark.parametrize(("hostname", "domain", "expected"), DOMAIN_OR_SUBDOMAIN_CASES)
+def test_is_domain_or_subdomain_matches_server(browser_page, hostname, domain, expected):
+    res = browser_page.evaluate("([h, d]) => StreamDLUtils.isDomainOrSubdomain(h, d)", [hostname, domain])
+    assert res is expected
+
+
+@pytest.mark.parametrize(("hostname", "expected"), SITE_LABEL_CASES)
+def test_site_label_matches_server(browser_page, hostname, expected):
+    assert browser_page.evaluate("(h) => StreamDLUtils.siteLabel(h)", hostname) == expected
+
+
+@pytest.mark.parametrize(("hostname", "expected"), REGISTRABLE_DOMAIN_CASES)
+def test_registrable_domain_matches_server(browser_page, hostname, expected):
+    assert browser_page.evaluate("(h) => StreamDLUtils.registrableDomain(h)", hostname) == expected
+
+
+@pytest.mark.parametrize(("hostname", "pattern", "expected"), HOST_PATTERN_CASES)
+def test_host_matches_pattern_matches_server(browser_page, hostname, pattern, expected):
+    res = browser_page.evaluate("([h, p]) => StreamDLUtils.hostMatchesPattern(h, p)", [hostname, pattern])
+    assert res is expected
+
+
 @pytest.mark.parametrize(
     ("pattern", "url", "expected"),
     [
         ("*dood.to*", "https://dood.to/e/abc", True),
         ("*dood.to*", "https://evil.example/?next=dood.to", False),
         ("*dood.to*", "https://evil.example/dood.to/e/abc", False),
-        ("*dood.to*", "https://dood.to.evil.example/e/abc", False),
-        ("dood.to", "https://www.dood.to/", True),
-        ("*dood*", "https://doodstream.com/e/abc", True),
-        ("*dood*", "https://dood.cdn.evil.example/", False),
-        ("*", "https://dood.to/", False),
+        ("*dood.to*", "https://DOOD.TO./e/abc", True),
+        ("*::1*", "http://[::1]:8000/video.mp4", True),
         ("*dood.to*", "not a url", False),
-        ("", "https://dood.to/", False),
+        ("*dood.to*", None, False),
+        (None, "https://dood.to/", False),
     ],
 )
 def test_match_pattern_uses_host_only(browser_page, pattern: str, url: str, expected: bool):
