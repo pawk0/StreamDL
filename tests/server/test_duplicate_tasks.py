@@ -253,24 +253,23 @@ def test_cancelled_task_releases_reservation(manager):
     assert t2.title == "Burned Title"
 
 
-def test_failed_task_releases_reservation_once_worker_exits(manager, monkeypatch):
-    """A failed task keeps its name while its worker unwinds, then releases it."""
+def test_failed_task_keeps_reservation_until_cleared(manager, monkeypatch):
+    """A failed task keeps its name for a retry; clearing it releases the name."""
     title = "Failing Task"
-    added_while_unwinding = []
-
-    def execute(task, report_status, claim_name=None):
-        report_status(task, "failed", "boom")
-        # The worker has not exited yet, so its name must not be handed out.
-        added_while_unwinding.append(manager.add_task(url="https://example.com/during", title=title))
-
-    monkeypatch.setattr("server.downloader.execute_download", execute)
+    monkeypatch.setattr(
+        "server.downloader.execute_download",
+        lambda task, report_status, claim_name=None: report_status(task, "failed", "boom"),
+    )
     t1 = manager.add_task(url="https://example.com/fail", title=title)
-    assert t1.title == "Failing Task"
     manager._execute_download(t1)
 
     assert t1.status == "failed"
+    assert manager._reservations.get(t1.id) == "failing task"
+    t2 = manager.add_task(url="https://example.com/other", title=title)
+    assert t2.title == "Failing Task (1)"
+
+    assert manager.clear_task(t1.id)
     assert t1.id not in manager._reservations
-    assert [t.title for t in added_while_unwinding] == ["Failing Task (1)"]
     t3 = manager.add_task(url="https://example.com/after", title=title)
     assert t3.title == "Failing Task"
 

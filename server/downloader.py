@@ -567,7 +567,9 @@ class DownloadManager:
             task.status = "failed"
             task.error_message = task.error_message or "Download worker exited unexpectedly."
             task.completed_at = time.time()
-        if task.status in UNSUCCESSFUL_STATUSES:
+        # A failed task keeps its name while listed: its retry reuses it, and so does the
+        # cleanup that runs when it is cleared.
+        if task.status == "cancelled":
             self._reservations.release(task.id)
         return needs_cleanup
 
