@@ -42,11 +42,14 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   }
 
-  // Banner display helper
+  // Banner display helper. A new message restarts the timer, so an earlier
+  // message's timeout can't hide it early.
+  let bannerTimer = null;
   function showBanner(text, type = "success") {
+    clearTimeout(bannerTimer);
     messageBanner.className = `message-banner ${type}`;
     messageBanner.textContent = text;
-    setTimeout(() => {
+    bannerTimer = setTimeout(() => {
       messageBanner.className = "message-banner";
     }, 4500);
   }

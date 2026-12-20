@@ -161,6 +161,28 @@ def test_page_download_leaves_header_filling_to_background(browser):
         page.close()
 
 
+def test_queued_banner_shows_without_scrolling(browser):
+    page = open_popup(browser, [])
+    try:
+        # Chrome caps a popup at 600px tall; any content past that has to be scrolled to.
+        page.set_viewport_size({"width": 430, "height": 600})
+        height_before = page.evaluate("document.documentElement.scrollHeight")
+
+        page.click("#btn-download-stream")
+        page.wait_for_function("window.__sentDownloads.length === 1")
+
+        banner = page.locator("#message-banner")
+        assert banner.text_content() == "Queued: Video (queued)"
+        box = banner.bounding_box()
+        assert box is not None
+        assert box["y"] >= 0
+        assert box["y"] + box["height"] <= 600
+        # Showing the banner must not grow the popup into scrolling.
+        assert page.evaluate("document.documentElement.scrollHeight") == height_before
+    finally:
+        page.close()
+
+
 def test_clear_button_forgets_tab_streams(browser):
     page = open_popup(browser, [])
     try:
