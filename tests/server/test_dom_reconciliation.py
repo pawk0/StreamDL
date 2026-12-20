@@ -779,6 +779,53 @@ def test_failed_tab_shows_only_failed_tasks(browser_context):
         page.close()
 
 
+def test_filter_tabs_switch_without_the_server(browser_context):
+    """A tab click re-renders from the last snapshot, marks the pressed tab, and names the
+    filter in the empty state; Clear Finished is enabled only while it has work to do."""
+    from playwright.sync_api import expect
+
+    base = {"url": "https://example.com/v.mp4", "quality": "best", "format": "mp4", "progress": 0}
+    tasks = [
+        {**base, "id": "busy", "title": "Busy", "status": "downloading"},
+        {**base, "id": "done", "title": "Done", "status": "completed", "progress": 100},
+    ]
+    page = open_rendered_dashboard(browser_context, tasks)
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        expect(page.locator(".task-item")).to_have_count(2)
+        clear = page.locator("#btn-clear-completed")
+        expect(clear).to_be_enabled()
+
+        page.unroute(f"{BASE_TEST_URL}/api/queue")
+        page.route(f"{BASE_TEST_URL}/api/queue", lambda route: route.abort())
+
+        completed = page.locator('.tab-btn[data-filter="completed"]')
+        completed.click()
+        expect(completed).to_have_attribute("aria-pressed", "true")
+        expect(page.locator('.tab-btn[data-filter="all"]')).to_have_attribute("aria-pressed", "false")
+        expect(page.locator(".task-item")).to_have_count(1)
+        expect(page.locator('.task-item[data-id="done"]')).to_be_visible()
+
+        page.locator('.tab-btn[data-filter="failed"]').click()
+        expect(page.locator(".task-item")).to_have_count(0)
+        expect(page.locator("#empty-state")).to_be_visible()
+        expect(page.locator("#empty-state-title")).to_have_text("No failed downloads")
+
+        page.locator('.tab-btn[data-filter="active"]').click()
+        expect(page.locator(".task-item")).to_have_count(1)
+        expect(page.locator('.task-item[data-id="busy"]')).to_be_visible()
+    finally:
+        page.close()
+
+    page = open_rendered_dashboard(browser_context, [tasks[0]])
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        expect(page.locator(".task-item")).to_have_count(1)
+        expect(page.locator("#btn-clear-completed")).to_be_disabled()
+    finally:
+        page.close()
+
+
 def open_rendered_dashboard(browser_context, tasks, settings=None):
     """Serves the template rendered as the server does, with mock queue and settings APIs."""
     page = browser_context.new_page()

@@ -416,7 +416,8 @@ select option {
 
 .tab-btn {
   background: transparent;
-  border: none;
+  /* Transparent until active, so selecting a tab does not shift its neighbours. */
+  border: 1px solid transparent;
   color: var(--text-muted);
   font-weight: 600;
   font-size: 0.88rem;
@@ -435,7 +436,19 @@ select option {
 .tab-btn.active {
   background: var(--bg-surface-elevated);
   color: var(--color-cyan);
-  border: 1px solid rgba(6, 182, 212, 0.2);
+  border-color: rgba(6, 182, 212, 0.2);
+}
+
+.tab-btn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+.queue-actions .btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+  background: transparent;
+  color: var(--text-muted);
 }
 
 /* Tasks Container */
