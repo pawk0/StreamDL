@@ -19,9 +19,11 @@ from server.config import (
 from server.engine import execute_download
 from server.ratelimit import (
     COOLDOWN_BASE_SECONDS,
+    GROUP_HOLD_MARGIN_SECONDS,
     MAX_COOLDOWN_SECONDS,
     HostThrottle,
     RequestGate,
+    group_held,
     parse_retry_after,
     request_host,
 )
@@ -379,3 +381,35 @@ def test_download_reuses_its_pre_extraction(isolated_env):
     # One extraction, plus the HLS downloader's own read of the playlist it was handed.
     assert len(playlist_requests) == one_extraction + 1
     assert sorted(path for _, path, _ in log if path.endswith(".ts")) == ["/0.ts", "/1.ts", "/2.ts"]
+
+
+def test_429_holds_its_group_past_the_cooldown(throttle, clock):
+    assert throttle.rate_limited("cdn.example.net", 30.0, group="example") == 30.0
+    # A second provider whose request to the same host was refused during the cooldown is
+    # held too, until the same moment: the host is equally sensitive for both.
+    clock.now += 10
+    assert throttle.rate_limited("cdn.example.net", None, group="mirror") is None
+    assert throttle.group_held("example")
+    assert throttle.group_held("mirror")
+    assert not throttle.group_held("unrelated")
+
+    clock.now += 20 + GROUP_HOLD_MARGIN_SECONDS - 1
+    assert throttle.cooldown_remaining("cdn.example.net") == 0
+    assert throttle.group_held("example")
+    clock.now += 1
+    assert not throttle.group_held("example")
+    assert not throttle.group_held("mirror")
+
+    # Without a group, a 429 holds nothing beyond the host's own cooldown.
+    throttle.rate_limited("other.example", 30.0)
+    assert not throttle.group_held("example")
+
+
+def test_gate_holds_the_task_group(throttle, monkeypatch):
+    monkeypatch.setattr("server.ratelimit.HOST_THROTTLE", throttle)
+    gate = RequestGate("task-1", 0.0, _no_check, group="example")
+    gate.after("https://cdn.example.net/seg1.ts", 200)
+    assert not group_held("example")
+    gate.after("https://cdn.example.net/seg2.ts", 429)
+    assert group_held("example")
+    assert not group_held(None)

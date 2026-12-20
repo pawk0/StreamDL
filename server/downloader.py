@@ -10,7 +10,8 @@ from typing import Any, Literal
 from server.cleanup import cleanup_task_files
 from server.config import load_settings, match_provider, resolve_provider_limit
 from server.diagnostics import redact_message, redact_url
-from server.engine import execute_download, probe_download_size
+from server.engine import SizeProbeDeferred, execute_download, probe_download_size
+from server.ratelimit import group_held
 from server.reservations import NameReservations
 from server.task import (
     CLEARABLE_STATUSES,
@@ -43,8 +44,8 @@ QueueMove = Literal["top", "up", "down", "bottom"]
 # How long cancel_task waits for an active worker to unwind and clean up before returning.
 CANCEL_WAIT_SECONDS = 1.5
 
-# Queued tasks whose download size is looked up at once; one per provider at a time, so
-# the lookups never add more than one request stream to a provider's own limit.
+# Queued tasks whose download size is looked up at once; one per provider at a time, and
+# none for a provider held after a 429 (see _start_size_probes_locked).
 SIZE_PROBE_LIMIT = 2
 
 
@@ -493,6 +494,8 @@ class DownloadManager:
 
         Each task is looked up once; a failed lookup leaves its size unknown rather than
         sending the provider more requests. The worker's own extraction refreshes it.
+        A provider whose host answered 429 lately is held (server/ratelimit.py): its lookups
+        wait, so they do not compete with its downloads while the host is sensitive.
         """
         if self._stop_dispatcher:
             return
@@ -506,6 +509,7 @@ class DownloadManager:
             if (
                 not task or task.status != "queued" or task.cancel_requested or task.size_checked
                 or tid in self._probe_threads or task.provider_id in busy_providers
+                or group_held(task.provider_id)
             ):
                 continue
             thread = threading.Thread(target=self._run_size_probe, args=(task,), daemon=True)
@@ -516,8 +520,13 @@ class DownloadManager:
     def _run_size_probe(self, task: DownloadTask) -> None:
         """Size probe thread body; _start_size_probes_locked registered the thread first."""
         estimate = None
+        deferred = False
         try:
             estimate = probe_download_size(task)
+        except SizeProbeDeferred as err:
+            # Not checked yet: the lookup runs again once the provider is no longer held.
+            deferred = True
+            logger.info("Task %s size lookup deferred: %s", task.id, err)
         except Exception as err:  # noqa: BLE001 - a failed lookup only leaves the size unknown
             logger.info("Task %s size lookup failed: %s", task.id, redact_message(str(err)))
         finally:
@@ -526,7 +535,8 @@ class DownloadManager:
                 task.offer_estimate(estimate.download, estimate.kind)
             with self._lock:
                 self._probe_threads.pop(task.id, None)
-                task.size_checked = True
+                if not deferred:
+                    task.size_checked = True
             # A probe slot was freed; let the dispatcher start the next lookup.
             self._wake.set()
 

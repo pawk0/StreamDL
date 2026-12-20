@@ -6,7 +6,10 @@ block alive: its retries land while the others are still being refused. So the s
 kept per host and shared by all workers and size probes. A 429 starts one cooldown for the
 host; every request to it then waits until the cooldown ends.
 
-The module knows nothing about providers: callers pass the delay their settings ask for.
+A request can also name a group (the engine uses the task's provider). A 429 then holds the
+group as well, until the host's cooldown has ended plus GROUP_HOLD_MARGIN_SECONDS, so optional
+work for that group, such as size lookups for queued tasks, can stay out of the way while the
+host is sensitive. The module knows nothing about providers: callers choose the delay and group.
 """
 
 import email.utils
@@ -27,6 +30,9 @@ REQUEST_GATE_PARAM = "streamdl_request_gate"
 # Anti-bot blocks commonly last minutes, and requests sent during one can extend it.
 COOLDOWN_BASE_SECONDS = 60.0
 MAX_COOLDOWN_SECONDS = 600.0
+# How long a group stays held after its host's cooldown ends: the resuming download's own
+# requests reach the host first, instead of together with every deferred lookup.
+GROUP_HOLD_MARGIN_SECONDS = 60.0
 # How often a waiting request checks whether its task was cancelled or paused.
 WAIT_POLL_SECONDS = 0.5
 
@@ -83,6 +89,8 @@ class HostThrottle:
         self._sleep = sleep
         self._lock = threading.Lock()
         self._hosts: dict[str, _HostState] = {}
+        # Monotonic time until which each group is held (see the module docstring).
+        self._group_holds: dict[str, float] = {}
 
     def _state(self, host: str) -> _HostState:
         return self._hosts.setdefault(host, _HostState())
@@ -123,21 +131,25 @@ class HostThrottle:
         if held and on_cooldown is not None:
             on_cooldown(None)
 
-    def rate_limited(self, host: str, retry_after: float | None) -> float | None:
+    def rate_limited(self, host: str, retry_after: float | None, group: str | None = None) -> float | None:
         """Record a 429 from `host`; the length of the cooldown it starts, or None if one runs.
 
         A 429 that arrives during a cooldown was sent before it began (another download's
         request, or one sent at the same moment), so it neither restarts nor lengthens it.
+        Either way `group`, when given, is held until the cooldown ends plus the margin.
         """
         with self._lock:
             state = self._state(host)
             now = self._clock()
-            if now < state.cooldown_until:
-                return None
-            state.strikes += 1
-            doubling = COOLDOWN_BASE_SECONDS * 2 ** min(state.strikes - 1, 16)
-            wait = max(0.0, min(doubling if retry_after is None else retry_after, MAX_COOLDOWN_SECONDS))
-            state.cooldown_until = now + wait
+            wait = None
+            if now >= state.cooldown_until:
+                state.strikes += 1
+                doubling = COOLDOWN_BASE_SECONDS * 2 ** min(state.strikes - 1, 16)
+                wait = max(0.0, min(doubling if retry_after is None else retry_after, MAX_COOLDOWN_SECONDS))
+                state.cooldown_until = now + wait
+            if group is not None:
+                hold = state.cooldown_until + GROUP_HOLD_MARGIN_SECONDS
+                self._group_holds[group] = max(self._group_holds.get(group, 0.0), hold)
             return wait
 
     def succeeded(self, host: str) -> None:
@@ -152,13 +164,31 @@ class HostThrottle:
             return max(state.cooldown_until - self._clock(), 0.0) if state else 0.0
 
 
+    def group_held(self, group: str) -> bool:
+        """Whether a host `group` requested answered 429 recently (see rate_limited)."""
+        with self._lock:
+            until = self._group_holds.get(group)
+            if until is None:
+                return False
+            if self._clock() < until:
+                return True
+            del self._group_holds[group]
+            return False
+
+
 HOST_THROTTLE = HostThrottle()
+
+
+def group_held(group: str | None) -> bool:
+    """Whether the shared throttle holds `group`: one of its hosts answered 429 recently."""
+    return group is not None and HOST_THROTTLE.group_held(group)
 
 
 class RequestGate:
     """One task's requests through the shared throttle; stored in its yt-dlp params.
 
     `check` raises to stop a wait (a cancelled or paused task); `on_cooldown` shows the wait.
+    A 429 also holds `group`, when given (see HostThrottle.group_held).
     """
 
     def __init__(
@@ -168,8 +198,10 @@ class RequestGate:
         check: Callable[[], None],
         on_cooldown: Callable[[float | None], None] | None = None,
         throttle: HostThrottle | None = None,
+        group: str | None = None,
     ) -> None:
         self.label = label
+        self.group = group
         self.delay = max(delay, 0.0)
         self.check = check
         self.on_cooldown = on_cooldown
@@ -189,7 +221,7 @@ class RequestGate:
         if status != HTTP_TOO_MANY_REQUESTS:
             self.throttle.succeeded(host)
             return
-        wait = self.throttle.rate_limited(host, parse_retry_after(retry_after))
+        wait = self.throttle.rate_limited(host, parse_retry_after(retry_after), self.group)
         if wait is not None:
             logger.warning(
                 "Task %s: %s answered HTTP 429; pausing every request to it for %ds%s.",
