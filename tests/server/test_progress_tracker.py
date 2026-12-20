@@ -10,16 +10,16 @@ from server.engine import (
     DownloadPausedError,
     ProgressTracker,
 )
-from server.task import DownloadTask
+from server.task import DownloadTask, WorkerStatus
 
 
 class StatusLog:
     """A StatusReporter that records every report and accepts them all."""
 
     def __init__(self) -> None:
-        self.reports: list[str] = []
+        self.reports: list[WorkerStatus] = []
 
-    def __call__(self, task: DownloadTask, status: str, error: str | None) -> bool:
+    def __call__(self, task: DownloadTask, status: WorkerStatus, error: str | None) -> bool:
         self.reports.append(status)
         return True
 

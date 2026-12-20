@@ -12,10 +12,13 @@ from server.config import load_settings, match_provider, resolve_provider_limit
 from server.diagnostics import redact_message, redact_url
 from server.engine import execute_download, probe_download_size
 from server.task import (
+    CLEARABLE_STATUSES,
     FINAL_STATUSES,
     LIVE_STATUSES,
+    PAUSABLE_STATUSES,
     UNSUCCESSFUL_STATUSES,
     DownloadTask,
+    WorkerStatus,
     apply_worker_status,
 )
 from server.utils import (
@@ -193,7 +196,7 @@ class DownloadManager:
     def pause_task(self, task_id: str) -> bool:
         with self._lock:
             task = self.tasks.get(task_id)
-            if not task or task.status not in {"queued", "downloading", "processing"} or task.pause_requested:
+            if not task or task.status not in PAUSABLE_STATUSES or task.pause_requested:
                 return False
             task.pause_requested = True
             task.status = "pausing" if task_id in self._active_threads else "paused"
@@ -415,10 +418,7 @@ class DownloadManager:
     def clear_finished(self):
         """Remove completed and cancelled tasks; failed tasks stay listed so they can be retried."""
         with self._lock:
-            to_remove = [
-                tid for tid, t in self.tasks.items()
-                if t.status in FINAL_STATUSES and t.status != "failed"
-            ]
+            to_remove = [tid for tid, t in self.tasks.items() if t.status in CLEARABLE_STATUSES]
             removed = [self._remove_finished_task_locked(tid) for tid in to_remove]
         for task in removed:
             if task:
@@ -562,7 +562,7 @@ class DownloadManager:
             self._reserved_names[task.id] = sanitize_filename(unique).lower()
             return unique
 
-    def _report_status(self, task: DownloadTask, status: str, error_message: str | None = None) -> bool:
+    def _report_status(self, task: DownloadTask, status: WorkerStatus, error_message: str | None = None) -> bool:
         """Apply a status reported by a worker; False tells it the task was cancelled."""
         with self._lock:
             return apply_worker_status(task, status, error_message)

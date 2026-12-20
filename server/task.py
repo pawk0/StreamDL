@@ -3,7 +3,7 @@ import threading
 import time
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, get_args
 
 from server.config import match_provider
 from server.diskspace import EstimateKind, replaces_estimate
@@ -12,15 +12,34 @@ from server.utils import format_bytes, get_header
 
 logger = logging.getLogger("video_dl.task")
 
-FINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
-# Final statuses without a finished file; such a task gives up its reserved filename.
-UNSUCCESSFUL_STATUSES = frozenset({"failed", "cancelled"})
-# A worker runs the task, or is stopping or about to restart it.
-ACTIVE_STATUSES = frozenset({"downloading", "processing", "pausing", "resuming"})
-# Tasks that still own (or will own) a worker, a queue slot or a reserved filename.
-LIVE_STATUSES = frozenset({"queued", "paused", *ACTIVE_STATUSES})
+# Every status a task can be in. The manager sets all of them; workers report only WorkerStatus.
+#   queued      waiting in the queue for a free slot
+#   downloading a worker is transferring data
+#   processing  a worker is merging, converting or remuxing the downloaded data
+#   pausing     a pause was requested and the worker is stopping
+#   paused      stopped by the user, partial files kept; no worker
+#   resuming    a resume was requested while the worker was still stopping
+#   completed   finished; the output file is in place
+#   failed      the download gave up; it can be retried
+#   cancelled   stopped by the user; its files are removed
+TaskStatus = Literal[
+    "queued", "downloading", "processing", "pausing", "paused", "resuming", "completed", "failed", "cancelled",
+]
 # Statuses a download worker may report; everything else is set by the manager.
-WORKER_STATUSES = frozenset({"downloading", "processing", "pausing", *FINAL_STATUSES})
+WorkerStatus = Literal["downloading", "processing", "pausing", "completed", "failed", "cancelled"]
+
+WORKER_STATUSES: frozenset[WorkerStatus] = frozenset(get_args(WorkerStatus))
+FINAL_STATUSES: frozenset[TaskStatus] = frozenset({"completed", "failed", "cancelled"})
+# Final statuses without a finished file; such a task gives up its reserved filename.
+UNSUCCESSFUL_STATUSES: frozenset[TaskStatus] = frozenset({"failed", "cancelled"})
+# Final statuses "Clear Finished" removes; failed tasks stay listed so they can be retried.
+CLEARABLE_STATUSES: frozenset[TaskStatus] = frozenset({"completed", "cancelled"})
+# A worker runs the task, or is stopping or about to restart it.
+ACTIVE_STATUSES: frozenset[TaskStatus] = frozenset({"downloading", "processing", "pausing", "resuming"})
+# Tasks that still own (or will own) a worker, a queue slot or a reserved filename.
+LIVE_STATUSES: frozenset[TaskStatus] = frozenset({"queued", "paused", *ACTIVE_STATUSES})
+# Statuses a user's pause applies to: waiting, or running with no stop under way.
+PAUSABLE_STATUSES: frozenset[TaskStatus] = frozenset({"queued", "downloading", "processing"})
 
 
 def remaining_bytes(task: Mapping[str, Any]) -> int | None:
@@ -42,7 +61,7 @@ def remaining_bytes(task: Mapping[str, Any]) -> int | None:
     return max(0, int(size) - int(task.get("downloaded_bytes") or 0))
 
 
-def apply_worker_status(task: "DownloadTask", status: str, error_message: str | None = None) -> bool:
+def apply_worker_status(task: "DownloadTask", status: WorkerStatus, error_message: str | None = None) -> bool:
     """Apply a status reported by the task's download worker, unless user requests outrank it.
 
     The manager owns task status and calls this under its lock; a worker never writes
@@ -113,7 +132,7 @@ class DownloadTask:
         self.provider_name = provider_name or match.name
         self.provider_limit = provider_limit or match.limit
 
-        self.status = "queued"  # queued, downloading, processing, pausing, paused, resuming, completed, failed, cancelled
+        self.status: TaskStatus = "queued"
         self.progress = 0.0  # 0.0 to 100.0
         self.speed = "0 B/s"
         self.speed_raw = 0

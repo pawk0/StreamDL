@@ -1,9 +1,24 @@
+import ast
+from pathlib import Path
+from typing import get_args
+
 import pytest
 
-from server.task import DownloadTask, apply_worker_status
+from server.task import (
+    ACTIVE_STATUSES,
+    CLEARABLE_STATUSES,
+    FINAL_STATUSES,
+    LIVE_STATUSES,
+    PAUSABLE_STATUSES,
+    UNSUCCESSFUL_STATUSES,
+    WORKER_STATUSES,
+    DownloadTask,
+    TaskStatus,
+    apply_worker_status,
+)
 
 
-def make_task(status: str, *, cancel=False, pause=False, resume=False) -> DownloadTask:
+def make_task(status: TaskStatus, *, cancel=False, pause=False, resume=False) -> DownloadTask:
     task = DownloadTask("t", "https://example.com/a.mp4")
     task.status = status
     task.cancel_requested = cancel
@@ -68,3 +83,68 @@ def test_final_report_records_outcome_and_clears_requests():
 def test_workers_cannot_report_manager_statuses(status):
     with pytest.raises(ValueError, match="cannot report"):
         apply_worker_status(make_task("downloading"), status)
+
+
+def test_status_sets_partition_every_status():
+    every = set(get_args(TaskStatus))
+    # Each status is either final or live, never both.
+    assert every == FINAL_STATUSES | LIVE_STATUSES
+    assert FINAL_STATUSES.isdisjoint(LIVE_STATUSES)
+    assert UNSUCCESSFUL_STATUSES.issubset(FINAL_STATUSES)
+    assert CLEARABLE_STATUSES.issubset(FINAL_STATUSES)
+    assert ACTIVE_STATUSES.issubset(LIVE_STATUSES)
+    assert PAUSABLE_STATUSES.issubset(LIVE_STATUSES)
+    assert WORKER_STATUSES.issubset(every)
+
+
+def _is_task_status(node: ast.expr) -> bool:
+    """A `status` name, a `.status` attribute or a `["status"]` lookup: in server/, always a task status."""
+    return (
+        (isinstance(node, ast.Name) and node.id == "status")
+        or (isinstance(node, ast.Attribute) and node.attr == "status")
+        or (isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and node.slice.value == "status")
+    )
+
+
+def compared_status_strings(source: str) -> list[tuple[int, str]]:
+    """Every string a task status is compared with, e.g. `task.status != "queued"` or `status in {...}`."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Compare):
+            continue
+        operands = [node.left, *node.comparators]
+        if not any(_is_task_status(o) for o in operands):
+            continue
+        for operand in operands:
+            if _is_task_status(operand):
+                continue
+            found += [
+                (c.lineno, c.value) for c in ast.walk(operand) if isinstance(c, ast.Constant) and isinstance(c.value, str)
+            ]
+    return found
+
+
+def test_status_comparisons_use_known_statuses():
+    # pyrefly checks status assignments and arguments, but not `task.status == "queud"`:
+    # both sides are str to it. This catches typos in comparisons instead.
+    every = set(get_args(TaskStatus))
+    server = Path(__file__).parents[2] / "server"
+    compared = [
+        (f"{path.name}:{line}", value)
+        for path in sorted(server.glob("*.py"))
+        for line, value in compared_status_strings(path.read_text(encoding="utf-8"))
+    ]
+    assert compared, "found no status comparisons; did the scan stop matching?"
+    assert [(where, value) for where, value in compared if value not in every] == []
+
+
+@pytest.mark.parametrize(("source", "expected"), [
+    ('task.status == "queud"', [(1, "queud")]),
+    ('t["status"] != "paused"', [(1, "paused")]),
+    ('status in {"downloading", "procesing"}', [(1, "downloading"), (1, "procesing")]),
+    ('task.status in LIVE - {"paused"}', [(1, "paused")]),
+    ('task.title == "queud"', []),
+    ('d.get("status") == "finished"', []),
+])
+def test_status_comparison_scan(source, expected):
+    assert sorted(compared_status_strings(source)) == sorted(expected)

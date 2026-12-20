@@ -54,10 +54,10 @@ class DiskUsage:
 #   hint      a length the browser saw, maybe for another version of the media
 #   stated    a size the page states for the file, such as a download button's "72.33 Mb"
 EstimateKind = Literal["exact", "measured", "approx", "bitrate", "hint", "stated"]
-ESTIMATE_RANK: dict[str, int] = {"exact": 0, "measured": 1, "approx": 2, "bitrate": 3, "hint": 4, "stated": 5}
+ESTIMATE_RANK: dict[EstimateKind, int] = {"exact": 0, "measured": 1, "approx": 2, "bitrate": 3, "hint": 4, "stated": 5}
 
 
-def replaces_estimate(current: str | None, new: str) -> bool:
+def replaces_estimate(current: EstimateKind | None, new: EstimateKind) -> bool:
     """Whether an estimate of kind `new` replaces one of kind `current`: the same or better wins."""
     return current is None or ESTIMATE_RANK[new] <= ESTIMATE_RANK[current]
 

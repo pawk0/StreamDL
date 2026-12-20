@@ -1,7 +1,7 @@
 import errno
 import json
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, get_args
 
 import pytest
 from yt_dlp.utils import DownloadError
@@ -15,7 +15,9 @@ from server.config import (
     save_settings,
 )
 from server.diskspace import (
+    ESTIMATE_RANK,
     DiskUsage,
+    EstimateKind,
     InsufficientDiskSpaceError,
     SpaceEstimate,
     SpaceLedger,
@@ -32,6 +34,12 @@ from server.utils import staging_dir
 
 MIB = 1024 * 1024
 GIB = 1024 * MIB
+
+
+def test_every_estimate_kind_has_its_own_rank():
+    kinds = get_args(EstimateKind)
+    assert set(ESTIMATE_RANK) == set(kinds)
+    assert len(set(ESTIMATE_RANK.values())) == len(kinds)
 
 
 @pytest.fixture(autouse=True)

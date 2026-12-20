@@ -46,7 +46,7 @@ from server.diskspace import (
 from server.patches import apply_ytdlp_patches
 from server.resolvers import UrlResolver, resolve_url
 from server.streams import stream_type_from_info
-from server.task import DownloadTask, apply_worker_status
+from server.task import DownloadTask, WorkerStatus, apply_worker_status
 from server.utils import (
     FALLBACK_USER_AGENT,
     STAGING_DIR_NAME,
@@ -270,7 +270,7 @@ class DownloadCancelledError(Exception):
 
 
 # Applies a status the worker reports (see apply_worker_status); False means it was cancelled.
-StatusReporter = Callable[[DownloadTask, str, str | None], bool]
+StatusReporter = Callable[[DownloadTask, WorkerStatus, str | None], bool]
 
 # Returns a collision-free stem for the task's output in download_dir and claims it for that task.
 NameClaimer = Callable[[DownloadTask, str, str], str]
@@ -413,7 +413,7 @@ class ProgressTracker:
         # Snapshot first: other fragment threads keep mutating yt-dlp's shared dict.
         d = dict(d)
         task = self._task
-        status = d.get("status")
+        hook_status = d.get("status")
         fn = d.get("filename")
         tmpfn = d.get("tmpfilename")
         with self._lock:
@@ -425,11 +425,11 @@ class ProgressTracker:
                 task.track(tmpfn)
 
             raise_if_interrupted(task)
-            if status == "downloading":
+            if hook_status == "downloading":
                 if self._check_disk is not None:
                     self._check_disk()
                 self._apply_progress(d, tmpfn or fn)
-            elif status == "finished":
+            elif hook_status == "finished":
                 self._fragment_workers.clear()
                 task.active_fragments = None
                 self._report_status(task, "processing", None)

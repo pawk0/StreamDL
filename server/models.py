@@ -19,6 +19,9 @@ from server.config import (
     Quality,
     TlsMode,
 )
+from server.diskspace import EstimateKind
+from server.streams import StreamType
+from server.task import TaskStatus
 from server.utils import is_valid_http_url
 
 # Largest size hint accepted from a client; anything above is not a single video.
@@ -147,7 +150,7 @@ class TaskResponse(BaseModel):
     provider: str
     provider_id: str
     provider_limit: int
-    status: str
+    status: TaskStatus
     progress: float
     speed: str
     speed_raw: float
@@ -159,8 +162,8 @@ class TaskResponse(BaseModel):
     eta: str
     # Fragment requests in flight, measured; None for downloads without fragments.
     active_fragments: int | None = None
-    # "hls", "dash" or "direct"; None while unknown.
-    stream_type: str | None = None
+    # None while unknown.
+    stream_type: StreamType | None = None
     error_message: str | None
     filename: str | None
     filepath: str | None
@@ -168,7 +171,7 @@ class TaskResponse(BaseModel):
     file_size_str: str | None
     estimated_bytes: int | None = None
     estimated_str: str | None = None
-    estimate_kind: str | None = None
+    estimate_kind: EstimateKind | None = None
     size_checked: bool = False
     thumbnail: str | None
     created_at: float
