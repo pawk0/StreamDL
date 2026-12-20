@@ -19,6 +19,7 @@ from server.config import (
     Quality,
     TlsMode,
 )
+from server.task import TaskStatus
 from server.utils import is_valid_http_url
 
 # Largest size hint accepted from a client; anything above is not a single video.
@@ -147,7 +148,7 @@ class TaskResponse(BaseModel):
     provider: str
     provider_id: str
     provider_limit: int
-    status: str
+    status: TaskStatus
     progress: float
     speed: str
     speed_raw: float

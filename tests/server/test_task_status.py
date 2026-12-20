@@ -1,9 +1,21 @@
+from typing import get_args
+
 import pytest
 
-from server.task import DownloadTask, apply_worker_status
+from server.task import (
+    ACTIVE_STATUSES,
+    FINAL_STATUSES,
+    LIVE_STATUSES,
+    PAUSABLE_STATUSES,
+    UNSUCCESSFUL_STATUSES,
+    WORKER_STATUSES,
+    DownloadTask,
+    TaskStatus,
+    apply_worker_status,
+)
 
 
-def make_task(status: str, *, cancel=False, pause=False, resume=False) -> DownloadTask:
+def make_task(status: TaskStatus, *, cancel=False, pause=False, resume=False) -> DownloadTask:
     task = DownloadTask("t", "https://example.com/a.mp4")
     task.status = status
     task.cancel_requested = cancel
@@ -68,3 +80,14 @@ def test_final_report_records_outcome_and_clears_requests():
 def test_workers_cannot_report_manager_statuses(status):
     with pytest.raises(ValueError, match="cannot report"):
         apply_worker_status(make_task("downloading"), status)
+
+
+def test_status_sets_partition_every_status():
+    every = set(get_args(TaskStatus))
+    # Each status is either final or live, never both.
+    assert every == FINAL_STATUSES | LIVE_STATUSES
+    assert FINAL_STATUSES.isdisjoint(LIVE_STATUSES)
+    assert UNSUCCESSFUL_STATUSES.issubset(FINAL_STATUSES)
+    assert ACTIVE_STATUSES.issubset(LIVE_STATUSES)
+    assert PAUSABLE_STATUSES.issubset(LIVE_STATUSES)
+    assert WORKER_STATUSES.issubset(every)

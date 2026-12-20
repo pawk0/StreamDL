@@ -14,8 +14,10 @@ from server.engine import execute_download, probe_download_size
 from server.task import (
     FINAL_STATUSES,
     LIVE_STATUSES,
+    PAUSABLE_STATUSES,
     UNSUCCESSFUL_STATUSES,
     DownloadTask,
+    WorkerStatus,
     apply_worker_status,
 )
 from server.utils import (
@@ -193,7 +195,7 @@ class DownloadManager:
     def pause_task(self, task_id: str) -> bool:
         with self._lock:
             task = self.tasks.get(task_id)
-            if not task or task.status not in {"queued", "downloading", "processing"} or task.pause_requested:
+            if not task or task.status not in PAUSABLE_STATUSES or task.pause_requested:
                 return False
             task.pause_requested = True
             task.status = "pausing" if task_id in self._active_threads else "paused"
@@ -562,7 +564,7 @@ class DownloadManager:
             self._reserved_names[task.id] = sanitize_filename(unique).lower()
             return unique
 
-    def _report_status(self, task: DownloadTask, status: str, error_message: str | None = None) -> bool:
+    def _report_status(self, task: DownloadTask, status: WorkerStatus, error_message: str | None = None) -> bool:
         """Apply a status reported by a worker; False tells it the task was cancelled."""
         with self._lock:
             return apply_worker_status(task, status, error_message)

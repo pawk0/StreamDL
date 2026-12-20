@@ -46,7 +46,7 @@ from server.diskspace import (
 from server.patches import apply_ytdlp_patches
 from server.resolvers import UrlResolver, resolve_url
 from server.streams import stream_type_from_info
-from server.task import DownloadTask, apply_worker_status
+from server.task import DownloadTask, WorkerStatus, apply_worker_status
 from server.utils import (
     FALLBACK_USER_AGENT,
     STAGING_DIR_NAME,
@@ -270,7 +270,7 @@ class DownloadCancelledError(Exception):
 
 
 # Applies a status the worker reports (see apply_worker_status); False means it was cancelled.
-StatusReporter = Callable[[DownloadTask, str, str | None], bool]
+StatusReporter = Callable[[DownloadTask, WorkerStatus, str | None], bool]
 
 # Returns a collision-free stem for the task's output in download_dir and claims it for that task.
 NameClaimer = Callable[[DownloadTask, str, str], str]

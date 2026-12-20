@@ -3,11 +3,11 @@ import time
 import pytest
 
 from server.config import save_settings
-from server.task import DownloadTask
+from server.task import DownloadTask, TaskStatus
 from tests.waiting import run_dispatch_pass, wait_until
 
 
-def build_queue(manager, statuses: dict[str, str]) -> dict[str, DownloadTask]:
+def build_queue(manager, statuses: dict[str, TaskStatus]) -> dict[str, DownloadTask]:
     """Add one task per name, in order, and give each the status listed for it."""
     tasks = {}
     for name, task_status in statuses.items():
@@ -23,7 +23,7 @@ def order(manager, tasks: dict[str, DownloadTask]) -> list[str]:
 
 
 # Finished and running tasks sit between the queued ones; moves count queued tasks only.
-MIXED_QUEUE = {
+MIXED_QUEUE: dict[str, TaskStatus] = {
     "done": "completed",
     "q1": "queued",
     "running": "downloading",
