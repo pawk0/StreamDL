@@ -1101,3 +1101,25 @@ def test_task_page_link_and_copy_buttons(browser_context):
         expect(page.locator("#toast-container .toast.error").last).to_have_text("Could not copy to the clipboard")
     finally:
         page.close()
+
+
+def test_paused_and_cancelled_cards_say_where_they_stopped(browser_context):
+    """A paused card mentions a partial file only when one exists; a cancelled bar leaves the running colours."""
+    from playwright.sync_api import expect
+
+    base = {"url": "https://example.com/v.mp4", "quality": "best", "format": "mp4", "provider": "Direct", "provider_id": "direct"}
+    tasks = [
+        {**base, "id": "never", "title": "Never started", "status": "paused", "progress": 0, "downloaded_bytes": 0},
+        {**base, "id": "partial", "title": "Partial", "status": "paused", "progress": 40, "downloaded_bytes": 4096},
+        {**base, "id": "stopped", "title": "Stopped", "status": "cancelled", "progress": 30},
+    ]
+    page = open_rendered_dashboard(browser_context, tasks)
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        expect(page.locator('[data-id="never"] .task-metrics')).to_have_text("Paused - not started yet")
+        expect(page.locator('[data-id="partial"] .task-metrics')).to_have_text("Paused - partial download saved")
+        fill = page.locator('[data-id="stopped"] .progress-bar-fill')
+        expect(fill).to_have_class("progress-bar-fill cancelled")
+        expect(fill).to_have_attribute("style", "width: 30%;")
+    finally:
+        page.close()

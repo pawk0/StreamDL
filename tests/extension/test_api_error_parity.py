@@ -48,6 +48,17 @@ def formatters():
             "providers.0.max_concurrent: Too high",
         ),
         ({"detail": [{"loc": ["body"], "msg": "Bad"}, {"msg": "Worse"}, {"loc": "x"}]}, "Bad; Worse"),
+        (
+            {"detail": [{"type": "value_error", "loc": ["body", "url"], "msg": "Value error, URL must not be blank"}]},
+            "URL must not be blank",
+        ),
+        (
+            {"detail": [
+                {"type": "value_error", "loc": ["body", "url"], "msg": "Value error, Bad URL"},
+                {"type": "missing", "loc": ["body", "format"], "msg": "Field required"},
+            ]},
+            "Bad URL; format: Field required",
+        ),
         ({"detail": [{"loc": ["body", "url"]}]}, FALLBACK),
         ({"error": 404}, FALLBACK),
         ({}, FALLBACK),

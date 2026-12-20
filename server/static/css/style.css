@@ -766,6 +766,12 @@ a.task-url-text:focus-visible {
   background: var(--color-rose);
 }
 
+/* A cancelled download stopped for good: keep where it got to, but not in the running colours. */
+.progress-bar-fill.cancelled {
+  background: var(--text-muted);
+  opacity: 0.5;
+}
+
 /* Task Bottom / Metrics */
 .task-bottom {
   display: flex;

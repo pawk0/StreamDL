@@ -64,6 +64,11 @@ function sizeEstimateHtml(task) {
     const text = (kind.exact ? '' : '≈ ') + task.estimated_str;
     return `<span class="task-size-estimate" title="${escapeHtml(kind.title)}">${escapeHtml(text)}</span>`;
   }
+  // A resumed or retried task keeps the size its earlier run reported (yt-dlp's total, which
+  // may itself be an estimate); remaining_bytes in server/task.py falls back to it the same way.
+  if (task.total_bytes > 0 && task.total_str) {
+    return `<span class="task-size-estimate" title="Download size reported when this download last ran">≈ ${escapeHtml(task.total_str)}</span>`;
+  }
   if (task.size_checked) {
     return '<span class="task-size-estimate task-size-unknown" title="The source does not report its size">Size unknown</span>';
   }
@@ -379,6 +384,7 @@ export function createTasksView() {
       let fillClass = '';
       if (task.status === 'completed') fillClass = 'completed';
       else if (task.status === 'failed') fillClass = 'failed';
+      else if (task.status === 'cancelled') fillClass = 'cancelled';
 
       // Action buttons
       let actionButtons = '';
@@ -428,7 +434,10 @@ export function createTasksView() {
           <span>${typeof task.progress === 'number' ? task.progress.toFixed(1) : '0.0'}%</span>
         `;
       } else if (task.status === 'paused') {
-        metricsHtml = `<span>Paused - partial download saved</span>`;
+        // A task paused while still queued has nothing on disk, unless an earlier run left a partial file.
+        metricsHtml = task.downloaded_bytes > 0
+          ? `<span>Paused - partial download saved</span>`
+          : `<span>Paused - not started yet</span>`;
       } else if (task.status === 'pausing') {
         metricsHtml = `<span>Stopping download safely...</span>`;
       } else if (task.status === 'resuming') {
