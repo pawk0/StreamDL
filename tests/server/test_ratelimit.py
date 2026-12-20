@@ -4,10 +4,11 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import pairwise
-from typing import override
+from typing import Any, cast, override
 
 import pytest
 from yt_dlp import YoutubeDL
+from yt_dlp.networking.exceptions import HTTPError
 
 from server import ratelimit
 from server.cleanup import cleanup_task_files
@@ -22,6 +23,7 @@ from server.ratelimit import (
     COOLDOWN_BASE_SECONDS,
     GROUP_HOLD_MARGIN_SECONDS,
     MAX_COOLDOWN_SECONDS,
+    REQUEST_GATE_PARAM,
     HostThrottle,
     RequestGate,
     group_held,
@@ -440,3 +442,83 @@ def test_gate_holds_the_task_group(throttle, monkeypatch):
     gate.after("https://cdn.example.net/seg2.ts", 429)
     assert group_held("example")
     assert not group_held(None)
+
+
+def test_gate_holds_both_hosts_of_a_redirect_that_ends_in_429(throttle, caplog):
+    gate = RequestGate("task-1", 0.0, _no_check, throttle=throttle)
+    with caplog.at_level(logging.WARNING, logger="video_dl"):
+        gate.after("https://example.com/watch/1", 429, "30", response_url="https://cdn.example.net/v/1.ts")
+    # The CDN refused, so its direct requests wait; requests to the page host would lead there again.
+    assert throttle.cooldown_remaining("cdn.example.net") == pytest.approx(30.0)
+    assert throttle.cooldown_remaining("example.com") == pytest.approx(30.0)
+    redirector = (
+        "Task task-1: example.com redirected to cdn.example.net, which answered HTTP 429; "
+        "pausing every request to example.com for 30s."
+    )
+    refuser = "Task task-1: cdn.example.net answered HTTP 429; pausing every request to it for 30s."
+    assert [r.getMessage() for r in caplog.records] == [redirector, refuser]
+
+
+@pytest.mark.parametrize(
+    ("response_url", "cooling"),
+    [
+        (None, ["example.net"]),
+        ("https://example.net/a.ts", ["example.net"]),
+        ("https://example.net:8443/a.ts", ["example.net", "example.net:8443"]),
+    ],
+    ids=["no-response-url", "same-host", "other-port"],
+)
+def test_gate_keys_429_by_request_and_response_host(throttle, response_url, cooling):
+    RequestGate("task-1", 0.0, _no_check, throttle=throttle).after(
+        "https://example.net/a.ts", 429, "5", response_url=response_url,
+    )
+    hosts = ["example.net", "example.net:8443", "other.example"]
+    assert [h for h in hosts if throttle.cooldown_remaining(h) > 0] == cooling
+
+
+def test_redirected_request_refused_by_another_host_cools_both(isolated_env):
+    class Refusing(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(429)
+            self.send_header("Retry-After", "30")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        @override
+        def log_message(self, format, *args):
+            pass
+
+    cdn = ThreadingHTTPServer(("127.0.0.1", 0), Refusing)
+    cdn_url = f"http://127.0.0.1:{cdn.server_port}"
+
+    class Redirecting(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", f"{cdn_url}/seg1.ts")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        @override
+        def log_message(self, format, *args):
+            pass
+
+    page = ThreadingHTTPServer(("127.0.0.1", 0), Redirecting)
+    for server in (cdn, page):
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    page_url = f"http://127.0.0.1:{page.server_port}"
+    task = DownloadTask("redirect-429", f"{page_url}/watch")
+    opts = {"quiet": True, "no_warnings": True, "proxy": "",
+            REQUEST_GATE_PARAM: RequestGate(task.id, 0.0, _no_check)}
+    try:
+        with YoutubeDL(cast(Any, opts)) as ydl, pytest.raises(HTTPError) as refused:
+            ydl.urlopen(f"{page_url}/hop")
+        refused.value.close()
+    finally:
+        for server in (cdn, page):
+            server.shutdown()
+            server.server_close()
+
+    assert refused.value.status == 429
+    throttle = ratelimit.HOST_THROTTLE
+    assert throttle.cooldown_remaining(f"127.0.0.1:{cdn.server_port}") == pytest.approx(30.0, abs=2)
+    assert throttle.cooldown_remaining(f"127.0.0.1:{page.server_port}") == pytest.approx(30.0, abs=2)

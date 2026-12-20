@@ -213,17 +213,36 @@ class RequestGate:
         if host is not None:
             self.throttle.wait_turn(host, self.delay, self.check, self.on_cooldown)
 
-    def after(self, url: str, status: int, retry_after: str | None = None) -> None:
-        """Record the HTTP status `url` answered with."""
-        host = request_host(url)
-        if host is None:
-            return
+    def after(
+        self, url: str, status: int, retry_after: str | None = None, response_url: str | None = None,
+    ) -> None:
+        """Record the HTTP status the request for `url` ended with.
+
+        yt-dlp follows redirects inside one request, so `response_url` (where it ended) can be
+        on another host. A 429 then holds both hosts: the one that refused, which other
+        downloads may request directly, and the one asked, whose requests lead there again.
+        """
+        hosts = list(dict.fromkeys(
+            host for host in (request_host(url), request_host(response_url or url)) if host is not None
+        ))
         if status != HTTP_TOO_MANY_REQUESTS:
-            self.throttle.succeeded(host)
+            for host in hosts:
+                self.throttle.succeeded(host)
             return
-        wait = self.throttle.rate_limited(host, parse_retry_after(retry_after), self.group)
-        if wait is not None:
-            logger.warning(
-                "Task %s: %s answered HTTP 429; pausing every request to it for %ds%s.",
-                self.label, host, math.ceil(wait), "" if retry_after else " (no Retry-After)",
-            )
+        seconds = parse_retry_after(retry_after)
+        note = "" if retry_after else " (no Retry-After)"
+        refused_by = hosts[-1] if hosts else None
+        for host in hosts:
+            wait = self.throttle.rate_limited(host, seconds, self.group)
+            if wait is None:
+                continue
+            if host == refused_by:
+                logger.warning(
+                    "Task %s: %s answered HTTP 429; pausing every request to it for %ds%s.",
+                    self.label, host, math.ceil(wait), note,
+                )
+            else:
+                logger.warning(
+                    "Task %s: %s redirected to %s, which answered HTTP 429; pausing every request to %s for %ds%s.",
+                    self.label, host, refused_by, host, math.ceil(wait), note,
+                )

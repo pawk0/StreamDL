@@ -136,9 +136,9 @@ def _patch_request_gate() -> None:
         try:
             response = original(self, req)
         except HTTPError as err:
-            gate.after(url, err.status, err.response.headers.get("Retry-After"))
+            gate.after(url, err.status, err.response.headers.get("Retry-After"), err.response.url)
             raise
-        gate.after(url, response.status)
+        gate.after(url, response.status, response_url=response.url)
         return response
 
     cast(Any, urlopen)._video_dl_patched = True
