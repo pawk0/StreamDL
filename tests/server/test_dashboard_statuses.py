@@ -4,6 +4,7 @@ No type checker reads the dashboard, so a misspelled status there silently never
 These tests read the scripts as text: they know the forms the dashboard uses
 (`task.status === 'queued'`, `[...].includes(task.status)` and `const *_STATUSES = [...]`)
 and fail on a status comparison written any other way, so the scan cannot quietly miss one.
+The badge class the dashboard builds from a status (`badge-<status>`) must be styled too.
 """
 
 import re
@@ -16,6 +17,7 @@ from server import task as task_module
 from server.task import TaskStatus
 
 JS_DIR = Path(__file__).resolve().parent.parent.parent / "server" / "static" / "js"
+CSS_PATH = JS_DIR.parent / "css" / "style.css"
 EVERY_STATUS = set(get_args(TaskStatus))
 
 # A task's status: the dashboard names a task `task`, or `t` in callbacks.
@@ -30,6 +32,8 @@ _ARRAY_INCLUDES = re.compile(rf"\[([^\[\]]*)\]\s*\.includes\(\s*{_STATUS}\s*\)")
 _LIST_INCLUDES = re.compile(rf"\b[A-Z_]+_STATUSES\s*\.includes\(\s*{_STATUS}\s*\)")
 _ANY_INCLUDES = re.compile(rf"\.includes\(\s*{_STATUS}\s*\)")
 _STATUS_LIST = re.compile(r"^const ([A-Z_]+_STATUSES) = \[([^\]]*)\];", re.MULTILINE)
+# Where the dashboard names a task's badge class after its status.
+_STATUS_BADGE_CLASS = re.compile(r"`badge-\$\{(?:escapeHtml\()?task\.status\)?\}`")
 
 
 def _line(source: str, index: int) -> int:
@@ -87,6 +91,14 @@ def status_lists(source: str) -> dict[str, list[str]]:
     return lists
 
 
+def styled_classes(css: str) -> set[str]:
+    """Class names the stylesheet's selectors use; comments and declarations are left out."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+    # The text before each `{` is a selector list or an at-rule's prelude, never a declaration.
+    preludes = " ".join(re.findall(r"([^{}]*)\{", css))
+    return set(re.findall(r"\.(-?[_a-zA-Z][\w-]*)", preludes))
+
+
 def _dashboard_sources() -> dict[str, str]:
     return {path.name: path.read_text(encoding="utf-8") for path in sorted(JS_DIR.glob("*.js"))}
 
@@ -119,6 +131,15 @@ def test_dashboard_status_comparisons_are_all_readable():
     assert unreadable == []
 
 
+def test_every_status_has_a_badge_style():
+    sources = _dashboard_sources()
+    assert any(_STATUS_BADGE_CLASS.search(source) for source in sources.values()), (
+        "the dashboard no longer names a task's badge class badge-<status>; update this test to match"
+    )
+    classes = styled_classes(CSS_PATH.read_text(encoding="utf-8"))
+    assert sorted(status for status in EVERY_STATUS if f"badge-{status}" not in classes) == []
+
+
 @pytest.mark.parametrize(("source", "expected"), [
     ("if (task.status === 'queud') {", [(1, "queud")]),
     ("t => t.status !== \"paused\"", [(1, "paused")]),
@@ -147,3 +168,14 @@ def test_unrecognised_status_comparisons(source, expected):
 def test_status_lists_expand_spreads():
     source = "const A_STATUSES = ['downloading'];\nconst B_STATUSES = ['queued', ...A_STATUSES];\n"
     assert status_lists(source) == {"A_STATUSES": ["downloading"], "B_STATUSES": ["queued", "downloading"]}
+
+
+def test_styled_classes_reads_only_selectors():
+    css = """
+    /* .badge-commented { color: red; } */
+    .badge-a, .badge-b { background: url(img.badge-in-url.png); }
+    @media (max-width: 40.5em) {
+      .card > .badge-c:hover { color: red; }
+    }
+    """
+    assert styled_classes(css) == {"badge-a", "badge-b", "card", "badge-c"}
