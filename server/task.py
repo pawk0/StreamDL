@@ -32,6 +32,8 @@ WORKER_STATUSES: frozenset[WorkerStatus] = frozenset(get_args(WorkerStatus))
 FINAL_STATUSES: frozenset[TaskStatus] = frozenset({"completed", "failed", "cancelled"})
 # Final statuses without a finished file; such a task gives up its reserved filename.
 UNSUCCESSFUL_STATUSES: frozenset[TaskStatus] = frozenset({"failed", "cancelled"})
+# Final statuses "Clear Finished" removes; failed tasks stay listed so they can be retried.
+CLEARABLE_STATUSES: frozenset[TaskStatus] = frozenset({"completed", "cancelled"})
 # A worker runs the task, or is stopping or about to restart it.
 ACTIVE_STATUSES: frozenset[TaskStatus] = frozenset({"downloading", "processing", "pausing", "resuming"})
 # Tasks that still own (or will own) a worker, a queue slot or a reserved filename.

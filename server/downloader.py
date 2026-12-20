@@ -12,6 +12,7 @@ from server.config import load_settings, match_provider, resolve_provider_limit
 from server.diagnostics import redact_message, redact_url
 from server.engine import execute_download, probe_download_size
 from server.task import (
+    CLEARABLE_STATUSES,
     FINAL_STATUSES,
     LIVE_STATUSES,
     PAUSABLE_STATUSES,
@@ -417,10 +418,7 @@ class DownloadManager:
     def clear_finished(self):
         """Remove completed and cancelled tasks; failed tasks stay listed so they can be retried."""
         with self._lock:
-            to_remove = [
-                tid for tid, t in self.tasks.items()
-                if t.status in FINAL_STATUSES and t.status != "failed"
-            ]
+            to_remove = [tid for tid, t in self.tasks.items() if t.status in CLEARABLE_STATUSES]
             removed = [self._remove_finished_task_locked(tid) for tid in to_remove]
         for task in removed:
             if task:

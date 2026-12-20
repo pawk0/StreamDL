@@ -1,9 +1,12 @@
 import { escapeHtml, httpUrl, sanitizeMediaUrl } from './ui.js';
 
-// Mirror ACTIVE_STATUSES, LIVE_STATUSES and FINAL_STATUSES in server/task.py.
+// Every *_STATUSES list mirrors the set of the same name in server/task.py
+// (tests/server/test_dashboard_statuses.py checks them).
 const ACTIVE_STATUSES = ['downloading', 'processing', 'pausing', 'resuming'];
 const LIVE_STATUSES = ['queued', 'paused', ...ACTIVE_STATUSES];
 const FINAL_STATUSES = ['completed', 'failed', 'cancelled'];
+// Tasks the Pause button shows for.
+const PAUSABLE_STATUSES = ['queued', 'downloading', 'processing'];
 
 // Queue reordering buttons; `to` is the position sent to /api/move/{id}?to=...
 const MOVE_BUTTONS = [
@@ -126,7 +129,7 @@ const FILTERS = {
   },
 };
 
-// Tasks "Clear Finished" removes: failed tasks stay so they can be retried (clear_finished in server/downloader.py).
+// Tasks "Clear Finished" removes: failed tasks stay so they can be retried.
 const CLEARABLE_STATUSES = ['completed', 'cancelled'];
 
 // Second footer of the "Free Space" card: the extra disk space unfinished tasks (queued,
@@ -404,7 +407,7 @@ export function createTasksView() {
         `;
       }
 
-      if (['downloading', 'queued', 'processing'].includes(task.status)) {
+      if (PAUSABLE_STATUSES.includes(task.status)) {
         actionButtons = `<button class="btn btn-secondary btn-sm btn-pause" data-id="${escapeHtml(task.id)}" aria-label="Pause download">Pause</button>` + actionButtons;
       } else if (['paused', 'pausing'].includes(task.status)) {
         actionButtons = `<button class="btn btn-secondary btn-sm btn-resume" data-id="${escapeHtml(task.id)}" aria-label="Resume download">Resume</button>` + actionButtons;

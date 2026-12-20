@@ -6,6 +6,7 @@ import pytest
 
 from server.task import (
     ACTIVE_STATUSES,
+    CLEARABLE_STATUSES,
     FINAL_STATUSES,
     LIVE_STATUSES,
     PAUSABLE_STATUSES,
@@ -90,6 +91,7 @@ def test_status_sets_partition_every_status():
     assert every == FINAL_STATUSES | LIVE_STATUSES
     assert FINAL_STATUSES.isdisjoint(LIVE_STATUSES)
     assert UNSUCCESSFUL_STATUSES.issubset(FINAL_STATUSES)
+    assert CLEARABLE_STATUSES.issubset(FINAL_STATUSES)
     assert ACTIVE_STATUSES.issubset(LIVE_STATUSES)
     assert PAUSABLE_STATUSES.issubset(LIVE_STATUSES)
     assert WORKER_STATUSES.issubset(every)
