@@ -222,6 +222,7 @@ StreamDL/
 │   │       ├── tasks-view.js   # Task rendering, filters, and DOM reconciliation
 │   │       ├── download-actions.js # Download forms and task controls
 │   │       ├── settings.js     # Settings and provider-list editor
+│   │       ├── settings-api.js # Load and save /api/settings (one client for both dialogs)
 │   │       ├── provider-mapping.js # Quick provider mapping dialog
 │   │       └── ui.js           # Escaping, URL sanitation, and notifications
 │   └── templates/

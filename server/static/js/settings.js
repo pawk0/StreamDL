@@ -1,4 +1,5 @@
-import { apiError, clampedInt, escapeHtml, providerId, showToast } from './ui.js';
+import { clampedInt, escapeHtml, providerId, showToast } from './ui.js';
+import { loadSettings, saveSettings } from './settings-api.js';
 
 export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
   // Settings Modal Elements
@@ -22,7 +23,6 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
   const settingMinFreeSpace = document.getElementById('setting-min-free-space');
 
   function copyBounds(source, target) {
-    if (!source) return;
     target.min = source.min;
     target.max = source.max;
   }
@@ -32,9 +32,9 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
     card.className = 'provider-card';
     const patternsStr = Array.isArray(p.patterns) ? p.patterns.join(', ') : (p.patterns || '');
     const limit = Number.isInteger(p.max_concurrent) ? p.max_concurrent : '';
-    const defaultLimit = settingProviderConcurrency ? settingProviderConcurrency.value : '1';
+    const defaultLimit = settingProviderConcurrency.value;
     const fragments = Number.isInteger(p.max_fragments) ? p.max_fragments : '';
-    const defaultFragments = settingFragmentConcurrency ? settingFragmentConcurrency.value : '1';
+    const defaultFragments = settingFragmentConcurrency.value;
     card.innerHTML = `
       <div class="provider-card-header">
         <div class="provider-field flex-grow">
@@ -72,7 +72,7 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
 
   function renderProviderRows(providers) {
     providersList.innerHTML = '';
-    (providers || []).forEach(p => providersList.appendChild(buildProviderCard(p)));
+    providers.forEach(p => providersList.appendChild(buildProviderCard(p)));
   }
 
   if (btnAddProvider) {
@@ -85,37 +85,26 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
 
   // Settings Modal Events
   btnOpenSettings.addEventListener('click', async () => {
+    let settings;
     try {
-      const res = await fetch('/api/settings');
-      const data = await res.json();
-      if (data.settings) {
-        settingConcurrency.value = data.settings.max_concurrent || 3;
-        valConcurrency.textContent = settingConcurrency.value;
-        if (settingProviderConcurrency) {
-          settingProviderConcurrency.value = data.settings.max_concurrent_per_provider || 1;
-          valProviderConcurrency.textContent = settingProviderConcurrency.value;
-        }
-        if (settingFragmentConcurrency) {
-          settingFragmentConcurrency.value = data.settings.concurrent_fragment_downloads || 1;
-          valFragmentConcurrency.textContent = settingFragmentConcurrency.value;
-        }
-        settingFolder.value = data.settings.download_dir || '';
-        settingQuality.value = data.settings.default_quality || 'best';
-        settingFormat.value = data.settings.default_format || 'mp4';
-        if (settingTlsMode) {
-          settingTlsMode.value = data.settings.tls_mode || 'auto';
-        }
-        if (settingMinFreeSpace) {
-          const reserve = data.settings.min_free_space_mb;
-          settingMinFreeSpace.value = Number.isInteger(reserve) ? reserve : 500;
-        }
-
-        renderProviderRows(data.settings.providers || []);
-      }
-      modalSettings.classList.add('open');
-    } catch (e) {
-      showToast('Failed to load settings', 'error');
+      settings = await loadSettings();
+    } catch (err) {
+      showToast(err.message, 'error');
+      return;
     }
+    settingConcurrency.value = settings.max_concurrent;
+    valConcurrency.textContent = settingConcurrency.value;
+    settingProviderConcurrency.value = settings.max_concurrent_per_provider;
+    valProviderConcurrency.textContent = settingProviderConcurrency.value;
+    settingFragmentConcurrency.value = settings.concurrent_fragment_downloads;
+    valFragmentConcurrency.textContent = settingFragmentConcurrency.value;
+    settingFolder.value = settings.download_dir;
+    settingQuality.value = settings.default_quality;
+    settingFormat.value = settings.default_format;
+    settingTlsMode.value = settings.tls_mode;
+    settingMinFreeSpace.value = settings.min_free_space_mb;
+    renderProviderRows(settings.providers);
+    modalSettings.classList.add('open');
   });
 
   function closeModal() {
@@ -132,34 +121,29 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
     valConcurrency.textContent = settingConcurrency.value;
   });
 
-  if (settingProviderConcurrency) {
-    settingProviderConcurrency.addEventListener('input', () => {
-      valProviderConcurrency.textContent = settingProviderConcurrency.value;
-      providersList.querySelectorAll('.provider-limit-input').forEach(input => {
-        input.placeholder = settingProviderConcurrency.value;
-      });
+  settingProviderConcurrency.addEventListener('input', () => {
+    valProviderConcurrency.textContent = settingProviderConcurrency.value;
+    providersList.querySelectorAll('.provider-limit-input').forEach(input => {
+      input.placeholder = settingProviderConcurrency.value;
     });
-  }
+  });
 
-  if (settingFragmentConcurrency) {
-    settingFragmentConcurrency.addEventListener('input', () => {
-      valFragmentConcurrency.textContent = settingFragmentConcurrency.value;
-      providersList.querySelectorAll('.provider-fragments-input').forEach(input => {
-        input.placeholder = settingFragmentConcurrency.value;
-      });
+  settingFragmentConcurrency.addEventListener('input', () => {
+    valFragmentConcurrency.textContent = settingFragmentConcurrency.value;
+    providersList.querySelectorAll('.provider-fragments-input').forEach(input => {
+      input.placeholder = settingFragmentConcurrency.value;
     });
-  }
+  });
 
   formSettings.addEventListener('submit', async (e) => {
     e.preventDefault();
 
     // Collect providers
-    const providerCards = providersList.querySelectorAll('.provider-card, .provider-row');
+    const providerCards = providersList.querySelectorAll('.provider-card');
     const providers = [];
     providerCards.forEach(card => {
       const name = card.querySelector('.provider-name-input').value.trim();
       const patternsRaw = card.querySelector('.provider-patterns-input').value.trim();
-      const fragmentsInput = card.querySelector('.provider-fragments-input');
       if (name) {
         const patterns = patternsRaw.split(',').map(x => x.trim()).filter(Boolean);
         providers.push({
@@ -167,44 +151,35 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
           name: name,
           patterns: patterns,
           max_concurrent: clampedInt(card.querySelector('.provider-limit-input')),
-          max_fragments: fragmentsInput ? clampedInt(fragmentsInput) : null
+          max_fragments: clampedInt(card.querySelector('.provider-fragments-input'))
         });
       }
     });
 
     const updated = {
       max_concurrent: parseInt(settingConcurrency.value, 10),
-      max_concurrent_per_provider: settingProviderConcurrency ? parseInt(settingProviderConcurrency.value, 10) : 1,
-      concurrent_fragment_downloads: settingFragmentConcurrency ? parseInt(settingFragmentConcurrency.value, 10) : 1,
+      max_concurrent_per_provider: parseInt(settingProviderConcurrency.value, 10),
+      concurrent_fragment_downloads: parseInt(settingFragmentConcurrency.value, 10),
       providers: providers,
       download_dir: settingFolder.value.trim(),
       default_quality: settingQuality.value,
       default_format: settingFormat.value,
-      tls_mode: settingTlsMode ? settingTlsMode.value : 'auto'
+      tls_mode: settingTlsMode.value,
     };
-    if (settingMinFreeSpace) {
-      const reserve = clampedInt(settingMinFreeSpace);
-      if (reserve !== null) updated.min_free_space_mb = reserve;
-    }
+    const reserve = clampedInt(settingMinFreeSpace);
+    if (reserve !== null) updated.min_free_space_mb = reserve;
 
+    let saved;
     try {
-      const res = await fetch('/api/settings', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updated)
-      });
-      const data = await res.json();
-      if (data.success) {
-        showToast('Settings saved successfully!', 'success');
-        if (onSaved) onSaved(data.settings);
-        closeModal();
-        fetchQueue();
-      } else {
-        showToast(apiError(data, 'Failed to save settings'), 'error');
-      }
-    } catch (e) {
-      showToast('Error saving settings', 'error');
+      saved = await saveSettings(updated);
+    } catch (err) {
+      showToast(err.message, 'error');
+      return;
     }
+    showToast('Settings saved successfully!', 'success');
+    if (onSaved) onSaved(saved);
+    closeModal();
+    fetchQueue();
   });
 
   return { close: closeModal };
