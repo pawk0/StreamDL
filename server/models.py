@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from server.config import (
     DEFAULT_CONCURRENT_FRAGMENTS,
@@ -138,6 +138,8 @@ class SettingsPatch(BaseModel):
     )
     # Free space (MB) every download must leave in the download folder; 0 disables the reserve.
     min_free_space_mb: int = Field(default=DEFAULT_MIN_FREE_SPACE_MB, ge=MIN_FREE_SPACE_MB, le=MAX_FREE_SPACE_MB)
+    # Takes effect at once; VIDEO_DL_DEBUG keeps debug logging on whatever this says.
+    debug_logging: StrictBool = False
     tls_verify: bool = True
     check_certificate: bool = True
 

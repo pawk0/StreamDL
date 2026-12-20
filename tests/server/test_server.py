@@ -9,6 +9,7 @@ import pytest
 
 from server.app import configure_logging
 from server.config import load_settings, save_settings
+from server.engine import build_ydl_options
 from server.providers.doodstream import is_doodstream_url
 from server.task import DownloadTask
 from server.utils import is_generic_title, sanitize_filename
@@ -404,15 +405,18 @@ def test_importing_server_modules_leaves_logging_unconfigured():
     assert result.stdout.split() == ["0", str(logging.NOTSET)]
 
 
-@pytest.mark.parametrize(("debug_env", "expected_level"), [
-    ("", logging.INFO),
-    ("0", logging.INFO),
-    ("1", logging.DEBUG),
-    ("true", logging.DEBUG),
-    ("YES", logging.DEBUG),
+@pytest.mark.parametrize(("debug_env", "debug_setting", "expected_level"), [
+    ("", False, logging.INFO),
+    ("0", False, logging.INFO),
+    ("1", False, logging.DEBUG),
+    ("true", False, logging.DEBUG),
+    ("YES", False, logging.DEBUG),
+    ("", True, logging.DEBUG),
+    ("0", True, logging.DEBUG),
 ])
-def test_configure_logging_sets_video_dl_level(monkeypatch, debug_env, expected_level):
+def test_configure_logging_sets_video_dl_level(monkeypatch, debug_env, debug_setting, expected_level):
     monkeypatch.setenv("VIDEO_DL_DEBUG", debug_env)
+    save_settings({"debug_logging": debug_setting})
     # A detached stand-in keeps the shared "video_dl" logger and its isEnabledFor cache untouched.
     video_dl_logger = logging.Logger("video_dl")  # noqa: LOG001 - must stay outside the shared logger registry
     real_get_logger = logging.getLogger
@@ -426,6 +430,56 @@ def test_configure_logging_sets_video_dl_level(monkeypatch, debug_env, expected_
     assert video_dl_logger.level == expected_level
     assert [call["level"] for call in basic_config_calls] == [logging.INFO]
     assert real_get_logger("video_dl").level == real_level
+
+
+def _ydl_verbose(tmp_path):
+    task = DownloadTask("debug-opts", "https://example.com/v.mp4")
+    return build_ydl_options(task, str(tmp_path), lambda d: None, lambda d: None)["verbose"]
+
+
+def test_debug_logging_toggles_without_restart(client, tmp_path, caplog):
+    video_dl_logger = logging.getLogger("video_dl")
+    video_dl_logger.setLevel(logging.INFO)  # as configure_logging() leaves it at startup
+    assert not _ydl_verbose(tmp_path)
+
+    with caplog.at_level(logging.INFO):
+        on = client.post("/api/settings", json={"debug_logging": True})
+    assert on.status_code == 200
+    assert on.json()["settings"]["debug_logging"] is True
+    assert video_dl_logger.level == logging.DEBUG
+    assert _ydl_verbose(tmp_path)
+    assert load_settings(force_reload=True)["debug_logging"] is True
+    assert "Debug logging enabled" in caplog.messages
+
+    # Saving other settings keeps the stored choice.
+    assert client.post("/api/settings", json={"max_concurrent": 2}).json()["settings"]["debug_logging"] is True
+    assert video_dl_logger.level == logging.DEBUG
+
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        off = client.post("/api/settings", json={"debug_logging": False})
+    assert off.json()["settings"]["debug_logging"] is False
+    assert video_dl_logger.level == logging.INFO
+    assert not _ydl_verbose(tmp_path)
+    assert "Debug logging disabled" in caplog.messages
+
+
+def test_debug_env_keeps_debug_logging_on(client, monkeypatch):
+    monkeypatch.setenv("VIDEO_DL_DEBUG", "1")
+    logging.getLogger("video_dl").setLevel(logging.DEBUG)  # as configure_logging() leaves it at startup
+    response = client.post("/api/settings", json={"debug_logging": False})
+    assert response.json()["settings"]["debug_logging"] is False
+    assert logging.getLogger("video_dl").level == logging.DEBUG
+
+
+@pytest.mark.parametrize(("debug_env", "forced"), [("", False), ("1", True)])
+def test_dashboard_debug_toggle(client, monkeypatch, debug_env, forced):
+    monkeypatch.setenv("VIDEO_DL_DEBUG", debug_env)
+    html = client.get("/").text
+    toggle = next(line for line in html.splitlines() if 'id="setting-debug-logging"' in line)
+    assert ("disabled" in toggle) is forced
+    assert ("checked" in toggle) is forced
+    assert ("started with VIDEO_DL_DEBUG" in html) is forced
 
 
 @pytest.mark.parametrize("module_name", [

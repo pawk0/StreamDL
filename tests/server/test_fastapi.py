@@ -115,6 +115,8 @@ def test_download_page_url_is_kept_or_dropped(client, manager, page_url, stored)
         ("default_quality", "4k"),
         ("default_format", "exe"),
         ("download_dir", ""),
+        ("debug_logging", "yes"),
+        ("debug_logging", 1),
     ],
 )
 def test_settings_validation(client, field, value):
@@ -135,6 +137,8 @@ def test_settings_validation(client, field, value):
         ("tls_mode", "permissive"),
         ("min_free_space_mb", 0),
         ("min_free_space_mb", MAX_FREE_SPACE_MB),
+        ("debug_logging", True),
+        ("debug_logging", False),
     ],
 )
 def test_settings_boundaries(field, value):

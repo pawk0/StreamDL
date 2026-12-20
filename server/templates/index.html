@@ -284,6 +284,14 @@
               </select>
               <small class="form-hint">Controls HTTPS security verification. Automatic verifies all sites while allowing rotating video CDNs to fall back securely.</small>
             </div>
+
+            <div class="form-group">
+              <label for="setting-debug-logging" class="toggle-label">
+                <span>Debug Logging</span>
+                <input type="checkbox" id="setting-debug-logging" role="switch"{% if debug_forced %} checked disabled{% endif %} aria-describedby="hint-debug-logging">
+              </label>
+              <small class="form-hint" id="hint-debug-logging">{% if debug_forced %}Always on: the server was started with VIDEO_DL_DEBUG. Restart it without that variable to turn debug logging off here.{% else %}Writes detailed server and yt-dlp diagnostics to the server console. Takes effect when you save, without a restart; downloads already running keep their current detail.{% endif %}</small>
+            </div>
           </div>
 
           <div class="modal-footer">

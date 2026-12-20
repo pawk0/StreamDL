@@ -93,15 +93,20 @@ We provide automated 1-click Windows batch scripts:
    **[http://localhost:7921](http://localhost:7921)** to view the Web UI dashboard.
 
 Console logging uses `INFO` by default. Download progress is shown only in the Web UI, never as
-per-update console lines, even in debug mode. To enable detailed yt-dlp diagnostics, set
-`VIDEO_DL_DEBUG=1` before starting the server (or run `run_server_debug.bat`):
+per-update console lines, even in debug mode. To get detailed server and yt-dlp diagnostics, turn on
+**Debug Logging** in the dashboard's Settings and save: it takes effect at once, without a restart,
+and stays on across restarts until you turn it off. Downloads already running keep their current
+level of yt-dlp detail; downloads started after the save follow the new setting.
+
+To force debug logging on for one run instead, set `VIDEO_DL_DEBUG=1` before starting the server
+(or run `run_server_debug.bat`). While it is set, the Settings toggle is shown on and cannot be changed:
 
 ```powershell
 $env:VIDEO_DL_DEBUG = "1"
 .\run_server.bat
 ```
 
-Set `$env:VIDEO_DL_DEBUG = "0"` and restart the server to return to normal output.
+Set `$env:VIDEO_DL_DEBUG = "0"` and restart the server to give control back to the Settings toggle.
 
 #### macOS and Linux
 
@@ -178,7 +183,7 @@ StreamDL supports **Google Chrome, Microsoft Edge, Brave, Opera**, and **Mozilla
 Click the **Settings** gear icon in the Web UI (`http://localhost:7921`) to customize:
 - **Max Concurrent Downloads**: Slider from 1 to 20 (changes take effect immediately for queued items).
 - **Parallel Fragments per Download**: Slider from 1 to 16 for yt-dlp's `concurrent_fragment_downloads` (HLS/DASH segments fetched at once per video). Defaults to 1; raise it to speed up HLS, lower it if a CDN starts returning 403/429 errors.
-- **Streaming Providers & Domain Patterns**: Add custom providers, wildcard CDN patterns, and per-provider concurrency limits, or map unconfigured domains directly using the `+` button next to the domain. Each provider's optional **Fragments** value (`max_fragments`, 1 to 16) replaces the global *Parallel Fragments per Download* for that provider's downloads; leave it blank to use the global value. Likewise, leave a provider's **Max Limit** blank to use *Default Max Concurrent per Provider*, so it follows later changes to that default. A provider's optional **Delay (ms)** (`request_delay_ms`, 0 to 10000) is the least time between requests to one host, shared by all of that provider's downloads and size checks; raise it (for example to 300–1000) for hosts that answer HTTP 429 even with one download and one fragment, and leave it blank for no delay.
+- **Streaming Providers & Domain Patterns**: Add custom providers, wildcard CDN patterns, and per-provider concurrency limits, or map unconfigured domains directly using the `+` button next to the domain. Each provider's optional **Fragments** value (`max_fragments`, 1 to 16) replaces the global *Parallel Fragments per Download* for that provider's downloads; leave it blank to use the global value. Likewise, leave a provider's **Max Limit** blank to use *Default Max Concurrent per Provider*, so it follows later changes to that default. A download stops counting against its provider's limit once it is post-processing (merging video and audio, remuxing HLS or converting to MP3), since that sends the provider no requests, so the provider's next download can start meanwhile; it keeps its *Max Concurrent Downloads* slot until it finishes. A provider's optional **Delay (ms)** (`request_delay_ms`, 0 to 10000) is the least time between requests to one host, shared by all of that provider's downloads and size checks; raise it (for example to 300–1000) for hosts that answer HTTP 429 even with one download and one fragment, and leave it blank for no delay.
 - **Automatic 429 Cooldown**: When a host answers HTTP 429 (Too Many Requests), every request to that host, from every download, waits until a cooldown ends: the time the host's `Retry-After` header asks for, or else 60 seconds, doubled for each further 429 in a row up to 10 minutes. Many anti-bot services block by IP address, so retrying from several downloads at once would only keep the block in place. The task shows *Rate limited* with the time left, and Cancel or Pause stops the wait at once. Size lookups for that provider's queued tasks also wait, until a minute after the cooldown ends, so the downloads get the host first; a lookup already running gives up its slot and runs again later.
 - **Download Destination Folder**: Custom path on your computer (defaults to `~/Downloads/VideoDL`).
 - **Minimum Free Space (MB)**: Free space every download must leave in the download folder (`min_free_space_mb`, 0 to 1048576, default 500). Set 0 to disable the reserve; downloads whose estimated size does not fit are still refused.

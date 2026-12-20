@@ -59,6 +59,8 @@ class DownloadManager:
         below; workers report through _report_status (see apply_worker_status), and
         _finish_worker_locked settles the state once a worker has exited.
       - A task has a running worker exactly while it is in self._active_threads.
+        Every running worker counts against max_concurrent; it counts against its
+        provider's limit until post-processing starts (DownloadTask.post_processing).
       - Output names that tasks have reserved live in self._reservations; its class
         docstring lists when a task reserves, keeps and releases one.
       - A task's files are deleted only while no worker runs it. A task cancelled or
@@ -315,6 +317,7 @@ class DownloadManager:
         """Start a worker under the manager lock; limits are the caller's responsibility."""
         task.clear_pause_requests()
         task.status = "downloading"
+        task.post_processing = False
         task.completed_at = None
         task.error_message = None
         th = threading.Thread(target=self._run_worker, args=(task,), daemon=True)
@@ -461,11 +464,13 @@ class DownloadManager:
         if active_count >= max_concurrent:
             return
 
-        # Calculate active count per provider
+        # Count each provider's running downloads. A task that is post-processing still
+        # holds its global slot (ffmpeg uses the disk and CPU) but no longer contacts its
+        # provider, so the next download from that provider can start meanwhile.
         provider_counts: dict[str, int] = {}
         for tid in self._active_threads:
             t = self.tasks.get(tid)
-            if t:
+            if t and not t.post_processing:
                 provider_counts[t.provider_id] = provider_counts.get(t.provider_id, 0) + 1
 
         slots_available = max_concurrent - active_count
@@ -551,7 +556,11 @@ class DownloadManager:
     def _report_status(self, task: DownloadTask, status: WorkerStatus, error_message: str | None = None) -> bool:
         """Apply a status reported by a worker; False tells it the task was cancelled."""
         with self._lock:
-            return apply_worker_status(task, status, error_message)
+            applied = apply_worker_status(task, status, error_message)
+        if applied and status == "processing" and task.post_processing:
+            # Its provider slot is free now; let the dispatcher start the next task.
+            self._wake.set()
+        return applied
 
     def _finish_worker_locked(self, task: DownloadTask) -> bool:
         """Settle a task's state once its worker has exited; True if its files need cleanup."""

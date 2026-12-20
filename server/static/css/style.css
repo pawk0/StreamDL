@@ -1130,6 +1130,22 @@ a.task-url-text:focus-visible {
   color: var(--text-main);
 }
 
+.form-group label.toggle-label {
+  cursor: pointer;
+}
+
+.toggle-label input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--color-cyan);
+  cursor: pointer;
+}
+
+.toggle-label input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+}
+
 .form-row {
   display: flex;
   gap: 14px;

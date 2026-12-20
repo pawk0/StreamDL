@@ -1,4 +1,5 @@
 import json
+import logging
 import time
 from pathlib import Path
 
@@ -19,8 +20,9 @@ def isolated_env(tmp_path, monkeypatch, request):
     1. Creates an isolated temporary settings.json and download folder.
     2. Sets VIDEO_DL_SETTINGS_FILE.
     3. Creates and shuts down a fresh manager for each test.
-    4. Guarantees that production settings.json is never touched, and gives the test its
-       own host throttle, so no 429 cooldown or request pacing carries over between tests.
+    4. Guarantees that production settings.json is never touched, clears VIDEO_DL_DEBUG and
+       restores the "video_dl" log level that a debug_logging save changes, and gives the
+       test its own host throttle, so no 429 cooldown or request pacing carries over.
     5. Outside live tests, replaces the engine the dispatcher runs with a fake that
        idles until paused or cancelled, and the queued-task size probe with one that
        finds no size, so queued tasks never reach the network.
@@ -41,6 +43,10 @@ def isolated_env(tmp_path, monkeypatch, request):
     monkeypatch.setenv("VIDEO_DL_SETTINGS_FILE", str(test_settings_file))
     # Host cooldowns and pacing are process-wide; each test starts with none.
     monkeypatch.setattr("server.ratelimit.HOST_THROTTLE", HostThrottle())
+    # Saving settings sets the shared "video_dl" log level (debug_logging); later tests need it back.
+    monkeypatch.delenv("VIDEO_DL_DEBUG", raising=False)
+    video_dl_logger = logging.getLogger("video_dl")
+    video_dl_level = video_dl_logger.level
 
     manager = DownloadManager()
     # Lets run_dispatch_pass tell when a dispatcher pass has finished.
@@ -66,6 +72,7 @@ def isolated_env(tmp_path, monkeypatch, request):
     }
 
     manager.stop()
+    video_dl_logger.setLevel(video_dl_level)
 
 
 @pytest.fixture
