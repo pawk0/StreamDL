@@ -7,6 +7,7 @@ from typing import Any
 
 from server.config import match_provider
 from server.diskspace import EstimateKind, replaces_estimate
+from server.streams import StreamType, stream_type_from_url
 from server.utils import format_bytes, get_header
 
 logger = logging.getLogger("video_dl.task")
@@ -122,6 +123,9 @@ class DownloadTask:
         # Fragment requests the running download has in flight, as measured from yt-dlp's
         # progress calls; None when it downloads no fragments (see ProgressTracker).
         self.active_fragments: int | None = None
+        # HLS, DASH or a direct file: guessed from the URL, then taken from the format(s)
+        # yt-dlp selects (see server/streams.py). None while unknown. Display only.
+        self.stream_type: StreamType | None = stream_type_from_url(url)
         self.error_message: str | None = None
         self.filepath: str | None = None
         self.filename: str | None = None
@@ -211,6 +215,7 @@ class DownloadTask:
             "total_str": format_bytes(self.total_bytes) if self.total_bytes > 0 else "Unknown",
             "eta": self.eta,
             "active_fragments": self.active_fragments,
+            "stream_type": self.stream_type,
             "error_message": self.error_message,
             "filename": self.filename,
             "filepath": self.filepath,

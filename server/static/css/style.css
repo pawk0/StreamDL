@@ -678,6 +678,19 @@ a.task-url-text:focus-visible {
   border: 1px solid var(--border-subtle);
 }
 
+.badge-stream {
+  padding: 4px 8px;
+  font-size: 0.68rem;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+}
+
+.badge-stream-hls, .badge-stream-dash {
+  color: #67e8f9;
+  border-color: rgba(6, 182, 212, 0.3);
+}
+
 .badge-provider {
   background: rgba(99, 102, 241, 0.12);
   color: #a5b4fc;

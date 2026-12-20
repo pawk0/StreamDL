@@ -159,6 +159,8 @@ class TaskResponse(BaseModel):
     eta: str
     # Fragment requests in flight, measured; None for downloads without fragments.
     active_fragments: int | None = None
+    # "hls", "dash" or "direct"; None while unknown.
+    stream_type: str | None = None
     error_message: str | None
     filename: str | None
     filepath: str | None

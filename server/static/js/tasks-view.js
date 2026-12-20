@@ -79,6 +79,19 @@ function fragmentsHtml(task) {
   return `<span class="task-fragments" title="Fragment requests in flight right now">🧩 ${label}</span>`;
 }
 
+// How a download is delivered (stream_type in server/streams.py); unknown types show no badge.
+const STREAM_TYPES = {
+  hls: { label: 'HLS', title: 'HLS stream: fragments, sped up by Parallel Fragments per Download' },
+  dash: { label: 'DASH', title: 'DASH stream: fragments, sped up by Parallel Fragments per Download' },
+  direct: { label: 'File', title: 'Direct file: one download, no fragments' },
+};
+
+function streamTypeHtml(task) {
+  if (!Object.hasOwn(STREAM_TYPES, task.stream_type)) return '';
+  const type = STREAM_TYPES[task.stream_type];
+  return `<span class="badge badge-stream badge-stream-${task.stream_type}" title="${type.title}">${type.label}</span>`;
+}
+
 // Which tasks each filter tab shows, and what its empty list says.
 const FILTERS = {
   all: {
@@ -456,6 +469,7 @@ export function createTasksView() {
           </div>
           <div class="task-badges">
             <span class="badge badge-provider" title="Streaming Provider / Host"><span>🌐 ${escapeHtml(task.provider || 'Direct')}</span>${mapBtnHtml}</span>
+            ${streamTypeHtml(task)}
             <span class="badge badge-quality">${escapeHtml((task.quality || '').toUpperCase())} • ${escapeHtml((task.format || '').toUpperCase())}</span>
             <span class="badge ${escapeHtml(statusBadgeClass)}">${escapeHtml(statusLabel)}</span>
           </div>
