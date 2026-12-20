@@ -151,6 +151,7 @@ def test_redact_url(url, expected):
     "ERROR [generic] master.m3u8?t=secret&s=secret: HTTP 403",
     "[debug] ffmpeg command line: ffmpeg -headers 'Cookie: secret' -i stream",
     "[debug] ffmpeg command line: ffmpeg -cookies 'session=secret; path=/;' -i stream",
+    "[debug] params: {'http_headers': {'X-Custom': 'secret'}, 'proxy': 'http://user:password@proxy'}",
 ])
 def test_redact_message(message):
     assert "secret" not in redact_message(message)

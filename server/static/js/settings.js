@@ -21,6 +21,8 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
   const settingFormat = document.getElementById('setting-format');
   const settingTlsMode = document.getElementById('setting-tls-mode');
   const settingMinFreeSpace = document.getElementById('setting-min-free-space');
+  // Disabled (and shown on) when VIDEO_DL_DEBUG keeps debug logging on for the whole run.
+  const settingDebugLogging = document.getElementById('setting-debug-logging');
 
   function copyBounds(source, target) {
     target.min = source.min;
@@ -103,6 +105,7 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
     settingFormat.value = settings.default_format;
     settingTlsMode.value = settings.tls_mode;
     settingMinFreeSpace.value = settings.min_free_space_mb;
+    if (!settingDebugLogging.disabled) settingDebugLogging.checked = settings.debug_logging;
     renderProviderRows(settings.providers);
     modalSettings.classList.add('open');
   });
@@ -166,6 +169,7 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
       default_format: settingFormat.value,
       tls_mode: settingTlsMode.value,
     };
+    if (!settingDebugLogging.disabled) updated.debug_logging = settingDebugLogging.checked;
     const reserve = clampedInt(settingMinFreeSpace);
     if (reserve !== null) updated.min_free_space_mb = reserve;
 

@@ -8,10 +8,35 @@ from collections.abc import Mapping
 
 logger = logging.getLogger("video_dl.http")
 
+# Every server logger is a child of this one, so its level switches debug output for all of them.
+_SERVER_LOGGER = "video_dl"
 
-def debug_enabled() -> bool:
-    """Whether VIDEO_DL_DEBUG asks for debug logging and verbose yt-dlp output."""
+
+def debug_forced() -> bool:
+    """Whether VIDEO_DL_DEBUG keeps debug logging on, whatever the debug_logging setting says."""
     return os.environ.get("VIDEO_DL_DEBUG", "").lower() in {"1", "true", "yes"}
+
+
+def apply_debug_logging(enabled: bool) -> None:
+    """Set the server's log level from the debug_logging setting, or VIDEO_DL_DEBUG when it is set.
+
+    Takes effect for the next log record; downloads already running keep the yt-dlp verbosity
+    they started with (see verbose_ytdlp).
+    """
+    server_logger = logging.getLogger(_SERVER_LOGGER)
+    level = logging.DEBUG if enabled or debug_forced() else logging.INFO
+    previous = server_logger.level
+    if previous == level:
+        return
+    server_logger.setLevel(level)
+    # Only a switch while the server runs is news; the first call just sets the startup level.
+    if previous != logging.NOTSET:
+        server_logger.info("Debug logging %s", "enabled" if level == logging.DEBUG else "disabled")
+
+
+def verbose_ytdlp() -> bool:
+    """Whether yt-dlp should produce verbose output: only when its debug records are logged."""
+    return logger.isEnabledFor(logging.DEBUG)
 
 
 def redact_url(url: str) -> str:
@@ -27,6 +52,9 @@ def redact_message(message: str) -> str:
     # External downloader command lines may serialize cookies and arbitrary headers.
     if re.search(r"(?:^|\s)-(?:headers|cookies)\b", message):
         return "External downloader command: <HTTP arguments redacted>"
+    # Verbose yt-dlp dumps its options, request headers included; the engine logs a redacted summary.
+    if message.startswith("[debug] params: "):
+        return "[debug] params: <redacted; see the task's effective headers>"
     # yt-dlp also includes query strings in bare extractor IDs, without a URL scheme.
     message = re.sub(r"https?://[^\s<>\"']+", lambda m: redact_url(m.group()), message)
     return re.sub(r"\?[^\s\]\)\"']+", "?<redacted>", message)

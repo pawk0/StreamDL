@@ -195,7 +195,7 @@ def test_dispatcher_applies_global_default_to_provider_without_limit(manager):
 
 @pytest.mark.parametrize(
     "patch",
-    [{"default_quality": "4k"}, {"default_format": "exe"}, {"max_concurrent": True}],
+    [{"default_quality": "4k"}, {"default_format": "exe"}, {"max_concurrent": True}, {"debug_logging": "yes"}],
 )
 def test_save_skips_invalid_direct_values(isolated_env, patch):
     before = dict(load_settings())
@@ -213,6 +213,7 @@ def test_save_keeps_current_values_for_invalid_patch(isolated_env):
         "tls_mode": "strict",
         "concurrent_fragment_downloads": 6,
         "min_free_space_mb": 2048,
+        "debug_logging": True,
     })
     after = save_settings({
         "max_concurrent": "many",
@@ -220,6 +221,7 @@ def test_save_keeps_current_values_for_invalid_patch(isolated_env):
         "tls_mode": "bogus",
         "concurrent_fragment_downloads": "fast",
         "min_free_space_mb": None,
+        "debug_logging": 1,
         "download_dir": 42,
         "providers": "example.com",
     })

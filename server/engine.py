@@ -28,11 +28,11 @@ from server.config import (
 from server.diagnostics import (
     YtdlpLogger,
     console_safe,
-    debug_enabled,
     redact_message,
     redact_url,
     strip_terminal_codes,
     summarize_headers,
+    verbose_ytdlp,
 )
 from server.diskspace import (
     SPACE_LEDGER,
@@ -202,7 +202,7 @@ def build_ydl_options(
         "retry_sleep_functions": {"http": retry_backoff, "fragment": retry_backoff},
     }
     ydl_opts["logger"] = YtdlpLogger(task.id)
-    ydl_opts["verbose"] = debug_enabled()
+    ydl_opts["verbose"] = verbose_ytdlp()
     # Keep UI progress hooks active while avoiding a console line for each update.
     ydl_opts["noprogress"] = True
 

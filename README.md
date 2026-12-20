@@ -93,15 +93,20 @@ We provide automated 1-click Windows batch scripts:
    **[http://localhost:7921](http://localhost:7921)** to view the Web UI dashboard.
 
 Console logging uses `INFO` by default. Download progress is shown only in the Web UI, never as
-per-update console lines, even in debug mode. To enable detailed yt-dlp diagnostics, set
-`VIDEO_DL_DEBUG=1` before starting the server (or run `run_server_debug.bat`):
+per-update console lines, even in debug mode. To get detailed server and yt-dlp diagnostics, turn on
+**Debug Logging** in the dashboard's Settings and save: it takes effect at once, without a restart,
+and stays on across restarts until you turn it off. Downloads already running keep their current
+level of yt-dlp detail; downloads started after the save follow the new setting.
+
+To force debug logging on for one run instead, set `VIDEO_DL_DEBUG=1` before starting the server
+(or run `run_server_debug.bat`). While it is set, the Settings toggle is shown on and cannot be changed:
 
 ```powershell
 $env:VIDEO_DL_DEBUG = "1"
 .\run_server.bat
 ```
 
-Set `$env:VIDEO_DL_DEBUG = "0"` and restart the server to return to normal output.
+Set `$env:VIDEO_DL_DEBUG = "0"` and restart the server to give control back to the Settings toggle.
 
 #### macOS and Linux
 
