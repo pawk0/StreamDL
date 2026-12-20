@@ -9,7 +9,7 @@ import pytest
 import uvicorn
 
 from server.app import StreamDLServer, create_app
-from server.config import MAX_CONCURRENT, MAX_FREE_SPACE_MB
+from server.config import MAX_CONCURRENT, MAX_FREE_SPACE_MB, VALID_QUALITIES, VALID_TLS_MODES
 from server.downloader import DownloadManager
 from server.events import QueuePublisher
 from server.models import SettingsPatch
@@ -504,6 +504,10 @@ def test_domain_error_docs_and_request_examples(client):
     assert "403" in schema["paths"]["/api/open-file/{task_id}"]["post"]["responses"]
     assert schema["components"]["schemas"]["DownloadRequest"]["examples"]
     assert schema["components"]["schemas"]["SettingsPatch"]["examples"]
+    # Responses reuse the Settings TypedDict, so its Literal choices reach the schema.
+    settings = schema["components"]["schemas"]["Settings"]["properties"]
+    assert settings["tls_mode"]["enum"] == list(VALID_TLS_MODES)
+    assert settings["default_quality"]["enum"] == list(VALID_QUALITIES)
 
 
 @pytest.mark.parametrize(
