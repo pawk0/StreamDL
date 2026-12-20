@@ -219,11 +219,12 @@ def test_gate_shares_one_cooldown_between_tasks(throttle, clock, caplog):
     with caplog.at_level(logging.WARNING, logger="video_dl"):
         first.after("https://example.net/a_converted55.ts", 429)
         second.after("https://example.net/b_converted109.ts", 429)
-    warnings = [r.getMessage() for r in caplog.records]
-    assert len(warnings) == 1
-    assert "task-1" in warnings[0]
-    assert "example.net" in warnings[0]
-    assert f"{int(COOLDOWN_BASE_SECONDS)}s (no Retry-After)" in warnings[0]
+    # One warning, from the 429 that started the cooldown.
+    expected = (
+        "Task task-1: example.net answered HTTP 429; pausing every request to it for "
+        f"{int(COOLDOWN_BASE_SECONDS)}s (no Retry-After)."
+    )
+    assert [r.getMessage() for r in caplog.records] == [expected]
 
     # The second task's next request waits for the cooldown the first one's 429 started.
     second.before("https://example.net/b_converted109.ts")
