@@ -42,7 +42,7 @@ MOCK_CHROME_JS = """
                 } else if (message.action === "SEND_DOWNLOAD") {
                     window.__sentDownloads.push(message.payload);
                     window.__sentTabIds.push(message.tabId);
-                    cb({ success: true, task: { title: "Video", status: "queued" } });
+                    cb(config.sendResponse || { success: true, task: { title: "Video", status: "queued" } });
                 } else if (message.action === "CLEAR_TAB_STREAMS") {
                     window.__clearedTabs.push(message.tabId);
                     cb({ success: true });
@@ -56,7 +56,7 @@ MOCK_CHROME_JS = """
             }
         },
         tabs: {
-            query: (q, cb) => cb([{ id: 1, title: "Video Page", url: "https://site.example.com/watch" }]),
+            query: (q, cb) => cb([{ id: 1, title: config.tabTitle || "Video Page", url: "https://site.example.com/watch" }]),
             create: () => {}
         }
     };
@@ -65,16 +65,21 @@ MOCK_CHROME_JS = """
 
 
 @pytest.fixture(scope="module")
-def browser():
+def playwright():
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        yield browser
-        browser.close()
+        yield p
 
 
-def open_popup(browser, providers, settings=None, streams=STREAMS):
+@pytest.fixture(scope="module")
+def browser(playwright):
+    browser = playwright.chromium.launch(headless=True)
+    yield browser
+    browser.close()
+
+
+def open_popup(browser, providers, settings=None, streams=STREAMS, **config_overrides):
     page = browser.new_page()
-    config = {"streams": streams, "serverUrl": SERVER_URL, "providers": providers}
+    config = {"streams": streams, "serverUrl": SERVER_URL, "providers": providers, **config_overrides}
     page.add_init_script(MOCK_CHROME_JS % json.dumps(config))
     page.route(f"{SERVER_URL}/api/status", lambda route: route.fulfill(json={"active_count": 0}))
     page.route(
@@ -161,24 +166,80 @@ def test_page_download_leaves_header_filling_to_background(browser):
         page.close()
 
 
-def test_queued_banner_shows_without_scrolling(browser):
-    page = open_popup(browser, [])
+@pytest.fixture(scope="module", params=["chromium", "firefox"])
+def any_browser(request, playwright):
+    engine = getattr(playwright, request.param)
+    if not Path(engine.executable_path).exists():
+        pytest.skip(f"Playwright's {request.param} is not installed: run `uv run playwright install {request.param}`")
+    browser = engine.launch(headless=True)
+    yield browser
+    browser.close()
+
+
+LONG_URL = "https://cdn.example.com/hls/" + "segment-path/" * 20 + "master.m3u8?" + "q" * 600
+LONG_STREAMS = [
+    {**STREAMS[0], "url": LONG_URL},
+    {**STREAMS[1], "url": "https://cdn.example.com/" + "a" * 600 + ".mp4"},
+]
+LONG_TITLE = "An Extremely Long Video Title That Goes On And On " * 6
+POPUP_MAX_HEIGHT = 600  # Chrome and Firefox cap popups here; content past it has to be scrolled to.
+
+
+def banner_box(page):
+    box = page.locator("#message-banner").bounding_box()
+    assert box is not None
+    assert box["y"] >= 0
+    assert box["y"] + box["height"] <= POPUP_MAX_HEIGHT
+    return box
+
+
+@pytest.mark.parametrize("title", ["Video", LONG_TITLE], ids=["short-title", "long-title"])
+def test_queued_banner_shows_without_scrolling(any_browser, title):
+    page = open_popup(
+        any_browser,
+        [],
+        streams=LONG_STREAMS,
+        tabTitle=title,
+        sendResponse={"success": True, "task": {"title": title, "status": "queued"}},
+    )
     try:
-        # Chrome caps a popup at 600px tall; any content past that has to be scrolled to.
-        page.set_viewport_size({"width": 430, "height": 600})
-        height_before = page.evaluate("document.documentElement.scrollHeight")
+        page.set_viewport_size({"width": 430, "height": POPUP_MAX_HEIGHT})
+        size_before = page.evaluate("[document.documentElement.scrollWidth, document.documentElement.scrollHeight]")
 
         page.click("#btn-download-stream")
         page.wait_for_function("window.__sentDownloads.length === 1")
 
         banner = page.locator("#message-banner")
-        assert banner.text_content() == "Queued: Video (queued)"
-        box = banner.bounding_box()
-        assert box is not None
-        assert box["y"] >= 0
-        assert box["y"] + box["height"] <= 600
+        assert banner.text_content() == f"Queued: {title} (queued)"
+        assert banner.get_attribute("title") == f"Queued: {title} (queued)"
         # Showing the banner must not grow the popup into scrolling.
-        assert page.evaluate("document.documentElement.scrollHeight") == height_before
+        assert page.evaluate("[document.documentElement.scrollWidth, document.documentElement.scrollHeight]") == size_before
+        # A long title is cut to one line, so the banner keeps clear of the download button.
+        box = banner_box(page)
+        button = page.locator("#btn-download-stream").bounding_box()
+        assert button is not None
+        assert box["y"] >= button["y"] + button["height"]
+
+        banner.click()
+        assert banner.is_hidden()
+    finally:
+        page.close()
+
+
+def test_long_error_banner_wraps_to_three_lines(any_browser):
+    error = "yt-dlp failed: HTTP Error 403: Forbidden for " + LONG_URL
+    page = open_popup(any_browser, [], streams=LONG_STREAMS, sendResponse={"success": False, "error": error})
+    try:
+        page.set_viewport_size({"width": 430, "height": POPUP_MAX_HEIGHT})
+        page.click("#btn-download-stream")
+        page.wait_for_function("window.__sentDownloads.length === 1")
+
+        assert page.get_attribute("#message-banner", "title") == error
+        line_height = page.evaluate("parseFloat(getComputedStyle(document.querySelector('.banner-text')).lineHeight)")
+        text_height = page.evaluate("document.querySelector('.banner-text').getBoundingClientRect().height")
+        assert text_height <= 3 * line_height + 1
+        banner_box(page)
+        assert page.evaluate("document.documentElement.scrollWidth") == 430
     finally:
         page.close()
 

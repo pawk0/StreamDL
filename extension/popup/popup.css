@@ -394,7 +394,29 @@ input[type="text"]:focus, select:focus {
   font-weight: 600;
   text-align: center;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
   animation: fadeIn 0.2s ease;
+}
+
+.banner-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* "Queued: <title> (status)" on one line: only the title shrinks. */
+.banner-line {
+  display: flex;
+  justify-content: center;
+  white-space: pre;
+}
+
+.banner-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Tints over an opaque base, so the content underneath doesn't show through. */
