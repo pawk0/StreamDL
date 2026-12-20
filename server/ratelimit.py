@@ -1,0 +1,197 @@
+"""Request pacing and HTTP 429 cooldowns, shared by every download that requests a host.
+
+Hosts that rate-limit by IP address (anti-bot services such as DDoS-Guard) count the requests
+of every download from this machine together. Each download backing off on its own keeps the
+block alive: its retries land while the others are still being refused. So the state here is
+kept per host and shared by all workers and size probes. A 429 starts one cooldown for the
+host; every request to it then waits until the cooldown ends.
+
+The module knows nothing about providers: callers pass the delay their settings ask for.
+"""
+
+import email.utils
+import logging
+import math
+import threading
+import time
+import urllib.parse
+from collections.abc import Callable
+from dataclasses import dataclass
+
+logger = logging.getLogger("video_dl.ratelimit")
+
+# Key in a YoutubeDL's params under which its RequestGate is stored (see server/patches.py).
+REQUEST_GATE_PARAM = "streamdl_request_gate"
+
+# Cooldown after a 429 without Retry-After: doubled for each 429 in a row, up to the maximum.
+# Anti-bot blocks commonly last minutes, and requests sent during one can extend it.
+COOLDOWN_BASE_SECONDS = 60.0
+MAX_COOLDOWN_SECONDS = 600.0
+# How often a waiting request checks whether its task was cancelled or paused.
+WAIT_POLL_SECONDS = 0.5
+
+HTTP_TOO_MANY_REQUESTS = 429
+
+
+def parse_retry_after(value: str | None, now: float | None = None) -> float | None:
+    """Seconds a Retry-After header asks to wait (delta-seconds or an HTTP date), or None."""
+    if not value:
+        return None
+    value = value.strip()
+    if value.isdigit():
+        return float(value)
+    try:
+        when = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if when.tzinfo is None:
+        return None
+    return max(when.timestamp() - (time.time() if now is None else now), 0.0)
+
+
+def request_host(url: str) -> str | None:
+    """The host (and port, when given) a request goes to, lowercased; None when there is none."""
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return None
+    if not host:
+        return None
+    return f"{host}:{port}" if port else host
+
+
+@dataclass
+class _HostState:
+    # Monotonic time the next paced request may start.
+    next_request: float = 0.0
+    cooldown_until: float = 0.0
+    # 429s in a row, each one after the previous cooldown ended; reset by any other response.
+    strikes: int = 0
+
+
+class HostThrottle:
+    """Per-host pacing and cooldowns. Thread-safe; nothing sleeps while holding the lock."""
+
+    def __init__(
+        self,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self._clock = clock
+        self._sleep = sleep
+        self._lock = threading.Lock()
+        self._hosts: dict[str, _HostState] = {}
+
+    def _state(self, host: str) -> _HostState:
+        return self._hosts.setdefault(host, _HostState())
+
+    def wait_turn(
+        self,
+        host: str,
+        delay: float,
+        check: Callable[[], None],
+        on_cooldown: Callable[[float | None], None] | None = None,
+    ) -> None:
+        """Block until a request to `host` may start, then claim the slot.
+
+        Waits out the host's cooldown, then until `delay` seconds have passed since the last
+        paced request to it. `check` runs before every sleep and stops the wait by raising.
+        `on_cooldown` is told the seconds left while a cooldown holds the request, and None
+        once it may go ahead.
+        """
+        held = False
+        while True:
+            check()
+            with self._lock:
+                state = self._state(host)
+                now = self._clock()
+                cooling = now < state.cooldown_until
+                if cooling:
+                    remaining = state.cooldown_until - now
+                elif delay > 0 and now < state.next_request:
+                    remaining = state.next_request - now
+                else:
+                    if delay > 0:
+                        state.next_request = now + delay
+                    break
+            if cooling and on_cooldown is not None:
+                held = True
+                on_cooldown(remaining)
+            self._sleep(min(remaining, WAIT_POLL_SECONDS))
+        if held and on_cooldown is not None:
+            on_cooldown(None)
+
+    def rate_limited(self, host: str, retry_after: float | None) -> float | None:
+        """Record a 429 from `host`; the length of the cooldown it starts, or None if one runs.
+
+        A 429 that arrives during a cooldown was sent before it began (another download's
+        request, or one sent at the same moment), so it neither restarts nor lengthens it.
+        """
+        with self._lock:
+            state = self._state(host)
+            now = self._clock()
+            if now < state.cooldown_until:
+                return None
+            state.strikes += 1
+            doubling = COOLDOWN_BASE_SECONDS * 2 ** min(state.strikes - 1, 16)
+            wait = max(0.0, min(doubling if retry_after is None else retry_after, MAX_COOLDOWN_SECONDS))
+            state.cooldown_until = now + wait
+            return wait
+
+    def succeeded(self, host: str) -> None:
+        """Record a response other than 429: the next 429 starts over at the base cooldown."""
+        with self._lock:
+            self._state(host).strikes = 0
+
+    def cooldown_remaining(self, host: str) -> float:
+        """Seconds until requests to `host` may resume; 0 when it is not cooling down."""
+        with self._lock:
+            state = self._hosts.get(host)
+            return max(state.cooldown_until - self._clock(), 0.0) if state else 0.0
+
+
+HOST_THROTTLE = HostThrottle()
+
+
+class RequestGate:
+    """One task's requests through the shared throttle; stored in its yt-dlp params.
+
+    `check` raises to stop a wait (a cancelled or paused task); `on_cooldown` shows the wait.
+    """
+
+    def __init__(
+        self,
+        label: str,
+        delay: float,
+        check: Callable[[], None],
+        on_cooldown: Callable[[float | None], None] | None = None,
+        throttle: HostThrottle | None = None,
+    ) -> None:
+        self.label = label
+        self.delay = max(delay, 0.0)
+        self.check = check
+        self.on_cooldown = on_cooldown
+        self.throttle = throttle or HOST_THROTTLE
+
+    def before(self, url: str) -> None:
+        """Wait until a request to `url` may be sent."""
+        host = request_host(url)
+        if host is not None:
+            self.throttle.wait_turn(host, self.delay, self.check, self.on_cooldown)
+
+    def after(self, url: str, status: int, retry_after: str | None = None) -> None:
+        """Record the HTTP status `url` answered with."""
+        host = request_host(url)
+        if host is None:
+            return
+        if status != HTTP_TOO_MANY_REQUESTS:
+            self.throttle.succeeded(host)
+            return
+        wait = self.throttle.rate_limited(host, parse_retry_after(retry_after))
+        if wait is not None:
+            logger.warning(
+                "Task %s: %s answered HTTP 429; pausing every request to it for %ds%s.",
+                self.label, host, math.ceil(wait), "" if retry_after else " (no Retry-After)",
+            )

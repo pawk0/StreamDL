@@ -263,6 +263,7 @@ def test_queue_endpoint_returns_providers_and_rematches(client, manager):
         "patterns": ["*r66nv9ed.com*"],
         "max_concurrent": 2,
         "max_fragments": None,
+        "request_delay_ms": None,
     })
     res_post = client.post(
         "/api/settings",

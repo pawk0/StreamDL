@@ -35,6 +35,7 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
     const defaultLimit = settingProviderConcurrency.value;
     const fragments = Number.isInteger(p.max_fragments) ? p.max_fragments : '';
     const defaultFragments = settingFragmentConcurrency.value;
+    const delay = Number.isInteger(p.request_delay_ms) ? p.request_delay_ms : '';
     card.innerHTML = `
       <div class="provider-card-header">
         <div class="provider-field flex-grow">
@@ -51,6 +52,11 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
           <input type="number" class="provider-fragments-input" value="${fragments}"
             placeholder="${escapeHtml(defaultFragments)}" title="Parallel fragments per download. Leave blank to use the global setting.">
         </div>
+        <div class="provider-field limit-field">
+          <span class="provider-field-label">Delay (ms)</span>
+          <input type="number" class="provider-delay-input" value="${delay}" step="50" placeholder="0"
+            title="Least time between requests to one host, shared by all of this provider's downloads. Raise it for hosts that answer HTTP 429 (Too Many Requests). Leave blank for no delay.">
+        </div>
         <div class="provider-field action-field">
           <span class="provider-field-label">&nbsp;</span>
           <button type="button" class="btn-remove-provider" title="Delete Provider" aria-label="Delete Provider">
@@ -66,6 +72,9 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
     // A provider's limits share the bounds of the global sliders they override.
     copyBounds(settingProviderConcurrency, card.querySelector('.provider-limit-input'));
     copyBounds(settingFragmentConcurrency, card.querySelector('.provider-fragments-input'));
+    const delayInput = card.querySelector('.provider-delay-input');
+    delayInput.min = providersList.dataset.delayMin;
+    delayInput.max = providersList.dataset.delayMax;
     card.querySelector('.btn-remove-provider').onclick = () => card.remove();
     return card;
   }
@@ -151,7 +160,8 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
           name: name,
           patterns: patterns,
           max_concurrent: clampedInt(card.querySelector('.provider-limit-input')),
-          max_fragments: clampedInt(card.querySelector('.provider-fragments-input'))
+          max_fragments: clampedInt(card.querySelector('.provider-fragments-input')),
+          request_delay_ms: clampedInt(card.querySelector('.provider-delay-input'))
         });
       }
     });

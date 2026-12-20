@@ -38,6 +38,8 @@ class ProviderConfig(TypedDict):
     max_concurrent: int | None
     # Parallel fragment requests; None inherits concurrent_fragment_downloads.
     max_fragments: int | None
+    # Least time between requests to one host, in milliseconds; None sends them unpaced.
+    request_delay_ms: int | None
 
 
 class ProviderMatch(NamedTuple):
@@ -134,6 +136,7 @@ DEFAULT_PROVIDERS: list[ProviderConfig] = [
         "patterns": [f"*{d}*" for d in DOODSTREAM_DOMAINS],
         "max_concurrent": 1,
         "max_fragments": None,
+        "request_delay_ms": None,
     }
 ]
 
@@ -222,6 +225,19 @@ def clamp_provider_fragments(value: object) -> int | None:
     return clamp_concurrent_fragments(value)
 
 
+# Least time between a provider's requests to one host (see server/ratelimit.py). Hosts that
+# rate-limit per IP address count the requests of every download from it together.
+MIN_REQUEST_DELAY_MS = 0
+MAX_REQUEST_DELAY_MS = 10_000
+
+
+def clamp_request_delay_ms(value: object) -> int | None:
+    """Coerce a provider's optional `request_delay_ms`; None (or 0) sends requests unpaced."""
+    if _coerce_int(value) is None:
+        return None
+    return _clamp_int(value, MIN_REQUEST_DELAY_MS, MAX_REQUEST_DELAY_MS, MIN_REQUEST_DELAY_MS) or None
+
+
 def _provider_patterns(raw: object) -> list[str]:
     """Provider patterns as a list of non-blank strings; a string is split on commas."""
     if isinstance(raw, str):
@@ -252,6 +268,7 @@ def _normalize_provider(raw: object) -> ProviderConfig | None:
         "patterns": _provider_patterns(raw.get("patterns")),
         "max_concurrent": clamp_provider_concurrency(raw.get("max_concurrent")),
         "max_fragments": clamp_provider_fragments(raw.get("max_fragments")),
+        "request_delay_ms": clamp_request_delay_ms(raw.get("request_delay_ms")),
     }
 
 
@@ -290,6 +307,13 @@ def resolve_fragment_limit(settings: Mapping[str, Any], provider_id: str | None)
         if override is not None:
             return override
     return clamp_concurrent_fragments(settings.get("concurrent_fragment_downloads"))
+
+
+def resolve_request_delay(settings: Mapping[str, Any], provider_id: str | None) -> float:
+    """Seconds between a provider's requests to one host; 0 for unconfigured hosts and no delay."""
+    provider = _provider_by_id(settings, provider_id)
+    delay_ms = clamp_request_delay_ms(provider.get("request_delay_ms")) if provider is not None else None
+    return (delay_ms or 0) / 1000
 
 
 DEFAULT_SETTINGS: Settings = {

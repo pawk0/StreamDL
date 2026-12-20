@@ -1,0 +1,356 @@
+import email.utils
+import logging
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import pairwise
+from typing import override
+
+import pytest
+
+from server import ratelimit
+from server.config import (
+    MAX_REQUEST_DELAY_MS,
+    clamp_request_delay_ms,
+    resolve_request_delay,
+    save_settings,
+)
+from server.engine import execute_download
+from server.ratelimit import (
+    COOLDOWN_BASE_SECONDS,
+    MAX_COOLDOWN_SECONDS,
+    HostThrottle,
+    RequestGate,
+    parse_retry_after,
+    request_host,
+)
+from server.task import DownloadTask
+
+
+class FakeClock:
+    """A monotonic clock that only moves when the throttle sleeps or the test advances it."""
+
+    def __init__(self) -> None:
+        self.now = 1_000.0
+        self.sleeps: list[float] = []
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+@pytest.fixture
+def clock():
+    return FakeClock()
+
+
+@pytest.fixture
+def throttle(clock):
+    return HostThrottle(clock=clock, sleep=clock.sleep)
+
+
+def _no_check() -> None:
+    pass
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("120", 120.0),
+        (" 5 ", 5.0),
+        ("0", 0.0),
+        (email.utils.formatdate(1_030, usegmt=True), 30.0),
+        (email.utils.formatdate(900, usegmt=True), 0.0),
+        ("", None),
+        (None, None),
+        ("-5", None),
+        ("soon", None),
+    ],
+)
+def test_parse_retry_after(value, expected):
+    assert parse_retry_after(value, now=1_000) == expected
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://Example.NET/videos/a_converted326.ts?t=1", "example.net"),
+        ("http://127.0.0.1:8080/index.m3u8", "127.0.0.1:8080"),
+        ("https://user:pw@cdn.example.com/seg.ts", "cdn.example.com"),
+        ("not a url", None),
+        ("https://[invalid", None),
+    ],
+)
+def test_request_host(url, expected):
+    assert request_host(url) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, None),
+        (0, None),
+        (-50, None),
+        (250, 250),
+        ("400", 400),
+        (MAX_REQUEST_DELAY_MS + 1, MAX_REQUEST_DELAY_MS),
+        (True, None),
+        ("slow", None),
+    ],
+)
+def test_clamp_request_delay_ms(value, expected):
+    assert clamp_request_delay_ms(value) == expected
+
+
+@pytest.mark.parametrize(
+    ("provider_id", "expected"),
+    [("paced", 0.25), ("unpaced", 0.0), ("unknown-host", 0.0), (None, 0.0)],
+)
+def test_resolve_request_delay(provider_id, expected):
+    settings = {"providers": [
+        {"id": "paced", "patterns": ["*paced*"], "request_delay_ms": 250},
+        {"id": "unpaced", "patterns": ["*unpaced*"], "request_delay_ms": None},
+    ]}
+    assert resolve_request_delay(settings, provider_id) == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "status"),
+    [(None, 200), (0, 200), (500, 200), (MAX_REQUEST_DELAY_MS, 200), (-1, 422), (MAX_REQUEST_DELAY_MS + 1, 422)],
+)
+def test_settings_api_validates_provider_request_delay(client, value, status):
+    body = {"providers": [{"name": "Example", "patterns": ["*example.com*"], "request_delay_ms": value}]}
+    response = client.post("/api/settings", json=body)
+    assert response.status_code == status
+    if status == 200:
+        # 0 is stored as "no delay", the same as leaving the field blank.
+        expected = value or None
+        assert response.json()["settings"]["providers"][0]["request_delay_ms"] == expected
+        assert client.get("/api/settings").json()["settings"]["providers"][0]["request_delay_ms"] == expected
+
+
+def test_cooldown_grows_while_host_keeps_refusing(throttle, clock):
+    host = "example.net"
+    assert throttle.rate_limited(host, None) == COOLDOWN_BASE_SECONDS
+    # Requests that were already on their way (another download's) do not extend it.
+    clock.now += 10
+    assert throttle.rate_limited(host, None) is None
+    assert throttle.cooldown_remaining(host) == COOLDOWN_BASE_SECONDS - 10
+
+    clock.now += COOLDOWN_BASE_SECONDS
+    assert throttle.rate_limited(host, None) == 2 * COOLDOWN_BASE_SECONDS
+    clock.now += 2 * COOLDOWN_BASE_SECONDS
+    for _ in range(10):
+        wait = throttle.rate_limited(host, None)
+        clock.now += wait
+    assert wait == MAX_COOLDOWN_SECONDS
+
+    # Any other response from the host starts the next cooldown over at the base length.
+    throttle.succeeded(host)
+    assert throttle.rate_limited(host, None) == COOLDOWN_BASE_SECONDS
+    assert throttle.cooldown_remaining("other.example") == 0
+
+
+@pytest.mark.parametrize(
+    ("retry_after", "expected"),
+    [(5.0, 5.0), (0.0, 0.0), (MAX_COOLDOWN_SECONDS * 4, MAX_COOLDOWN_SECONDS)],
+)
+def test_cooldown_follows_retry_after(throttle, retry_after, expected):
+    assert throttle.rate_limited("example.net", retry_after) == expected
+
+
+def test_requests_wait_out_cooldown_and_report_it(throttle, clock):
+    throttle.rate_limited("example.net", 2.0)
+    shown = []
+    throttle.wait_turn("example.net", 0.0, _no_check, shown.append)
+    assert sum(clock.sleeps) == pytest.approx(2.0)
+    assert shown[0] == pytest.approx(2.0)
+    assert shown[-1] is None
+    assert all(isinstance(s, float) for s in shown[:-1])
+
+    # Other hosts are not held, and a request with no cooldown reports nothing.
+    clock.sleeps.clear()
+    throttle.rate_limited("cooling.example", 60.0)
+    shown.clear()
+    throttle.wait_turn("example.net", 0.0, _no_check, shown.append)
+    assert clock.sleeps == []
+    assert shown == []
+
+
+def test_requests_are_spaced_by_delay(throttle, clock):
+    starts = []
+    for _ in range(4):
+        throttle.wait_turn("example.net", 0.25, _no_check)
+        starts.append(clock.now)
+    assert [round(b - a, 6) for a, b in pairwise(starts)] == [0.25, 0.25, 0.25]
+
+    # Without a delay, and for another host, requests go at once.
+    clock.sleeps.clear()
+    throttle.wait_turn("example.net", 0.0, _no_check)
+    throttle.wait_turn("other.example", 0.25, _no_check)
+    assert clock.sleeps == []
+
+
+def test_wait_stops_when_check_raises(throttle, clock):
+    throttle.rate_limited("example.net", 600.0)
+    calls = []
+
+    def check() -> None:
+        calls.append(clock.now)
+        if len(calls) > 2:
+            raise RuntimeError("cancelled")
+
+    with pytest.raises(RuntimeError, match="cancelled"):
+        throttle.wait_turn("example.net", 0.0, check)
+    # It polls instead of sleeping through the whole cooldown.
+    assert max(clock.sleeps) <= ratelimit.WAIT_POLL_SECONDS
+    assert clock.now - 1_000.0 < 600.0
+
+
+def test_gate_shares_one_cooldown_between_tasks(throttle, clock, caplog):
+    first = RequestGate("task-1", 0.0, _no_check, throttle=throttle)
+    second = RequestGate("task-2", 0.0, _no_check, throttle=throttle)
+    with caplog.at_level(logging.WARNING, logger="video_dl"):
+        first.after("https://example.net/a_converted55.ts", 429)
+        second.after("https://example.net/b_converted109.ts", 429)
+    warnings = [r.getMessage() for r in caplog.records]
+    assert len(warnings) == 1
+    assert "task-1" in warnings[0]
+    assert "example.net" in warnings[0]
+    assert f"{int(COOLDOWN_BASE_SECONDS)}s (no Retry-After)" in warnings[0]
+
+    # The second task's next request waits for the cooldown the first one's 429 started.
+    second.before("https://example.net/b_converted109.ts")
+    assert sum(clock.sleeps) == pytest.approx(COOLDOWN_BASE_SECONDS)
+
+    # A success resets the strikes, so the next 429 gets the base cooldown again.
+    first.after("https://example.net/a_converted56.ts", 200)
+    first.after("https://example.net/a_converted57.ts", 429, "7")
+    assert throttle.cooldown_remaining("example.net") == pytest.approx(7.0)
+
+
+def _serve_hls(segments, limited):
+    """Serve a VOD playlist whose segment `limited` answers 429 (with these headers) once.
+
+    Returns the server and the list of (time, path, status) for each request it answered.
+    """
+    manifest = (
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n"
+        + "".join(f"#EXTINF:1,\n{index}.ts\n" for index in range(len(segments)))
+        + "#EXT-X-ENDLIST\n"
+    ).encode()
+    log = []
+    refused = threading.Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.endswith(".m3u8"):
+                status, body = 200, manifest
+            else:
+                index = int(self.path.strip("/").removesuffix(".ts"))
+                # limited = (segment index, extra 429 headers, refuse every time instead of once)
+                if limited is not None and index == limited[0] and (limited[2] or not refused.is_set()):
+                    status, body = 429, b"<html>challenge</html>"
+                    refused.set()
+                else:
+                    status, body = 200, segments[index]
+            log.append((time.monotonic(), self.path, status))
+            self.send_response(status)
+            if status == 429:
+                self.send_header("Server", "ddos-guard")
+                self.send_header("Content-Type", "text/html")
+                for name, value in limited[1].items():
+                    self.send_header(name, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        @override
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    return server, log
+
+
+def _segment_requests(log, path):
+    return [(at, status) for at, p, status in log if p == path]
+
+
+def test_hls_download_waits_out_rate_limit(isolated_env, caplog):
+    segments = [bytes([index]) * 188 * 10 for index in range(5)]
+    directory = isolated_env["download_dir"]
+    # Longer than yt-dlp's own first retry sleep (1 s), so the wait shows the cooldown held it.
+    server, log = _serve_hls(segments, limited=(2, {"Retry-After": "3"}, False))
+    try:
+        task = DownloadTask("rate-hls", f"http://127.0.0.1:{server.server_port}/index.m3u8", title="Limited HLS")
+        with caplog.at_level(logging.WARNING, logger="video_dl"):
+            execute_download(task, str(directory), resolver=lambda *_: None)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert task.status == "completed", task.error_message
+    assert (directory / "Limited HLS.mp4").read_bytes() == b"".join(segments)
+    (refused_at, first), (retried_at, second) = _segment_requests(log, "/2.ts")
+    assert (first, second) == (429, 200)
+    assert retried_at - refused_at >= 3.0
+    assert "pausing every request to it for 3s" in caplog.text
+    # The cooldown display was cleared once requests resumed.
+    assert task.speed != "Rate limited"
+
+
+def test_cancel_ends_cooldown_wait(isolated_env):
+    segments = [bytes([index]) * 188 * 10 for index in range(3)]
+    server, log = _serve_hls(segments, limited=(1, {"Retry-After": "600"}, True))
+    task = DownloadTask("rate-cancel", f"http://127.0.0.1:{server.server_port}/index.m3u8", title="Held HLS")
+    shown = []
+
+    def cancel_once_held() -> None:
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and task.speed != "Rate limited":
+            time.sleep(0.02)
+        shown.append((task.speed, task.eta))
+        task.cancel_requested = True
+
+    canceller = threading.Thread(target=cancel_once_held)
+    canceller.start()
+    try:
+        started = time.monotonic()
+        execute_download(task, str(isolated_env["download_dir"]), resolver=lambda *_: None)
+        elapsed = time.monotonic() - started
+    finally:
+        canceller.join(timeout=20)
+        server.shutdown()
+        server.server_close()
+
+    assert task.status == "cancelled"
+    assert shown[0][0] == "Rate limited"
+    assert shown[0][1].count(":") >= 1
+    assert elapsed < 30
+    # Only the one refused request reached the host while it was blocking.
+    assert _segment_requests(log, "/1.ts") == [(_segment_requests(log, "/1.ts")[0][0], 429)]
+
+
+def test_provider_request_delay_spaces_segment_requests(isolated_env):
+    segments = [bytes([index]) * 188 * 10 for index in range(6)]
+    save_settings({"providers": [{"name": "Loopback", "patterns": ["127.0.0.1"], "request_delay_ms": 200}]})
+    server, log = _serve_hls(segments, limited=None)
+    try:
+        task = DownloadTask("paced-hls", f"http://127.0.0.1:{server.server_port}/index.m3u8", title="Paced HLS")
+        execute_download(task, str(isolated_env["download_dir"]), resolver=lambda *_: None)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert task.provider_id == "loopback"
+    assert task.status == "completed", task.error_message
+    starts = [at for at, _, _ in log]
+    # Every request to the host is paced, the playlist lookups included.
+    assert len(starts) >= len(segments) + 1
+    gaps = [b - a for a, b in pairwise(starts)]
+    assert min(gaps) >= 0.18

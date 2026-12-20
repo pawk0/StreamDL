@@ -23,6 +23,7 @@ from server.config import (
     load_settings,
     min_free_space_bytes,
     resolve_fragment_limit,
+    resolve_request_delay,
     tls_fallback_provider,
 )
 from server.diagnostics import (
@@ -45,6 +46,7 @@ from server.diskspace import (
 )
 from server.patches import apply_ytdlp_patches
 from server.providers import resolve_url
+from server.ratelimit import REQUEST_GATE_PARAM, RequestGate
 from server.resolvers import UrlResolver
 from server.streams import stream_type_from_info
 from server.task import DownloadTask, WorkerStatus, apply_worker_status
@@ -724,6 +726,9 @@ class _DownloadJob:
                         task.offer_estimate(found.download, found.kind)
                 task.size_checked = True
                 self._claim_planned_name(ydl, info)
+        except (DownloadCancelledError, DownloadPausedError):
+            # A cancel or pause while a request waited for a host's cooldown.
+            raise
         except Exception as extract_err:  # noqa: BLE001 - non-fatal pre-extraction failure should not abort download
             logger.warning("Task %s metadata pre-extraction failed; retrying download: %s", task.id, redact_message(str(extract_err)))
 
@@ -802,9 +807,14 @@ def _task_ydl_options(
     headers: dict[str, str],
     progress_hook: Callable[[dict[str, Any]], None],
     postprocessor_hook: Callable[[dict[str, Any]], None],
+    on_cooldown: Callable[[float | None], None] | None = None,
 ) -> dict[str, Any]:
-    """The yt-dlp options a task runs with under the current settings."""
-    return build_ydl_options(
+    """The yt-dlp options a task runs with under the current settings.
+
+    Its requests pass a RequestGate that paces them by the provider's request delay and
+    holds them while a host cools down after a 429; a cancel or pause ends the wait.
+    """
+    opts = build_ydl_options(
         task=task,
         download_dir=download_dir,
         progress_hook=progress_hook,
@@ -813,6 +823,23 @@ def _task_ydl_options(
         tls_mode=settings["tls_mode"],
         concurrent_fragments=resolve_fragment_limit(settings, task.provider_id),
     )
+    opts[REQUEST_GATE_PARAM] = RequestGate(
+        task.id,
+        resolve_request_delay(settings, task.provider_id),
+        check=lambda: raise_if_interrupted(task),
+        on_cooldown=on_cooldown,
+    )
+    return opts
+
+
+def _show_cooldown(task: DownloadTask, remaining: float | None) -> None:
+    """Show a running task held by a host's 429 cooldown, and clear it once requests resume."""
+    if remaining is None:
+        task.reset_transfer_stats()
+        return
+    task.speed = "Rate limited"
+    task.speed_raw = 0
+    task.eta = format_eta(remaining)
 
 
 def _ignore_hook(_d: Mapping[str, Any]) -> None:
@@ -972,6 +999,7 @@ def execute_download(
     )
     ydl_opts = _task_ydl_options(
         task, settings, download_dir, download_headers, tracker.on_progress, tracker.on_postprocess,
+        on_cooldown=lambda remaining: _show_cooldown(task, remaining),
     )
     job = _DownloadJob(task, download_dir, download_url, download_headers, settings, claim_name, tracker)
 

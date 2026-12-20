@@ -12,6 +12,7 @@ from yt_dlp.networking.common import Request, RequestHandler, Response
 from yt_dlp.networking.exceptions import HTTPError
 
 from server.diagnostics import redact_url, summarize_cookies, summarize_headers
+from server.ratelimit import REQUEST_GATE_PARAM, RequestGate
 
 logger = logging.getLogger("video_dl.patches")
 
@@ -36,8 +37,14 @@ def apply_ytdlp_patches() -> None:
        Treat an empty Accept-Language override as omission after all yt-dlp defaults
        are merged, and report redacted manifest requests and HTTP failures, with the names
        and remaining lifetimes (never the values) of the cookies each request sends.
+
+    3. Request gate:
+       Every request a YoutubeDL sends (extraction, manifests, fragments, files) first
+       passes the RequestGate in its params, which paces requests to a host and holds them
+       while the host cools down after an HTTP 429 (see server/ratelimit.py).
     """
     _patch_http_headers()
+    _patch_request_gate()
     orig_determine_ext: Any = getattr(yt_dlp.utils, "_orig_determine_ext", None)
     if orig_determine_ext is None:
         orig_determine_ext = yt_dlp.utils.determine_ext
@@ -102,6 +109,40 @@ def apply_ytdlp_patches() -> None:
                 mod.determine_ext = smart_determine_ext  # pyrefly: ignore [missing-attribute] - dynamically patching already-loaded modules
             except (AttributeError, TypeError) as mod_err:
                 logger.debug("Could not patch determine_ext on module %s: %s", getattr(mod, "__name__", mod), mod_err)
+
+
+def _request_url(req: object) -> str | None:
+    """The URL of a request YoutubeDL.urlopen accepts: a str, a yt-dlp or a urllib Request."""
+    if isinstance(req, str):
+        return req
+    url = getattr(req, "url", None) or getattr(req, "full_url", None)
+    return url if isinstance(url, str) else None
+
+
+def _patch_request_gate() -> None:
+    """Route YoutubeDL.urlopen through the RequestGate stored in the instance's params."""
+    ydl_type = cast(Any, yt_dlp.YoutubeDL)
+    original = ydl_type.urlopen
+    if getattr(original, "_video_dl_patched", False):
+        return
+
+    @wraps(original)
+    def urlopen(self: Any, req: Any) -> Any:
+        gate = self.params.get(REQUEST_GATE_PARAM)
+        url = _request_url(req)
+        if not isinstance(gate, RequestGate) or url is None:
+            return original(self, req)
+        gate.before(url)
+        try:
+            response = original(self, req)
+        except HTTPError as err:
+            gate.after(url, err.status, err.response.headers.get("Retry-After"))
+            raise
+        gate.after(url, response.status)
+        return response
+
+    cast(Any, urlopen)._video_dl_patched = True
+    ydl_type.urlopen = urlopen
 
 
 def _patch_http_headers() -> None:

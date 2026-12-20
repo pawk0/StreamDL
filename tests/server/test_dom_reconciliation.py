@@ -968,7 +968,7 @@ def test_new_provider_limit_clamped_to_rendered_bounds(browser_context, entered,
         page.close()
 
 
-def test_settings_form_saves_provider_id_and_clamped_reserve(browser_context):
+def test_settings_form_saves_provider_id_and_clamped_values(browser_context):
     from playwright.sync_api import expect
 
     settings = saved_settings(providers=[{"id": "mysite", "name": "My Site!", "patterns": ["*example.com*"]}])
@@ -980,13 +980,17 @@ def test_settings_form_saves_provider_id_and_clamped_reserve(browser_context):
         expect(limit).to_have_attribute("max", str(FORM_LIMITS["concurrent"]["max"]))
         expect(page.locator(".provider-fragments-input")).to_have_attribute("max", str(FORM_LIMITS["fragments"]["max"]))
         limit.fill("3")
+        delay = page.locator(".provider-delay-input")
+        expect(delay).to_have_attribute("max", str(FORM_LIMITS["request_delay_ms"]["max"]))
+        delay.fill(str(FORM_LIMITS["request_delay_ms"]["max"] + 5))
         # The form's own validation would block an out-of-range submit, so bypass it.
         page.locator("#setting-min-free-space").fill("-5")
         page.evaluate("document.getElementById('form-settings').noValidate = true")
         page.locator('#form-settings button[type="submit"]').click()
         expect(page.locator("#modal-settings")).not_to_have_class("modal-backdrop open")
         assert settings["providers"] == [{"id": "mysite", "name": "My Site!", "patterns": ["*example.com*"],
-                                          "max_concurrent": 3, "max_fragments": None}]
+                                          "max_concurrent": 3, "max_fragments": None,
+                                          "request_delay_ms": FORM_LIMITS["request_delay_ms"]["max"]}]
         assert settings["min_free_space_mb"] == FORM_LIMITS["free_space_mb"]["min"]
     finally:
         page.close()

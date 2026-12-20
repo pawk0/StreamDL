@@ -86,6 +86,7 @@ def test_dynamic_custom_provider():
         "patterns": ["*rotating-cdn-123.com*"],
         "max_concurrent": 2,
         "max_fragments": None,
+        "request_delay_ms": None,
     })
     save_settings({"providers": providers})
 
