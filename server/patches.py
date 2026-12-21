@@ -1,13 +1,16 @@
 import logging
 import sys
+import threading
 import time
 import urllib.parse
+from collections.abc import Iterator, MutableMapping
 from functools import wraps
 from typing import Any, cast
 
 import yt_dlp
 import yt_dlp.utils
 import yt_dlp.utils._utils
+from yt_dlp.downloader.fragment import FragmentFD
 from yt_dlp.networking.common import Request, RequestHandler, Response
 from yt_dlp.networking.exceptions import HTTPError
 
@@ -42,9 +45,15 @@ def apply_ytdlp_patches() -> None:
        Every request a YoutubeDL sends (extraction, manifests, fragments, files) first
        passes the RequestGate in its params, which paces requests to a host and holds them
        while the host cools down after an HTTP 429 (see server/ratelimit.py).
+
+    4. Fragment resume point:
+       With parallel fragment downloads, the resume point yt-dlp saves after each appended
+       fragment no longer runs ahead of the fragments actually written (see
+       _patch_fragment_resume_point).
     """
     _patch_http_headers()
     _patch_request_gate()
+    _patch_fragment_resume_point()
     orig_determine_ext: Any = getattr(yt_dlp.utils, "_orig_determine_ext", None)
     if orig_determine_ext is None:
         orig_determine_ext = yt_dlp.utils.determine_ext
@@ -207,3 +216,70 @@ def _patch_http_headers() -> None:
     cast(Any, get_headers)._video_dl_patched = True
     handler_type._get_headers = get_headers
     handler_type.send = send
+
+
+# The fragment context whose fragment the current thread is downloading.
+_fragment_download = threading.local()
+
+
+class _ResumePointGuard(MutableMapping[str, Any]):
+    """A fragment download's context as its progress hook sees it.
+
+    The hook records each finished fragment as ctx["fragment_index"], the resume point
+    _write_ytdl_file saves after each append. With concurrent_fragment_downloads > 1 the
+    hook runs on worker threads, which finish fragments out of order and past a stalled
+    one, while the main thread appends them in order. A worker's write landing between
+    the main thread setting the index and saving it recorded fragments that were never
+    appended, so the next run skipped them and finished a file with holes. Workers
+    download from a copy of the context and the main thread sets the index before each
+    append, so their writes are dropped; sequential downloads keep the stock behaviour.
+    """
+
+    def __init__(self, ctx: dict[str, Any]) -> None:
+        self._ctx = ctx
+
+    def __getitem__(self, key: str) -> Any:
+        return self._ctx[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        downloading = getattr(_fragment_download, "ctx", None)
+        if key == "fragment_index" and downloading is not None and downloading is not self._ctx:
+            return
+        self._ctx[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self._ctx[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._ctx)
+
+    def __len__(self) -> int:
+        return len(self._ctx)
+
+
+def _patch_fragment_resume_point() -> None:
+    """Keep parallel fragment workers from moving the saved resume point (see _ResumePointGuard)."""
+    # Private downloader methods are missing from the third-party type stubs.
+    fragment_type = cast(Any, FragmentFD)
+    original_start = fragment_type._start_frag_download
+    if getattr(original_start, "_video_dl_patched", False):
+        return
+    original_download = fragment_type._download_fragment
+
+    @wraps(original_start)
+    def start_frag_download(self: Any, ctx: dict[str, Any], info_dict: Any) -> Any:
+        # The progress hook created here keeps whichever context it is given.
+        return original_start(self, _ResumePointGuard(ctx), info_dict)
+
+    @wraps(original_download)
+    def download_fragment(self: Any, ctx: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
+        outer = getattr(_fragment_download, "ctx", None)
+        _fragment_download.ctx = ctx
+        try:
+            return original_download(self, ctx, *args, **kwargs)
+        finally:
+            _fragment_download.ctx = outer
+
+    cast(Any, start_frag_download)._video_dl_patched = True
+    fragment_type._start_frag_download = start_frag_download
+    fragment_type._download_fragment = download_fragment

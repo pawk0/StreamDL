@@ -2,9 +2,11 @@ import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import ClassVar, override
+from typing import Any, ClassVar, cast, override
 
 import pytest
+from yt_dlp import YoutubeDL
+from yt_dlp.downloader.fragment import FragmentFD
 from yt_dlp.networking.exceptions import (
     CertificateVerifyError,
     IncompleteRead,
@@ -13,6 +15,7 @@ from yt_dlp.networking.exceptions import (
 from yt_dlp.utils import ContentTooShortError, DownloadError
 
 from server import engine
+from server.config import save_settings
 from server.engine import (
     DOWNLOAD_RETRIES,
     build_ydl_options,
@@ -212,14 +215,22 @@ def test_non_transfer_error_is_not_rerun(chunking_server, ydl_runs, tmp_path):
 SEGMENTS = [bytes([index]) * 188 * 64 for index in range(6)]
 
 
+# Bytes a `trickle` segment sends per connection.
+TRICKLE_BYTES = 1024
+
+
 @pytest.fixture
 def expiring_hls_server():
     """Serve a six-segment HLS stream; segments in `expired` answer 403 for their next `fail_times` requests.
 
     With `dead_text` set, the first 403 also kills the playlist: it then answers 200 with that
-    text, as a CDN does for a stream link that stopped working.
+    text, as a CDN does for a stream link that stopped working. Segments in `trickle` send
+    TRICKLE_BYTES from the requested offset and drop the connection, so each attempt saves a
+    little more of the segment without ever finishing it in one run.
     """
-    state: dict = {"expired": set(), "fail_times": float("inf"), "hits": {}, "dead_text": None, "dead": False}
+    state: dict = {
+        "expired": set(), "fail_times": float("inf"), "hits": {}, "dead_text": None, "dead": False, "trickle": set(),
+    }
     manifest = (
         "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n"
         + "".join(f"#EXTINF:1,\n{index}.ts\n" for index in range(len(SEGMENTS)))
@@ -248,10 +259,27 @@ def expiring_hls_server():
                     self.send_error(403)
                     return
                 body = SEGMENTS[index]
+                if index in state["trickle"]:
+                    self.send_trickle(body)
+                    return
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+
+        def send_trickle(self, body: bytes) -> None:
+            match = re.fullmatch(r"bytes=(\d+)-", self.headers.get("Range") or "")
+            start = int(match.group(1)) if match else 0
+            if start:
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {start}-{len(body) - 1}/{len(body)}")
+            else:
+                self.send_response(200)
+            self.send_header("Content-Length", str(len(body) - start))
+            self.end_headers()
+            self.wfile.write(body[start:start + TRICKLE_BYTES])
+            self.wfile.flush()
+            self.close_connection = True
 
         @override
         def log_message(self, format, *args):
@@ -297,6 +325,62 @@ def test_hls_fragment_failing_one_run_resumes_to_full_file(expiring_hls_server, 
     assert len(ydl_runs) == 2
     # The resumed run kept the fragments the first run had already written.
     assert state["hits"][0] == 1
+
+
+@pytest.mark.parametrize("fragment_threads", [1, 4])
+def test_hls_fragment_never_finishing_fails_instead_of_resuming(expiring_hls_server, ydl_runs, tmp_path, fragment_threads):
+    url, state = expiring_hls_server
+    state["trickle"] = {3}
+    save_settings({"concurrent_fragment_downloads": fragment_threads})
+    task = DownloadTask("trickle-hls", url, title="Trickle HLS")
+
+    execute_download(task, str(tmp_path), resolver=lambda *_: None)
+
+    assert task.status == "failed"
+    # Every run saves more of segment 3, but only the first appended whole segments (0-2).
+    # Counting partial segments kept the task resuming, stuck near 100% with parallel fragments.
+    assert len(ydl_runs) == 2
+    assert state["hits"][3] == 2 * (DOWNLOAD_RETRIES_IN_FIXTURE + 1)
+    assert not (tmp_path / "Trickle HLS.mp4").exists()
+
+
+class FinishingDownloader:
+    """Stands in for the HTTP downloader a fragment download uses: each fragment finishes at once."""
+
+    def __init__(self) -> None:
+        self.hooks: list = []
+        self.params = {"continuedl": False}
+
+    def add_progress_hook(self, hook) -> None:
+        self.hooks.append(hook)
+
+    def download(self, filename, info_dict):
+        for hook in self.hooks:
+            hook({"status": "finished", "filename": filename, "downloaded_bytes": 1, "total_bytes": 1})
+        return True, None
+
+
+@pytest.mark.parametrize(
+    ("worker", "expected"),
+    [(False, 3), (True, 2)],
+    ids=["sequential-records-fragment", "parallel-worker-leaves-resume-point"],
+)
+def test_finished_fragment_moves_resume_point_only_on_appending_thread(tmp_path, worker, expected):
+    # Fragment 2 is the last appended. yt-dlp's parallel workers download from a copy of the
+    # context and the main thread sets the index before each append; a worker's write used to
+    # race that, so the saved resume point could skip fragments never appended.
+    ctx = {
+        "dl": FinishingDownloader(), "fragment_index": 2, "complete_frags_downloaded_bytes": 0,
+        "total_frags": 5, "live": False,
+        "filename": str(tmp_path / "v.mp4"), "tmpfilename": str(tmp_path / "v.mp4.part"),
+    }
+    with YoutubeDL({"quiet": True}) as ydl:
+        # The stubs require every downloader param, and omit the private methods called below.
+        downloader = cast(Any, FragmentFD(ydl, cast(Any, {"continuedl": True})))
+        downloader._start_frag_download(ctx, {})
+        downloader._download_fragment(dict(ctx) if worker else ctx, "http://127.0.0.1/3.ts", {})
+
+    assert ctx["fragment_index"] == expected
 
 
 def test_dead_stream_text_reply_fails_instead_of_completing(expiring_hls_server, ydl_runs, tmp_path):

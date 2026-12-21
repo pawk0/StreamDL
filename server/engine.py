@@ -385,6 +385,8 @@ class ProgressTracker:
     between simultaneous streams, none once the fragments run out, one for ffmpeg or a
     progressive file). Each fragment worker calls the hook from its own thread, so the
     tracker counts the threads that reported within ACTIVE_FRAGMENT_WINDOW_SECONDS.
+
+    saved_new_data tells whether a failed run made progress worth another run.
     """
 
     def __init__(
@@ -403,15 +405,37 @@ class ProgressTracker:
         self._high_water: dict[str, int] = {}
         self._progress: dict[str, float] = {}
         self._events = 0
+        # events at the last saved_new_data call.
+        self._events_checked = 0
+        # Fragmented stream files by .part path: the finished file's path and the most
+        # data seen saved in either.
+        self._fragmented: dict[str, tuple[str | None, int]] = {}
         self._clock = clock
         # Last progress call per fragment worker thread, by thread ident.
         self._fragment_workers: dict[int, float] = {}
 
     @property
     def events(self) -> int:
-        """How many progress calls so far moved a stream file past its previous byte count."""
+        """How many progress calls so far moved an unfragmented stream past its previous byte count."""
         with self._lock:
             return self._events
+
+    def saved_new_data(self) -> bool:
+        """Whether a stream file holds more data than at the previous call, or than when first seen.
+
+        An unfragmented download writes each byte it reports. yt-dlp's counter for a fragmented
+        one also counts fragments still in flight, fragments finished behind a stalled one and
+        partial attempts at a fragment, so only fragments appended to the file count there.
+        """
+        with self._lock:
+            grew = self._events != self._events_checked
+            self._events_checked = self._events
+            for part, (final, most) in self._fragmented.items():
+                size = _saved_size(part, final)
+                if size > most:
+                    self._fragmented[part] = (final, size)
+                    grew = True
+            return grew
 
     def on_progress(self, d: Mapping[str, Any]) -> None:
         # Snapshot first: other fragment threads keep mutating yt-dlp's shared dict.
@@ -432,7 +456,7 @@ class ProgressTracker:
             if hook_status == "downloading":
                 if self._check_disk is not None:
                     self._check_disk()
-                self._apply_progress(d, tmpfn or fn)
+                self._apply_progress(d, tmpfn or fn, fn)
             elif hook_status == "finished":
                 self._fragment_workers.clear()
                 task.active_fragments = None
@@ -469,7 +493,7 @@ class ProgressTracker:
                 if not self._report_status(task, "processing", None):
                     raise DownloadCancelledError("Download cancelled by user.")
 
-    def _apply_progress(self, d: Mapping[str, Any], stream_key: str | None) -> None:
+    def _apply_progress(self, d: Mapping[str, Any], stream_key: str | None, final: str | None) -> None:
         """Copy one "downloading" call onto the task. The caller holds the lock."""
         task = self._task
         # A playlist's next entry, for one, downloads again after post-processing.
@@ -497,9 +521,14 @@ class ProgressTracker:
                 logger.debug("Failed to parse percent string %s: %s", d.get("_percent_str"), e)
 
         if stream_key:
+            fragmented = frag_index is not None or frag_count is not None
+            if fragmented and stream_key not in self._fragmented:
+                # Nothing is appended before a run's first call, so this is the run's starting point.
+                self._fragmented[stream_key] = (final, _saved_size(stream_key, final))
             if downloaded > self._high_water.get(stream_key, 0):
                 self._high_water[stream_key] = downloaded
-                self._events += 1
+                if not fragmented:
+                    self._events += 1
             downloaded = self._high_water.get(stream_key, downloaded)
             # yt-dlp re-estimates fragmented totals as fragments land (faster with parallel
             # fragments), so a raw ratio can dip; the bar only moves forward within a file.
@@ -529,6 +558,17 @@ class ProgressTracker:
         cutoff = now - ACTIVE_FRAGMENT_WINDOW_SECONDS
         self._fragment_workers = {k: t for k, t in self._fragment_workers.items() if t >= cutoff}
         return len(self._fragment_workers)
+
+
+def _saved_size(part: str, final: str | None) -> int:
+    """Bytes saved for a stream: its partial file, or once that is renamed, its finished file."""
+    for path in (part, final):
+        if path:
+            try:
+                return Path(path).stat().st_size
+            except OSError:
+                continue
+    return 0
 
 
 def _is_staged(path: str, staging: str) -> bool:
@@ -681,22 +721,27 @@ class _DownloadJob:
         """Re-run yt-dlp after retry exhaustion as long as the previous run made progress.
 
         Each run resumes from the .part file (continuedl), so a flaky server only fails
-        the task once a whole run of retries passes without receiving any new bytes.
+        the task once a whole run of retries passes without saving any new data: new bytes
+        for a single file, a whole new fragment for HLS and DASH (see saved_new_data).
         """
         task = self.task
         while True:
-            events_before = self.tracker.events
+            # Count only what this run saves.
+            self.tracker.saved_new_data()
             try:
                 self.run(opts)
                 return
             except Exception as err:
+                # yt-dlp can leave the stream file open when a fragment gives up. A next run
+                # appends to it and renames it, and a retry or cleanup removes or reuses it,
+                # all of which Windows refuses while it is open. The run's threads have ended.
+                release_file_handles(task.tracked_files)
                 if task.cancel_requested or task.pause_requested or not is_resumable_transfer_error(err):
                     raise
-                # A run made progress if any stream file grew past its previous high-water mark.
-                if self.tracker.events == events_before:
+                if not self.tracker.saved_new_data():
                     raise
                 logger.warning(
-                    "Task %s exhausted retries after receiving new data; resuming: %s",
+                    "Task %s exhausted retries after saving new data; resuming: %s",
                     task.id, console_safe(str(err)),
                 )
             raise_if_interrupted(task)

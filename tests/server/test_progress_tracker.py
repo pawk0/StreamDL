@@ -86,6 +86,41 @@ def test_events_count_calls_that_received_new_bytes(task, calls, expected):
     assert tracker.events == expected
 
 
+def test_unfragmented_stream_saves_each_byte_it_reports(task):
+    tracker = ProgressTracker(task, StatusLog())
+
+    tracker.on_progress(downloading(10))
+    assert tracker.saved_new_data()
+    # Already counted, and a repeated offset is nothing new.
+    assert not tracker.saved_new_data()
+    tracker.on_progress(downloading(10))
+    assert not tracker.saved_new_data()
+
+
+def test_fragmented_stream_saves_only_appended_fragments(task, tmp_path):
+    part, final = tmp_path / "video.mp4.part", tmp_path / "video.mp4"
+    part.write_bytes(b"x" * 100)
+    tracker = ProgressTracker(task, StatusLog())
+
+    def call(downloaded: int) -> dict:
+        return {
+            "status": "downloading", "filename": str(final), "tmpfilename": str(part),
+            "downloaded_bytes": downloaded, "fragment_index": 2, "fragment_count": 4,
+        }
+
+    # The counter includes fragments in flight; the file holds what an earlier run appended.
+    tracker.on_progress(call(250))
+    assert not tracker.saved_new_data()
+    part.write_bytes(b"x" * 200)
+    assert tracker.saved_new_data()
+    assert not tracker.saved_new_data()
+    # Once finished, the stream's data is in the renamed file.
+    part.rename(final)
+    assert not tracker.saved_new_data()
+    final.write_bytes(b"x" * 300)
+    assert tracker.saved_new_data()
+
+
 def test_concurrent_progress_calls_are_serialized(task):
     active = 0
     overlaps = 0
