@@ -589,7 +589,9 @@ export function createTasksView() {
           <span>${escapeHtml(task.downloaded_str)} / ${escapeHtml(task.total_str)}</span>
           <span>⚡ ${escapeHtml(task.speed)}</span>
           ${fragmentsHtml(task)}
-          <span>⏱️ ETA: ${escapeHtml(task.eta)}</span>
+          ${task.rate_limited === true
+            ? `<span class="task-retry" title="The site asked for a pause (HTTP 429); requests resume when this reaches zero">⏳ Retrying in ${escapeHtml(task.eta)}</span>`
+            : `<span>⏱️ ETA: ${escapeHtml(task.eta)}</span>`}
           ${indeterminate ? '' : `<span>${typeof task.progress === 'number' ? task.progress.toFixed(1) : '0.0'}%</span>`}
         `;
       } else if (task.status === 'paused') {

@@ -310,6 +310,7 @@ def test_hls_download_waits_out_rate_limit(isolated_env, caplog):
     assert "pausing every request to it for 3s" in caplog.text
     # The cooldown display was cleared once requests resumed.
     assert task.speed != "Rate limited"
+    assert task.rate_limited is False
 
 
 def test_cancel_ends_cooldown_wait(isolated_env):
@@ -322,7 +323,7 @@ def test_cancel_ends_cooldown_wait(isolated_env):
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline and task.speed != "Rate limited":
             time.sleep(0.02)
-        shown.append((task.speed, task.eta))
+        shown.append((task.speed, task.eta, task.rate_limited))
         task.cancel_requested = True
 
     canceller = threading.Thread(target=cancel_once_held)
@@ -339,6 +340,7 @@ def test_cancel_ends_cooldown_wait(isolated_env):
     assert task.status == "cancelled"
     assert shown[0][0] == "Rate limited"
     assert shown[0][1].count(":") >= 1
+    assert shown[0][2] is True
     assert elapsed < 30
     # As the manager does once a cancelled worker returns: close its files and delete them.
     staging = isolated_env["download_dir"] / STAGING_DIR_NAME
@@ -360,13 +362,14 @@ def test_cooldown_countdown_rounds_up(remaining, shown):
     task = DownloadTask("countdown", "http://127.0.0.1/index.m3u8")
     _show_cooldown(task, remaining)
     assert (task.speed, task.speed_raw, task.eta) == ("Rate limited", 0, shown)
+    assert task.to_dict()["rate_limited"] is True
 
 
 def test_cooldown_display_clears_when_requests_resume():
     task = DownloadTask("countdown", "http://127.0.0.1/index.m3u8")
     _show_cooldown(task, 3.0)
     _show_cooldown(task, None)
-    assert (task.speed, task.eta) == ("0 B/s", "--:--")
+    assert (task.speed, task.eta, task.rate_limited) == ("0 B/s", "--:--", False)
 
 
 class RecordingThrottle(HostThrottle):

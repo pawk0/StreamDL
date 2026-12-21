@@ -138,6 +138,9 @@ class DownloadTask:
         self.downloaded_bytes = 0
         self.total_bytes: int | float = 0
         self.eta = "--:--"
+        # True while a host's 429 cooldown holds the download: eta then counts down to the
+        # next request, not to the end of the download. Cleared by any real progress reading.
+        self.rate_limited = False
         # Fragment requests the running download has in flight, as measured from yt-dlp's
         # progress calls; None when it downloads no fragments (see ProgressTracker).
         self.active_fragments: int | None = None
@@ -196,6 +199,7 @@ class DownloadTask:
         self.speed = "0 B/s"
         self.speed_raw = 0
         self.eta = "--:--"
+        self.rate_limited = False
         self.active_fragments = None
 
     def clear_pause_requests(self) -> None:
@@ -257,6 +261,7 @@ class DownloadTask:
             "total_bytes": self.total_bytes,
             "total_str": format_bytes(self.total_bytes) if self.total_bytes > 0 else "Unknown",
             "eta": self.eta,
+            "rate_limited": self.rate_limited,
             "active_fragments": self.active_fragments,
             "stream_type": self.stream_type,
             "error_message": self.error_message,
