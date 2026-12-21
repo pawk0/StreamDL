@@ -457,6 +457,59 @@ def test_429_holds_its_group_past_the_cooldown(throttle, clock):
     assert not throttle.group_held("example")
 
 
+def test_gate_shows_the_cooldown_as_the_429_arrives(throttle, clock):
+    shown: list[float | None] = []
+    gate = RequestGate("task-1", 0.0, _no_check, on_cooldown=shown.append, throttle=throttle)
+    url = "https://example.net/seg-3.ts"
+
+    gate.after(url, 429, "6")
+    # Before the client's own retry sleep, not when its retry reaches the gate.
+    assert shown == [6.0]
+
+    gate.before(url)
+    # The retry waited out the rest, counting down, and the wait was cleared exactly once.
+    assert shown[0] == 6.0
+    assert shown[-1] is None
+    assert shown.count(None) == 1
+    assert sum(clock.sleeps) == pytest.approx(6.0)
+
+
+def test_gate_clears_a_shown_cooldown_that_ended_before_the_retry(throttle, clock):
+    shown: list[float | None] = []
+    gate = RequestGate("task-1", 0.0, _no_check, on_cooldown=shown.append, throttle=throttle)
+    url = "https://example.net/seg-3.ts"
+
+    gate.after(url, 429, "1")
+    clock.now += 2.0  # The client slept past the cooldown before retrying.
+    gate.before(url)
+    # The retry went straight through, and still cleared the countdown the 429 showed.
+    assert (shown, clock.sleeps) == ([1.0, None], [])
+
+    gate.before(url)
+    # Cleared once; requests without a shown wait say nothing.
+    assert shown == [1.0, None]
+
+
+def test_gate_shows_a_cooldown_another_task_started(throttle):
+    shown: list[float | None] = []
+    first = RequestGate("task-1", 0.0, _no_check, throttle=throttle)
+    second = RequestGate("task-2", 0.0, _no_check, on_cooldown=shown.append, throttle=throttle)
+    first.after("https://example.net/a.ts", 429, "9")
+    # The second task's 429 was sent before the cooldown began: it joins it, and shows it.
+    second.after("https://example.net/b.ts", 429, "60")
+    assert shown == [9.0]
+
+
+def test_gate_shows_nothing_without_a_429(throttle):
+    shown: list[float | None] = []
+    gate = RequestGate("task-1", 0.0, _no_check, on_cooldown=shown.append, throttle=throttle)
+    gate.before("https://example.net/a.ts")
+    gate.after("https://example.net/a.ts", 200)
+    gate.after("https://example.net/b.ts", 429, "0")
+    gate.before("https://example.net/b.ts")
+    assert shown == []
+
+
 def test_gate_holds_the_task_group(throttle, monkeypatch):
     monkeypatch.setattr("server.ratelimit.HOST_THROTTLE", throttle)
     gate = RequestGate("task-1", 0.0, _no_check, group="example")

@@ -187,7 +187,9 @@ def group_held(group: str | None) -> bool:
 class RequestGate:
     """One task's requests through the shared throttle; stored in its yt-dlp params.
 
-    `check` raises to stop a wait (a cancelled or paused task); `on_cooldown` shows the wait.
+    `check` raises to stop a wait (a cancelled or paused task). `on_cooldown` shows the wait:
+    it gets the seconds left from the moment a 429 is recorded, while the client may still be
+    sleeping before its retry, and None once the task's next request may go ahead.
     A 429 also holds `group`, when given (see HostThrottle.group_held).
     """
 
@@ -206,12 +208,28 @@ class RequestGate:
         self.check = check
         self.on_cooldown = on_cooldown
         self.throttle = throttle or HOST_THROTTLE
+        # Whether on_cooldown was last told of a wait, so it is told once when the wait ends.
+        self._showing = False
+        self._show_lock = threading.Lock()
+
+    def _show(self, remaining: float | None) -> None:
+        """Pass a cooldown reading to on_cooldown; an end only when a wait was shown."""
+        if self.on_cooldown is None:
+            return
+        # Held while calling, so fragment threads' readings cannot land out of order.
+        with self._show_lock:
+            if remaining is None and not self._showing:
+                return
+            self._showing = remaining is not None
+            self.on_cooldown(remaining)
 
     def before(self, url: str) -> None:
         """Wait until a request to `url` may be sent."""
         host = request_host(url)
         if host is not None:
-            self.throttle.wait_turn(host, self.delay, self.check, self.on_cooldown)
+            self.throttle.wait_turn(host, self.delay, self.check, self._show)
+        # The cooldown a 429 showed can end before the retry comes: clear it either way.
+        self._show(None)
 
     def after(
         self, url: str, status: int, retry_after: str | None = None, response_url: str | None = None,
@@ -246,3 +264,8 @@ class RequestGate:
                     "Task %s: %s redirected to %s, which answered HTTP 429; pausing every request to %s for %ds%s.",
                     self.label, host, refused_by, host, math.ceil(wait), note,
                 )
+        # Show the wait now: the client usually sleeps before retrying, and only that retry
+        # would reach wait_turn and show it.
+        remaining = max((self.throttle.cooldown_remaining(host) for host in hosts), default=0.0)
+        if remaining > 0:
+            self._show(remaining)
