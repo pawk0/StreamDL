@@ -732,6 +732,10 @@ class _DownloadJob:
                 self.run(opts)
                 return
             except Exception as err:
+                # yt-dlp can leave the stream file open when a fragment gives up. A next run
+                # appends to it and renames it, and a retry or cleanup removes or reuses it,
+                # all of which Windows refuses while it is open. The run's threads have ended.
+                release_file_handles(task.tracked_files)
                 if task.cancel_requested or task.pause_requested or not is_resumable_transfer_error(err):
                     raise
                 if not self.tracker.saved_new_data():
@@ -740,9 +744,6 @@ class _DownloadJob:
                     "Task %s exhausted retries after saving new data; resuming: %s",
                     task.id, console_safe(str(err)),
                 )
-            # yt-dlp can leave the stream file open when a fragment gives up; the next run
-            # appends to it and finally renames it, which Windows refuses while it is open.
-            release_file_handles(task.tracked_files)
             raise_if_interrupted(task)
 
     def run(self, opts: dict[str, Any]) -> None:
