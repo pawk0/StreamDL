@@ -22,6 +22,7 @@ from server.engine import (
     execute_download,
     retry_backoff,
 )
+from server.patches import _saved_part_size
 from server.task import DownloadTask
 from server.utils import read_text_payload, staging_dir
 from tests.ydl_fakes import ReplaysExtraction
@@ -364,6 +365,66 @@ def test_parallel_fragment_giving_up_keeps_earlier_fragments(expiring_hls_server
     staging = Path(staging_dir(str(tmp_path)))
     assert (staging / "Parallel Expired HLS.mp4.part").read_bytes() == b"".join(SEGMENTS[:3])
     assert '"index": 3' in (staging / "Parallel Expired HLS.mp4.ytdl").read_text()
+
+
+@pytest.mark.parametrize(
+    ("damage", "segment_0_requests"),
+    [
+        pytest.param(lambda data: data, 1, id="intact"),
+        pytest.param(lambda data: data + SEGMENTS[3][:500], 1, id="partial-fragment-written"),
+        pytest.param(lambda data: data + SEGMENTS[3], 1, id="fragment-written-resume-point-not-saved"),
+        pytest.param(lambda data: data[:-100], 2, id="file-shorter-than-resume-point"),
+    ],
+)
+def test_retry_matches_partial_file_to_resume_point(expiring_hls_server, ydl_runs, tmp_path, damage, segment_0_requests):
+    url, state = expiring_hls_server
+    state["expired"] = {3}
+    task = DownloadTask("damaged-hls", url, title="Damaged HLS")
+    execute_download(task, str(tmp_path), resolver=lambda *_: None)
+    assert task.status == "failed"
+    staging = Path(staging_dir(str(tmp_path)))
+    part = staging / "Damaged HLS.mp4.part"
+    assert f'"video_dl_part_size": {len(b"".join(SEGMENTS[:3]))}' in (staging / "Damaged HLS.mp4.ytdl").read_text()
+    # What a failed write or a process killed mid-append leaves behind.
+    part.write_bytes(damage(part.read_bytes()))
+
+    state["expired"] = set()
+    task.reset_for_retry()
+    task.status = "queued"
+    execute_download(task, str(tmp_path), resolver=lambda *_: None)
+
+    assert task.status == "completed", task.error_message
+    assert (tmp_path / "Damaged HLS.mp4").read_bytes() == b"".join(SEGMENTS)
+    # Extra bytes are cut off and the retry resumes; a file missing data starts over.
+    assert state["hits"][0] == segment_0_requests
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        pytest.param(None, 0, id="missing"),
+        pytest.param("{not json", 0, id="unreadable"),
+        pytest.param('{"downloader": {"current_fragment": {"index": 0}}}', 0, id="nothing-appended"),
+        pytest.param(
+            '{"downloader": {"current_fragment": {"index": 0}, "extra_state": {"video_dl_part_size": 9}}}',
+            0, id="restarted-with-stale-size",
+        ),
+        pytest.param(
+            '{"downloader": {"current_fragment": {"index": 4}, "extra_state": {"video_dl_part_size": 9}}}',
+            9, id="saved-size",
+        ),
+        pytest.param('{"downloader": {"current_fragment": {"index": 4}}}', None, id="written-before-patch"),
+        pytest.param(
+            '{"downloader": {"current_fragment": {"index": 4}, "extra_state": {"video_dl_part_size": "9"}}}',
+            None, id="malformed-size",
+        ),
+    ],
+)
+def test_saved_part_size(tmp_path, content, expected):
+    ytdl = tmp_path / "v.mp4.ytdl"
+    if content is not None:
+        ytdl.write_text(content)
+    assert _saved_part_size(str(ytdl)) == expected
 
 
 def test_failed_fragment_append_is_not_saved_as_resume_point(tmp_path):
