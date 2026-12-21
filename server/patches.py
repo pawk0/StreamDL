@@ -50,10 +50,16 @@ def apply_ytdlp_patches() -> None:
        With parallel fragment downloads, the resume point yt-dlp saves after each appended
        fragment no longer runs ahead of the fragments actually written (see
        _patch_fragment_resume_point).
+
+    5. Fragment output file:
+       A parallel fragment worker that gives up no longer closes the file the main thread
+       is still appending earlier fragments to, and an append whose write fails no longer
+       saves its fragment as the resume point (see _patch_fragment_output).
     """
     _patch_http_headers()
     _patch_request_gate()
     _patch_fragment_resume_point()
+    _patch_fragment_output()
     orig_determine_ext: Any = getattr(yt_dlp.utils, "_orig_determine_ext", None)
     if orig_determine_ext is None:
         orig_determine_ext = yt_dlp.utils.determine_ext
@@ -283,3 +289,90 @@ def _patch_fragment_resume_point() -> None:
     cast(Any, start_frag_download)._video_dl_patched = True
     fragment_type._start_frag_download = start_frag_download
     fragment_type._download_fragment = download_fragment
+
+
+class _FragmentOutput:
+    """The file a fragment download appends to, shared by every thread of the download.
+
+    yt-dlp closes it when a fragment gives up, to release the file before the error
+    propagates. With concurrent_fragment_downloads > 1 that happens on a worker thread
+    while the appending thread may still be writing earlier fragments, which then failed
+    with "write to closed file". Only the appending thread closes it while fragments are
+    appended; a close from another thread waits until download_and_append_fragments ends.
+    A write that fails is noted, so the append does not save its fragment as done.
+    """
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+        # Thread running download_and_append_fragments for this file, if one is.
+        self.appender: int | None = None
+        self.close_deferred = False
+        self.write_failed = False
+
+    def write(self, data: Any) -> Any:
+        try:
+            return self._stream.write(data)
+        except BaseException:
+            self.write_failed = True
+            raise
+
+    def flush(self) -> None:
+        try:
+            self._stream.flush()
+        except BaseException:
+            self.write_failed = True
+            raise
+
+    def close(self) -> None:
+        if self.appender is not None and self.appender != threading.get_ident():
+            self.close_deferred = True
+            return
+        self._stream.close()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+
+def _patch_fragment_output() -> None:
+    """Share a fragment download's output file safely between its threads (see _FragmentOutput)."""
+    # Private downloader methods are missing from the third-party type stubs.
+    fragment_type = cast(Any, FragmentFD)
+    original_prepare = fragment_type._prepare_frag_download
+    if getattr(original_prepare, "_video_dl_patched", False):
+        return
+    original_append_all = fragment_type.download_and_append_fragments
+    original_write_ytdl = fragment_type._write_ytdl_file
+
+    @wraps(original_prepare)
+    def prepare_frag_download(self: Any, ctx: dict[str, Any]) -> Any:
+        result = original_prepare(self, ctx)
+        if ctx.get("dest_stream") is not None:
+            ctx["dest_stream"] = _FragmentOutput(ctx["dest_stream"])
+        return result
+
+    @wraps(original_append_all)
+    def download_and_append_fragments(self: Any, ctx: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
+        output = ctx.get("dest_stream")
+        if not isinstance(output, _FragmentOutput):
+            return original_append_all(self, ctx, *args, **kwargs)
+        output.appender = threading.get_ident()
+        try:
+            return original_append_all(self, ctx, *args, **kwargs)
+        finally:
+            output.appender = None
+            if output.close_deferred:
+                output.close()
+
+    @wraps(original_write_ytdl)
+    def write_ytdl_file(self: Any, ctx: dict[str, Any]) -> Any:
+        # _append_fragment saves the resume point even when its write raised; the fragment
+        # was not appended, so the next run must download it again.
+        output = ctx.get("dest_stream")
+        if isinstance(output, _FragmentOutput) and output.write_failed:
+            return None
+        return original_write_ytdl(self, ctx)
+
+    cast(Any, prepare_frag_download)._video_dl_patched = True
+    fragment_type._prepare_frag_download = prepare_frag_download
+    fragment_type.download_and_append_fragments = download_and_append_fragments
+    fragment_type._write_ytdl_file = write_ytdl_file
