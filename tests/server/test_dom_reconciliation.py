@@ -1123,6 +1123,82 @@ def test_single_queued_task_has_no_move_buttons(browser_context):
         page.close()
 
 
+
+def open_queue_with_moves(browser_context, ids):
+    """A dashboard of queued tasks whose mocked /api/move reorders them; returns (page, tasks, requests)."""
+    tasks = [{"id": task_id, "title": task_id, "url": f"https://example.com/{task_id}.mp4", "status": "queued",
+              "quality": "best", "format": "mp4", "progress": 0} for task_id in ids]
+    page = open_rendered_dashboard(browser_context, tasks)
+    requests = []
+
+    def move(route):
+        task_id, to = route.request.url.rsplit("/", 1)[-1].split("?to=")
+        requests.append((task_id, to))
+        index = next(i for i, task in enumerate(tasks) if task["id"] == task_id)
+        task = tasks.pop(index)
+        tasks.insert({"top": 0, "up": max(0, index - 1), "down": index + 1, "bottom": len(tasks)}[to], task)
+        route.fulfill(json={"success": True, "task": task})
+
+    page.route(f"{BASE_TEST_URL}/api/move/*", move)
+    return page, tasks, requests
+
+
+def card_order(page):
+    return page.locator(".task-item").evaluate_all("cs => cs.map(c => c.dataset.id)")
+
+
+def test_keyboard_move_keeps_focus_on_the_moved_task(browser_context):
+    """Disabling the pressed button and re-rendering the card must not drop focus to the page."""
+    from playwright.sync_api import expect
+
+    page, _tasks, requests = open_queue_with_moves(browser_context, ["q1", "q2", "q3"])
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        up = page.locator('.task-item[data-id="q3"] .btn-move[data-to="up"]')
+        up.focus()
+        page.keyboard.press("Enter")
+        expect(page.locator('.task-item[data-id="q3"] .badge-queued')).to_have_text("Queued #2")
+        expect(up).to_be_focused()
+
+        # At the top "Move up" is disabled; focus goes to the card, never to "Move down",
+        # where the next Enter would undo the move.
+        page.keyboard.press("Enter")
+        expect(page.locator('.task-item[data-id="q3"] .badge-queued')).to_have_text("Queued #1")
+        expect(up).to_be_disabled()
+        expect(page.locator('.task-item[data-id="q3"]')).to_be_focused()
+        page.keyboard.press("Enter")
+        assert requests == [("q3", "up"), ("q3", "up")]
+        assert card_order(page) == ["q3", "q1", "q2"]
+    finally:
+        page.close()
+
+
+def test_repeated_click_on_the_same_spot_moves_the_same_task(browser_context):
+    """Once the card moves, a neighbour's controls slide under the pointer; a quick second click is still this task's."""
+    from playwright.sync_api import expect
+
+    page, _tasks, requests = open_queue_with_moves(browser_context, ["q1", "q2", "q3", "q4"])
+    try:
+        # The real layout, in a window tall enough that the page cannot scroll to keep the
+        # moved card under the pointer: the case the same-spot rule is for.
+        page.route(f"{BASE_TEST_URL}/static/css/style.css", lambda route: route.fulfill(
+            content_type="text/css", body=CSS_PATH.read_text(encoding="utf-8")))
+        page.set_viewport_size({"width": 1280, "height": 2000})
+        page.goto(f"{BASE_TEST_URL}/")
+        assert page.evaluate("document.documentElement.scrollHeight <= innerHeight")
+        box = page.locator('.task-item[data-id="q4"] .btn-move[data-to="up"]').bounding_box()
+        x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        page.mouse.click(x, y)
+        expect(page.locator('.task-item[data-id="q4"] .badge-queued')).to_have_text("Queued #3")
+        page.mouse.click(x, y)
+        expect(page.locator('.task-item[data-id="q4"] .badge-queued')).to_have_text("Queued #2")
+        assert requests == [("q4", "up"), ("q4", "up")]
+        assert card_order(page) == ["q1", "q4", "q2", "q3"]
+        expect(page.locator(".task-item.task-moved")).to_have_count(1)
+    finally:
+        page.close()
+
+
 STUB_CLIPBOARD_JS = """
     window.__copied = [];
     Object.defineProperty(navigator, 'clipboard', { value: {
@@ -1197,5 +1273,64 @@ def test_paused_and_cancelled_cards_say_where_they_stopped(browser_context):
         fill = page.locator('[data-id="stopped"] .progress-bar-fill')
         expect(fill).to_have_class("progress-bar-fill cancelled")
         expect(fill).to_have_attribute("style", "width: 30%;")
+    finally:
+        page.close()
+
+
+PROGRESS_BASE = {"url": "https://example.com/v.mp4", "quality": "best", "format": "mp4",
+                 "provider": "Direct", "provider_id": "direct"}
+
+
+@pytest.mark.parametrize(
+    ("task", "fill_class", "valuenow", "shows_percent"),
+    [
+        ({"status": "downloading", "progress": 40, "total_bytes": 1000}, "progress-bar-fill ", "40", True),
+        # Nothing to fill to yet: a sweeping bar, and no "0.0%" reading.
+        ({"status": "downloading", "progress": 0, "total_bytes": 0, "downloaded_str": "12 MB", "total_str": "Unknown"},
+         "progress-bar-fill indeterminate", None, False),
+        ({"status": "paused", "progress": 52, "downloaded_bytes": 4096}, "progress-bar-fill paused", "52", False),
+        ({"status": "pausing", "progress": 64}, "progress-bar-fill paused", "64", False),
+        ({"status": "completed", "progress": 99}, "progress-bar-fill completed", "100", False),
+    ],
+)
+def test_progress_bar_states(browser_context, task, fill_class, valuenow, shows_percent):
+    """The bar's colour follows the status, and assistive tech reads it as a progressbar."""
+    from playwright.sync_api import expect
+
+    page = open_rendered_dashboard(browser_context, [{**PROGRESS_BASE, "id": "t", "title": "T", **task}])
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        bar = page.get_by_role("progressbar", name="Download progress")
+        expect(bar).to_have_count(1)
+        expect(page.locator(".progress-bar-fill")).to_have_class(fill_class)
+        assert bar.get_attribute("aria-valuenow") == valuenow
+        assert ("%" in page.locator(".task-metrics").inner_text()) == shows_percent
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize(
+    ("running", "max_concurrent", "expected"),
+    [
+        ([], 3, "Waiting in queue for next available slot..."),
+        # Every global slot is busy; a stopping task still holds one.
+        ([("a", "downloading"), ("b", "processing"), ("c", "pausing")], 3, "Waiting for a free download slot (all 3 in use)"),
+        # The provider's own limit is reached; a processing task has handed its provider slot on.
+        ([("a", "downloading")], 3, "Waiting for ExampleTube (limit 1 at a time)"),
+        ([("a", "processing")], 3, "Waiting in queue for next available slot..."),
+    ],
+)
+def test_queued_card_says_why_it_waits(browser_context, running, max_concurrent, expected):
+    from playwright.sync_api import expect
+
+    base = {**PROGRESS_BASE, "provider": "ExampleTube", "provider_id": "exampletube", "provider_limit": 1, "progress": 0}
+    tasks = [{**base, "id": task_id, "title": task_id, "status": status} for task_id, status in running]
+    tasks.append({**base, "id": "waiting", "title": "Waiting", "status": "queued"})
+    page = open_rendered_dashboard(browser_context, tasks)
+    page.route(f"{BASE_TEST_URL}/api/queue", lambda route: route.fulfill(
+        json={"tasks": tasks, "providers": [], "max_concurrent": max_concurrent}))
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        expect(page.locator('[data-id="waiting"] .task-wait')).to_have_text(expected)
     finally:
         page.close()
