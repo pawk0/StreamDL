@@ -18,7 +18,7 @@ from server.config import (
     resolve_request_delay,
     save_settings,
 )
-from server.engine import execute_download
+from server.engine import _show_cooldown, execute_download
 from server.ratelimit import (
     COOLDOWN_BASE_SECONDS,
     GROUP_HOLD_MARGIN_SECONDS,
@@ -310,6 +310,7 @@ def test_hls_download_waits_out_rate_limit(isolated_env, caplog):
     assert "pausing every request to it for 3s" in caplog.text
     # The cooldown display was cleared once requests resumed.
     assert task.speed != "Rate limited"
+    assert task.rate_limited is False
 
 
 def test_cancel_ends_cooldown_wait(isolated_env):
@@ -322,7 +323,7 @@ def test_cancel_ends_cooldown_wait(isolated_env):
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline and task.speed != "Rate limited":
             time.sleep(0.02)
-        shown.append((task.speed, task.eta))
+        shown.append((task.speed, task.eta, task.rate_limited))
         task.cancel_requested = True
 
     canceller = threading.Thread(target=cancel_once_held)
@@ -339,6 +340,7 @@ def test_cancel_ends_cooldown_wait(isolated_env):
     assert task.status == "cancelled"
     assert shown[0][0] == "Rate limited"
     assert shown[0][1].count(":") >= 1
+    assert shown[0][2] is True
     assert elapsed < 30
     # As the manager does once a cancelled worker returns: close its files and delete them.
     staging = isolated_env["download_dir"] / STAGING_DIR_NAME
@@ -347,6 +349,27 @@ def test_cancel_ends_cooldown_wait(isolated_env):
     assert not any(staging.iterdir())
     # Only the one refused request reached the host while it was blocking.
     assert _segment_requests(log, "/1.ts") == [(_segment_requests(log, "/1.ts")[0][0], 429)]
+
+
+@pytest.mark.parametrize(("remaining", "shown"), [
+    (5.99, "00:06"),
+    (5.0, "00:05"),
+    (0.3, "00:01"),
+    (0.0, "00:00"),
+    (61.2, "01:02"),
+])
+def test_cooldown_countdown_rounds_up(remaining, shown):
+    task = DownloadTask("countdown", "http://127.0.0.1/index.m3u8")
+    _show_cooldown(task, remaining)
+    assert (task.speed, task.speed_raw, task.eta) == ("Rate limited", 0, shown)
+    assert task.to_dict()["rate_limited"] is True
+
+
+def test_cooldown_display_clears_when_requests_resume():
+    task = DownloadTask("countdown", "http://127.0.0.1/index.m3u8")
+    _show_cooldown(task, 3.0)
+    _show_cooldown(task, None)
+    assert (task.speed, task.eta, task.rate_limited) == ("0 B/s", "--:--", False)
 
 
 class RecordingThrottle(HostThrottle):
@@ -432,6 +455,59 @@ def test_429_holds_its_group_past_the_cooldown(throttle, clock):
     # Without a group, a 429 holds nothing beyond the host's own cooldown.
     throttle.rate_limited("other.example", 30.0)
     assert not throttle.group_held("example")
+
+
+def test_gate_shows_the_cooldown_as_the_429_arrives(throttle, clock):
+    shown: list[float | None] = []
+    gate = RequestGate("task-1", 0.0, _no_check, on_cooldown=shown.append, throttle=throttle)
+    url = "https://example.net/seg-3.ts"
+
+    gate.after(url, 429, "6")
+    # Before the client's own retry sleep, not when its retry reaches the gate.
+    assert shown == [6.0]
+
+    gate.before(url)
+    # The retry waited out the rest, counting down, and the wait was cleared exactly once.
+    assert shown[0] == 6.0
+    assert shown[-1] is None
+    assert shown.count(None) == 1
+    assert sum(clock.sleeps) == pytest.approx(6.0)
+
+
+def test_gate_clears_a_shown_cooldown_that_ended_before_the_retry(throttle, clock):
+    shown: list[float | None] = []
+    gate = RequestGate("task-1", 0.0, _no_check, on_cooldown=shown.append, throttle=throttle)
+    url = "https://example.net/seg-3.ts"
+
+    gate.after(url, 429, "1")
+    clock.now += 2.0  # The client slept past the cooldown before retrying.
+    gate.before(url)
+    # The retry went straight through, and still cleared the countdown the 429 showed.
+    assert (shown, clock.sleeps) == ([1.0, None], [])
+
+    gate.before(url)
+    # Cleared once; requests without a shown wait say nothing.
+    assert shown == [1.0, None]
+
+
+def test_gate_shows_a_cooldown_another_task_started(throttle):
+    shown: list[float | None] = []
+    first = RequestGate("task-1", 0.0, _no_check, throttle=throttle)
+    second = RequestGate("task-2", 0.0, _no_check, on_cooldown=shown.append, throttle=throttle)
+    first.after("https://example.net/a.ts", 429, "9")
+    # The second task's 429 was sent before the cooldown began: it joins it, and shows it.
+    second.after("https://example.net/b.ts", 429, "60")
+    assert shown == [9.0]
+
+
+def test_gate_shows_nothing_without_a_429(throttle):
+    shown: list[float | None] = []
+    gate = RequestGate("task-1", 0.0, _no_check, on_cooldown=shown.append, throttle=throttle)
+    gate.before("https://example.net/a.ts")
+    gate.after("https://example.net/a.ts", 200)
+    gate.after("https://example.net/b.ts", 429, "0")
+    gate.before("https://example.net/b.ts")
+    assert shown == []
 
 
 def test_gate_holds_the_task_group(throttle, monkeypatch):

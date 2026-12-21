@@ -1,6 +1,7 @@
 import gc
 import http.cookiejar
 import logging
+import math
 import re
 import threading
 import time
@@ -439,6 +440,7 @@ class ProgressTracker:
                 task.progress = 100.0
                 task.speed = "Finalizing..."
                 task.eta = "00:00"
+                task.rate_limited = False
                 if fn:
                     task.set_output(fn)
 
@@ -511,6 +513,8 @@ class ProgressTracker:
         task.speed_raw = speed
         task.speed = f"{format_bytes(speed)}/s" if speed else "Calculating..."
         task.eta = format_eta(eta)
+        # yt-dlp's reading replaces the cooldown countdown; a held request shows it again.
+        task.rate_limited = False
         task.active_fragments = self._count_fragment_workers(frag_index, frag_count)
 
     def _count_fragment_workers(self, frag_index: object, frag_count: object) -> int | None:
@@ -878,7 +882,9 @@ def _show_cooldown(task: DownloadTask, remaining: float | None) -> None:
         return
     task.speed = "Rate limited"
     task.speed_raw = 0
-    task.eta = format_eta(remaining)
+    task.rate_limited = True
+    # Rounded up, as countdowns are: 00:00 would claim the wait is over while it still holds.
+    task.eta = format_eta(math.ceil(remaining))
 
 
 def _ignore_hook(_d: Mapping[str, Any]) -> None:

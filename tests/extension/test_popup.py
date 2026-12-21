@@ -77,8 +77,16 @@ def browser(playwright):
     browser.close()
 
 
-def open_popup(browser, providers, settings=None, streams=STREAMS, **config_overrides):
+def open_popup(browser, providers, settings=None, streams=STREAMS, paused_clock=False, **config_overrides):
+    """Load the popup against a mock extension API and server.
+
+    With `paused_clock`, the page's timers stand still until the test moves them
+    (page.clock.run_for), so a banner stays up however slow the browser is.
+    """
     page = browser.new_page()
+    if paused_clock:
+        page.clock.install(time=FAKE_EPOCH)
+        page.clock.pause_at(FAKE_EPOCH + 1)
     config = {"streams": streams, "serverUrl": SERVER_URL, "providers": providers, **config_overrides}
     page.add_init_script(MOCK_CHROME_JS % json.dumps(config))
     page.route(f"{SERVER_URL}/api/status", lambda route: route.fulfill(json={"active_count": 0}))
@@ -182,6 +190,8 @@ LONG_STREAMS = [
     {**STREAMS[1], "url": "https://cdn.example.com/" + "a" * 600 + ".mp4"},
 ]
 LONG_TITLE = "An Extremely Long Video Title That Goes On And On " * 6
+BANNER_SHOWN_MS = 4500  # How long popup.js shows a banner before hiding it.
+FAKE_EPOCH = 1_700_000_000  # Start of the paused clock some tests use (any fixed time works).
 POPUP_MAX_HEIGHT = 600  # Chrome and Firefox cap popups here; content past it has to be scrolled to.
 
 
@@ -201,6 +211,7 @@ def test_queued_banner_shows_without_scrolling(any_browser, title):
         streams=LONG_STREAMS,
         tabTitle=title,
         sendResponse={"success": True, "task": {"title": title, "status": "queued"}},
+        paused_clock=True,
     )
     try:
         page.set_viewport_size({"width": 430, "height": POPUP_MAX_HEIGHT})
@@ -226,9 +237,25 @@ def test_queued_banner_shows_without_scrolling(any_browser, title):
         page.close()
 
 
+def test_banner_hides_itself_after_a_while(any_browser):
+    page = open_popup(any_browser, [], paused_clock=True)
+    try:
+        page.click("#btn-download-stream")
+        page.wait_for_function("window.__sentDownloads.length === 1")
+        banner = page.locator("#message-banner")
+        page.clock.run_for(BANNER_SHOWN_MS - 100)
+        assert banner.is_visible()
+        page.clock.run_for(200)
+        assert banner.is_hidden()
+    finally:
+        page.close()
+
+
 def test_long_error_banner_wraps_to_three_lines(any_browser):
     error = "yt-dlp failed: HTTP Error 403: Forbidden for " + LONG_URL
-    page = open_popup(any_browser, [], streams=LONG_STREAMS, sendResponse={"success": False, "error": error})
+    page = open_popup(
+        any_browser, [], streams=LONG_STREAMS, sendResponse={"success": False, "error": error}, paused_clock=True,
+    )
     try:
         page.set_viewport_size({"width": 430, "height": POPUP_MAX_HEIGHT})
         page.click("#btn-download-stream")

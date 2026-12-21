@@ -9,6 +9,7 @@ from server.engine import (
     DownloadCancelledError,
     DownloadPausedError,
     ProgressTracker,
+    _show_cooldown,
 )
 from server.task import DownloadTask, WorkerStatus
 
@@ -179,6 +180,18 @@ def test_reset_transfer_stats_clears_active_fragments(task):
     assert task.active_fragments == 1
     task.reset_transfer_stats()
     assert task.active_fragments is None
+
+
+@pytest.mark.parametrize("call", [
+    downloading(10, 100),
+    fragment(1),
+    {"status": "finished", "filename": "video.mp4"},
+], ids=["bytes", "fragment", "finished"])
+def test_progress_reading_replaces_cooldown_countdown(task, call):
+    _show_cooldown(task, 5.0)
+    ProgressTracker(task, StatusLog()).on_progress(call)
+    assert task.rate_limited is False
+    assert task.speed != "Rate limited"
 
 
 def test_finished_call_reports_processing_and_sets_output(task, tmp_path):

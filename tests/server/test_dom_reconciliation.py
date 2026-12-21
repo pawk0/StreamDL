@@ -1334,3 +1334,24 @@ def test_queued_card_says_why_it_waits(browser_context, running, max_concurrent,
         expect(page.locator('[data-id="waiting"] .task-wait')).to_have_text(expected)
     finally:
         page.close()
+
+
+@pytest.mark.parametrize(
+    ("rate_limited", "shown", "hidden"),
+    [(True, "⏳ Retrying in 00:05", "ETA"), (False, "⏱️ ETA: 00:05", "Retrying")],
+    ids=["rate-limited", "downloading"],
+)
+def test_rate_limited_card_counts_down_to_the_retry(browser_context, rate_limited, shown, hidden):
+    from playwright.sync_api import expect
+
+    task = {"id": "held", "title": "Held", "url": "https://example.com/a.m3u8", "status": "downloading",
+            "quality": "best", "format": "mp4", "progress": 30, "downloaded_str": "3 MB", "total_str": "10 MB",
+            "speed": "Rate limited" if rate_limited else "1 MB/s", "eta": "00:05", "rate_limited": rate_limited}
+    page = open_rendered_dashboard(browser_context, [task])
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        metrics = page.locator('[data-id="held"] .task-metrics')
+        expect(metrics).to_contain_text(shown)
+        expect(metrics).not_to_contain_text(hidden)
+    finally:
+        page.close()

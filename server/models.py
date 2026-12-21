@@ -168,6 +168,8 @@ class TaskResponse(BaseModel):
     total_bytes: int | float
     total_str: str
     eta: str
+    # True while a 429 cooldown holds the download; eta is then the time until it retries.
+    rate_limited: bool = False
     # Fragment requests in flight, measured; None for downloads without fragments.
     active_fragments: int | None = None
     # None while unknown.
