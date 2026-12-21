@@ -18,7 +18,7 @@ from server.config import (
     resolve_request_delay,
     save_settings,
 )
-from server.engine import execute_download
+from server.engine import _show_cooldown, execute_download
 from server.ratelimit import (
     COOLDOWN_BASE_SECONDS,
     GROUP_HOLD_MARGIN_SECONDS,
@@ -347,6 +347,26 @@ def test_cancel_ends_cooldown_wait(isolated_env):
     assert not any(staging.iterdir())
     # Only the one refused request reached the host while it was blocking.
     assert _segment_requests(log, "/1.ts") == [(_segment_requests(log, "/1.ts")[0][0], 429)]
+
+
+@pytest.mark.parametrize(("remaining", "shown"), [
+    (5.99, "00:06"),
+    (5.0, "00:05"),
+    (0.3, "00:01"),
+    (0.0, "00:00"),
+    (61.2, "01:02"),
+])
+def test_cooldown_countdown_rounds_up(remaining, shown):
+    task = DownloadTask("countdown", "http://127.0.0.1/index.m3u8")
+    _show_cooldown(task, remaining)
+    assert (task.speed, task.speed_raw, task.eta) == ("Rate limited", 0, shown)
+
+
+def test_cooldown_display_clears_when_requests_resume():
+    task = DownloadTask("countdown", "http://127.0.0.1/index.m3u8")
+    _show_cooldown(task, 3.0)
+    _show_cooldown(task, None)
+    assert (task.speed, task.eta) == ("0 B/s", "--:--")
 
 
 class RecordingThrottle(HostThrottle):

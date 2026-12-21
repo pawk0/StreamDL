@@ -1,6 +1,7 @@
 import gc
 import http.cookiejar
 import logging
+import math
 import re
 import threading
 import time
@@ -878,7 +879,8 @@ def _show_cooldown(task: DownloadTask, remaining: float | None) -> None:
         return
     task.speed = "Rate limited"
     task.speed_raw = 0
-    task.eta = format_eta(remaining)
+    # Rounded up, as countdowns are: 00:00 would claim the wait is over while it still holds.
+    task.eta = format_eta(math.ceil(remaining))
 
 
 def _ignore_hook(_d: Mapping[str, Any]) -> None:
