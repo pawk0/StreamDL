@@ -670,6 +670,53 @@ def test_sse_status_reconnect_lifecycle_and_stale_refresh(browser_context):
         page.close()
 
 
+def test_sse_status_pill_states_and_retry_after_http_error(browser_context):
+    from playwright.sync_api import expect
+
+    page = browser_context.new_page()
+    page.clock.install()
+    page.route('**/*', lambda route: route.abort())
+    page.route(f'{BASE_TEST_URL}/', lambda route: route.fulfill(content_type='text/html', body=INDEX_HTML_PATH.read_text(encoding='utf-8')))
+    page.route(f'{BASE_TEST_URL}/static/js/*.js', lambda route: route.fulfill(content_type='application/javascript', body=(APP_JS_PATH.parent / route.request.url.rsplit('/', 1)[-1]).read_text(encoding='utf-8')))
+    page.add_init_script("""
+        window.__sources = [];
+        window.EventSource = class {
+            constructor(url) { this.handlers = {}; this.readyState = 0; window.__sources.push(this); }
+            addEventListener(name, callback) { this.handlers[name] = callback; }
+            close() { this.readyState = 2; }
+        };
+        window.__emit = data => window.__sources.at(-1).handlers.queue({data: JSON.stringify(data)});
+        window.__fail = readyState => { const s = window.__sources.at(-1); s.readyState = readyState; s.onerror(); };
+        window.fetch = () => new Promise(() => {});
+    """)
+    pill = page.locator('#server-status-pill')
+    try:
+        page.goto(BASE_TEST_URL)
+        page.wait_for_function('window.__sources.length === 1')
+        assert pill.get_attribute('role') == 'status'
+        expect(pill).to_have_class('status-indicator connecting')
+        page.evaluate("window.__emit({tasks:[], providers:[]})")
+        expect(pill).to_have_class('status-indicator online')
+        assert 'Live' in pill.get_attribute('title')
+        # A dropped connection is first a blip; a failed browser retry means the server is down.
+        page.evaluate("window.__fail(0)")
+        expect(pill).to_have_class('status-indicator reconnecting')
+        page.evaluate("window.__fail(0)")
+        expect(pill).to_have_class('status-indicator offline')
+        assert page.locator('#server-status-text').inner_text() == 'Offline'
+        assert 'out of date' in pill.get_attribute('title')
+        # An HTTP error response ends the browser's own retries; the dashboard opens a new stream.
+        page.evaluate("window.__fail(2)")
+        page.clock.run_for(2900)
+        assert page.evaluate('window.__sources.length') == 1
+        page.clock.run_for(200)
+        assert page.evaluate('window.__sources.length') == 2
+        page.evaluate("window.__emit({tasks:[], providers:[]})")
+        expect(pill).to_have_class('status-indicator online')
+    finally:
+        page.close()
+
+
 @pytest.mark.parametrize(("body", "expected"), [
     (None, "Fallback"),
     ({"error": "Domain error"}, "Domain error"),

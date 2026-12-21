@@ -136,31 +136,57 @@ body {
 }
 
 /* Status Pill */
+/* Server connection pill: grey while connecting, green when live, amber on a blip, red when down. */
 .status-indicator {
+  --status-color: var(--text-muted);
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 6px 14px;
-  background: rgba(16, 185, 129, 0.1);
-  border: 1px solid rgba(16, 185, 129, 0.25);
+  background: color-mix(in srgb, var(--status-color) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--status-color) 25%, transparent);
   border-radius: var(--radius-full);
   font-size: 0.8rem;
   font-weight: 600;
-  color: var(--color-emerald);
+  color: var(--status-color);
+  cursor: default;
+  transition: color 0.2s, background-color 0.2s, border-color 0.2s;
 }
+
+.status-indicator.online { --status-color: var(--color-emerald); }
+.status-indicator.reconnecting { --status-color: var(--color-amber); }
+.status-indicator.offline { --status-color: var(--color-rose); }
 
 .status-dot {
   width: 8px;
   height: 8px;
-  background-color: var(--color-emerald);
+  background-color: var(--status-color);
   border-radius: 50%;
-  box-shadow: 0 0 10px var(--color-emerald);
+}
+
+/* Only a live connection glows and pulses; waiting states blink slowly instead. */
+.status-indicator.online .status-dot {
+  box-shadow: 0 0 10px var(--status-color);
   animation: pulse-glow 2s infinite;
+}
+
+.status-indicator.connecting .status-dot,
+.status-indicator.reconnecting .status-dot {
+  animation: status-wait 1s ease-in-out infinite alternate;
 }
 
 @keyframes pulse-glow {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.5; transform: scale(0.9); }
+}
+
+@keyframes status-wait {
+  from { opacity: 1; }
+  to { opacity: 0.25; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-indicator .status-dot { animation: none !important; }
 }
 
 /* Buttons */

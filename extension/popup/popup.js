@@ -95,42 +95,72 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (select) select.addEventListener("change", () => { select.dataset.userChanged = "1"; });
   });
 
-  // Check Server Health & Load Settings
-  async function checkServer() {
+  // Server status: checked on open, then every few seconds while the popup stays open,
+  // so the pill follows the server going down or coming back.
+  const STATUS_POLL_MS = 3000;
+  let settingsLoaded = false;
+  let statusCheck = null;
+
+  function setServerStatus(state, text, hint) {
+    serverStatus.className = `server-status ${state}`;
+    serverStatusText.textContent = text;
+    serverStatus.title = hint;
+  }
+
+  async function loadServerSettings(serverUrl) {
+    try {
+      const sRes = await fetch(`${serverUrl}/api/settings`, { signal: AbortSignal.timeout(2000) });
+      if (!sRes.ok) return;
+      const sData = await sRes.json();
+      settingsLoaded = true;
+      applyDefaultSelection(selectQuality, sData?.settings?.default_quality);
+      applyDefaultSelection(selectFormat, sData?.settings?.default_format);
+      if (sData?.settings?.providers && Array.isArray(sData.settings.providers)) {
+        configuredProviders = sData.settings.providers;
+        if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+          chrome.storage.local.set({ cachedProviders: configuredProviders });
+        }
+        if (detectedStreams.length > 0) {
+          setupStreamSelection(detectedStreams);
+        }
+      }
+    } catch (_) {}
+  }
+
+  async function probeServer() {
     const serverUrl = await getServerUrl();
     try {
       const res = await fetch(`${serverUrl}/api/status`, { signal: AbortSignal.timeout(2000) });
       if (res.ok) {
         const data = await res.json();
-        serverStatus.className = "server-status online";
-        serverStatusText.textContent = `Online (${data.active_count} active)`;
-
-        try {
-          const sRes = await fetch(`${serverUrl}/api/settings`, { signal: AbortSignal.timeout(2000) });
-          if (sRes.ok) {
-            const sData = await sRes.json();
-            applyDefaultSelection(selectQuality, sData?.settings?.default_quality);
-            applyDefaultSelection(selectFormat, sData?.settings?.default_format);
-            if (sData?.settings?.providers && Array.isArray(sData.settings.providers)) {
-              configuredProviders = sData.settings.providers;
-              if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
-                chrome.storage.local.set({ cachedProviders: configuredProviders });
-              }
-              if (detectedStreams.length > 0) {
-                setupStreamSelection(detectedStreams);
-              }
-            }
-          }
-        } catch (_) {}
-
+        const active = Number.isFinite(data?.active_count) ? data.active_count : 0;
+        const queued = Number.isFinite(data?.queued_count) ? data.queued_count : 0;
+        const version = data?.version ? ` v${data.version}` : "";
+        setServerStatus(
+          "online",
+          active > 0 ? `Online · ${active} active` : "Online",
+          `StreamDL server${version} at ${serverUrl}\n${active} active, ${queued} queued.`
+        );
+        // Settings come once: on open, or as soon as a server that was down comes up.
+        if (!settingsLoaded) await loadServerSettings(serverUrl);
         return true;
       }
     } catch (e) {
-      // offline
+      // offline, or not answering in time
     }
-    serverStatus.className = "server-status offline";
-    serverStatusText.textContent = "Server Offline";
+    setServerStatus("offline", "Offline", `No StreamDL server answering at ${serverUrl}. Start it with run_server.bat (Windows) or run_server.py.`);
     return false;
+  }
+
+  // Overlapping callers share one request, so a slow server is never probed twice at once.
+  function checkServer() {
+    if (!statusCheck) statusCheck = probeServer().finally(() => { statusCheck = null; });
+    return statusCheck;
+  }
+
+  async function pollServer() {
+    await checkServer();
+    setTimeout(pollServer, STATUS_POLL_MS);
   }
 
   // Get active tab info
@@ -155,7 +185,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   }
 
-  await checkServer();
+  // The status probe runs alongside stream detection, so a slow server never holds up the stream list.
+  pollServer();
 
   // Request detected streams from background service worker
   if (activeTab && activeTab.id) {
@@ -269,7 +300,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   async function queueDownload({ url, referer, headers, sizeHint, sizeEstimate }) {
     try {
       if (!(await checkServer())) {
-        showBanner("Local server is offline! Start run_server.bat", "error");
+        showBanner("StreamDL server is offline. Start it with run_server.bat (Windows) or run_server.py.", "error");
         return;
       }
       const payload = {

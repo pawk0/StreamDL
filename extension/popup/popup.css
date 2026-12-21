@@ -102,6 +102,19 @@ body {
   background: currentColor;
 }
 
+.server-status.checking .status-dot {
+  animation: status-wait 1s ease-in-out infinite alternate;
+}
+
+@keyframes status-wait {
+  from { opacity: 1; }
+  to { opacity: 0.25; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .server-status .status-dot { animation: none; }
+}
+
 /* Page Card */
 .page-card {
   background: var(--bg-surface);

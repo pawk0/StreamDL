@@ -77,11 +77,12 @@ def browser(playwright):
     browser.close()
 
 
-def open_popup(browser, providers, settings=None, streams=STREAMS, paused_clock=False, **config_overrides):
+def open_popup(browser, providers, settings=None, streams=STREAMS, paused_clock=False, status=None, **config_overrides):
     """Load the popup against a mock extension API and server.
 
     With `paused_clock`, the page's timers stand still until the test moves them
     (page.clock.run_for), so a banner stays up however slow the browser is.
+    `status` replaces the /api/status route handler.
     """
     page = browser.new_page()
     if paused_clock:
@@ -89,7 +90,7 @@ def open_popup(browser, providers, settings=None, streams=STREAMS, paused_clock=
         page.clock.pause_at(FAKE_EPOCH + 1)
     config = {"streams": streams, "serverUrl": SERVER_URL, "providers": providers, **config_overrides}
     page.add_init_script(MOCK_CHROME_JS % json.dumps(config))
-    page.route(f"{SERVER_URL}/api/status", lambda route: route.fulfill(json={"active_count": 0}))
+    page.route(f"{SERVER_URL}/api/status", status or (lambda route: route.fulfill(json={"active_count": 0})))
     page.route(
         f"{SERVER_URL}/api/settings",
         lambda route: route.fulfill(json={"settings": {"providers": providers, **(settings or {})}}),
@@ -327,5 +328,57 @@ def test_download_links_preselect_best_quality_and_send_tab(browser):
         assert payload.get("size_hint") is None
         assert payload["referer"] == "https://site.example.com/watch"
         assert page.evaluate("window.__sentTabIds") == [1]
+    finally:
+        page.close()
+
+
+def test_server_status_follows_server_while_popup_is_open(browser):
+    server = {"up": True, "settings_reads": 0}
+
+    def status(route):
+        if server["up"]:
+            route.fulfill(json={"active_count": 2, "queued_count": 1, "version": "9.9"})
+        else:
+            route.abort()
+
+    page = open_popup(browser, [], paused_clock=True, status=status)
+
+    def count_settings_read(request):
+        if request.url.endswith("/api/settings"):
+            server["settings_reads"] += 1
+
+    page.on("request", count_settings_read)
+    pill = page.locator("#server-status")
+    try:
+        assert pill.get_attribute("role") == "status"
+        page.wait_for_function("document.getElementById('server-status-text').textContent === 'Online · 2 active'")
+        assert pill.get_attribute("class") == "server-status online"
+        title = pill.get_attribute("title")
+        assert SERVER_URL in title
+        assert "v9.9" in title
+
+        server["up"] = False
+        page.clock.run_for(3100)
+        page.wait_for_function("document.getElementById('server-status-text').textContent === 'Offline'")
+        assert pill.get_attribute("class") == "server-status offline"
+        assert SERVER_URL in pill.get_attribute("title")
+
+        server["up"] = True
+        page.clock.run_for(3100)
+        page.wait_for_function("document.getElementById('server-status-text').textContent === 'Online · 2 active'")
+        # Settings were read when the popup opened; polling does not read them again.
+        assert server["settings_reads"] == 0
+    finally:
+        page.close()
+
+
+def test_slow_server_does_not_hold_up_stream_list(browser):
+    held = []
+    # The status request never answers; the stream list must not wait for it.
+    page = open_popup(browser, [], paused_clock=True, status=held.append)
+    try:
+        assert page.locator("#server-status-text").inner_text() == "Checking…"
+        assert page.locator("#server-status").get_attribute("class") == "server-status checking"
+        assert held
     finally:
         page.close()
