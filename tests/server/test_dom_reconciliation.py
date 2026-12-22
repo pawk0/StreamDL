@@ -1102,6 +1102,8 @@ def test_settings_dialog_reports_api_failures(browser_context, method, status, b
         page.goto(f"{BASE_TEST_URL}/")
         page.locator("#btn-open-settings").click()
         if method == "POST":
+            # Opens only after its fields are filled.
+            expect(page.locator("#modal-settings")).to_have_class("modal-backdrop open")
             page.locator('#form-settings button[type="submit"]').click()
         expect(page.locator("#toast-container .toast.error")).to_have_text(toast)
         # A failed load never opens the dialog; a failed save keeps it open for another try.

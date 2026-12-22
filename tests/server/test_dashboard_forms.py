@@ -20,9 +20,15 @@ def browser_context():
         browser.close()
 
 
+def open_settings(page):
+    """Open the dialog and wait until it is filled: edits made before that are overwritten."""
+    page.locator("#btn-open-settings").click()
+    expect(page.locator("#modal-settings")).to_have_class("modal-backdrop open")
+
+
 def open_settings_with_cards(page, cards):
     page.goto(f"{BASE_TEST_URL}/")
-    page.locator("#btn-open-settings").click()
+    open_settings(page)
     for i, (name, patterns) in enumerate(cards):
         page.locator("#btn-add-provider").click()
         page.locator(".provider-name-input").nth(i).fill(name)
@@ -120,6 +126,8 @@ def test_submit_buttons_ignore_a_second_click_while_saving(browser_context, open
         expect(page.locator(".btn-map-provider")).to_be_visible()
         if opener:
             page.locator(opener).click()
+            # The settings dialog opens only once it is filled.
+            expect(page.locator(".modal-backdrop.open")).to_have_count(1)
         with page.expect_request(lambda r: r.method == "POST"):
             page.locator(button).evaluate("b => { b.click(); b.click(); }")
         expect(page.locator(button)).to_be_disabled()
@@ -180,7 +188,7 @@ def test_small_text_contrast_and_target_sizes(browser_context):
         # Icons need 3:1.
         assert page.locator(".btn-copy").first.evaluate(CONTRAST_JS) >= 3
 
-        page.locator("#btn-open-settings").click()
+        open_settings(page)
         assert page.locator("#modal-settings .form-hint").first.evaluate(CONTRAST_JS) >= 4.5
         for selector in (".btn-map-provider", ".btn-copy", "#btn-close-settings"):
             box = page.locator(selector).first.bounding_box()
@@ -197,7 +205,7 @@ def test_provider_card_controls_share_one_line(browser_context, width):
     try:
         page.goto(f"{BASE_TEST_URL}/")
         page.add_style_tag(path=str(CSS_PATH))
-        page.locator("#btn-open-settings").click()
+        open_settings(page)
         add = page.locator("#btn-add-provider")
         add.click()
         assert add.evaluate("b => getComputedStyle(b).whiteSpace") == "nowrap"
@@ -306,15 +314,13 @@ def test_settings_save_sends_only_what_changed(browser_context):
     save, dialog = page.locator('#form-settings button[type="submit"]'), page.locator("#modal-settings")
     try:
         page.goto(f"{BASE_TEST_URL}/")
-        page.locator("#btn-open-settings").click()
+        open_settings(page)
         page.locator("#setting-quality").select_option("480p")
         save.click()
         expect(dialog).not_to_have_class("modal-backdrop open")
         assert posted == [{"default_quality": "480p"}]
 
-        page.locator("#btn-open-settings").click()
-        # Opens only after its fields are filled again.
-        expect(dialog).to_have_class("modal-backdrop open")
+        open_settings(page)
         page.locator(".provider-limit-input").fill("3")
         save.click()
         expect(dialog).not_to_have_class("modal-backdrop open")
