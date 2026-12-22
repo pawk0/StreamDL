@@ -254,7 +254,7 @@ StreamDL/
 │   ├── content.js              # DOM media, embedded player & download button scanner
 │   ├── page_hooks.js           # Player setup hooks (runs in the page's own world)
 │   ├── utils.js                # Shared stream analysis, header derivation & storage utils
-│   ├── icons/                  # 16px, 48px, 128px icons
+│   ├── icons/                  # 16px, 32px, 48px, 128px icons
 │   └── popup/
 │       ├── popup.html          # Extension popup UI
 │       ├── popup.css           # Modern popup styling
