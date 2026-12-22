@@ -319,7 +319,7 @@ def test_download_links_preselect_best_quality_and_send_tab(browser):
             "[Download] MP4 Preview, 70.54 Kb (example.com)",
         ]
         assert page.text_content("#stream-filename") == "MP4 1080p, 117.00 Mb"
-        assert page.text_content("#stream-type-badge") == "Download Link"
+        assert page.text_content("#stream-type-text") == "Download Link"
 
         page.click("#btn-download-stream")
         page.wait_for_function("window.__sentDownloads.length === 1")
@@ -443,5 +443,36 @@ def test_copy_reports_what_happened(browser, write, banner):
         page.evaluate(f"Object.defineProperty(navigator, 'clipboard', {{ value: {{ writeText: {write} }} }})")
         page.click("#btn-copy-url")
         expect(page.locator("#message-banner")).to_have_text(banner)
+    finally:
+        page.close()
+
+
+def test_badges_and_layout(browser):
+    streams = [STREAMS[0], {**STREAMS[1], "isMaster": False}]
+    page = open_popup(browser, [], streams=streams)
+    try:
+        assert page.locator("#stream-provider-badge").inner_text() == "example.com"
+        star = page.locator("#stream-type-badge svg")
+        expect(page.locator("#stream-type-text")).to_have_text("Master Playlist")
+        expect(star).to_be_visible()
+        page.select_option("#select-stream-choice", streams[1]["url"])
+        expect(page.locator("#stream-type-text")).to_have_text("MP4 Video")
+        expect(star).to_be_hidden()
+
+        card, button = page.locator("#stream-section").bounding_box(), page.locator("#btn-download-page").bounding_box()
+        assert card is not None
+        assert button is not None
+        assert button["y"] > card["y"] + card["height"]
+    finally:
+        page.close()
+
+
+def test_reduced_motion_stops_popup_animations(browser):
+    page = open_popup(browser, [], paused_clock=True)
+    page.emulate_media(reduced_motion="reduce")
+    try:
+        page.click("#btn-download-page")
+        expect(page.locator("#message-banner")).to_have_css("animation-name", "none")
+        expect(page.locator("#btn-download-page")).to_have_css("transition-duration", "0s")
     finally:
         page.close()
