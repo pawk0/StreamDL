@@ -6,12 +6,11 @@
 - Lint: `uv run ruff check <path>`
 - Types: `uv run pyrefly check`
 - Tests: `uv run pytest` (parallel via pytest-xdist; add `-n 0` to run serially, e.g. for `pdb` or `-s`)
-- Without uv, call the venv interpreter instead, e.g. `.\.venv\Scripts\python.exe -m pytest`.
 
 ## Dependencies
 
 - Declare dependencies in `pyproject.toml` (`[project]` for runtime, `[dependency-groups] dev` for tooling); `uv.lock` is the source of truth.
-- Never hand-edit `uv.lock`, `requirements.txt` or `requirements-dev.txt`. After any dependency change run `uv lock`, then `uv export --no-dev --no-hashes -o requirements.txt` and `uv export --no-hashes -o requirements-dev.txt`, and commit all four files together.
+- Never hand-edit `uv.lock`. After any dependency change run `uv lock` and commit it together with `pyproject.toml`.
 - `setup.bat` deliberately upgrades yt-dlp past the locked version because sites change often. Do not treat that drift as a bug.
 
 ## Code

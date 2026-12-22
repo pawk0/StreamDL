@@ -61,8 +61,7 @@ A modern, robust personal media archiving solution that captures video streams d
 ## Getting Started
 
 ### Prerequisites
-- **[uv](https://docs.astral.sh/uv/)** (recommended). Windows: `winget install --id=astral-sh.uv -e`. macOS: `brew install uv`. Linux/macOS without Homebrew: `curl -LsSf https://astral.sh/uv/install.sh | sh`. With uv installed, a separate Python install is optional; uv downloads a suitable interpreter automatically.
-- **Python 3.13+** if you don't use uv (Python 3.13 and 3.14 are verified and supported)
+- **[uv](https://docs.astral.sh/uv/)** (required). Windows: `winget install --id=astral-sh.uv -e`. macOS: `brew install uv`. Linux/macOS without Homebrew: `curl -LsSf https://astral.sh/uv/install.sh | sh`. You don't need to install Python separately: uv downloads a suitable interpreter (3.13 or newer) if none is installed.
 - **ffmpeg** (Used for merging video and audio streams into a single MP4). Windows: `winget install --id=Gyan.FFmpeg -e`. macOS: `brew install ffmpeg`. Debian/Ubuntu: `sudo apt install ffmpeg`.
 
 ---
@@ -79,7 +78,7 @@ We provide automated 1-click Windows batch scripts:
    .\setup.bat
    ```
    *This automatically creates the `.venv` virtual environment and installs `fastapi`, `uvicorn`, `pydantic`, `jinja2`, `yt-dlp`, and `pycryptodomex`.*
-   When `uv` is on `PATH`, setup installs the exact versions pinned in `uv.lock` (`uv sync --locked`). Without uv, it falls back to `python -m venv` and `pip install -r requirements.txt`. Either way, `yt-dlp` is then upgraded to its newest release, because sites change often; re-run `setup.bat` to pick up a new yt-dlp.
+   Setup needs `uv` on `PATH`. It installs the exact versions pinned in `uv.lock` (`uv sync --locked`), then upgrades `yt-dlp` to its newest release, because sites change often; re-run `setup.bat` to pick up a new yt-dlp.
 
    To also install the test, lint and type-check tools (pytest, httpx2, Playwright with Chromium and Firefox, ruff, pyrefly), run `.\setup.bat --dev`.
 
@@ -136,15 +135,6 @@ uv pip install --upgrade yt-dlp
 ```
 
 Start the server with `.venv/bin/python` rather than `uv run`: `uv run` re-syncs the environment and would downgrade yt-dlp to the version pinned in `uv.lock`. Use `uv sync --locked` (without `--no-dev`) to also install the development tools.
-
-Without uv, use the pip fallback:
-
-```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python -m pip install --upgrade yt-dlp
-.venv/bin/python run_server.py
-```
 
 For detailed diagnostics, start it with `VIDEO_DL_DEBUG=1 .venv/bin/python run_server.py`.
 
@@ -214,9 +204,7 @@ StreamDL/
 ├── .venv/                      # Python virtual environment
 ├── pyproject.toml              # Dependencies, dev tooling group, pytest & pyrefly config
 ├── uv.lock                     # Locked dependency versions (source of truth)
-├── requirements.txt            # Pinned runtime deps exported from uv.lock (pip fallback)
-├── requirements-dev.txt        # Pinned runtime + dev deps exported from uv.lock (pip fallback)
-├── setup.bat                   # 1-click setup: uv if available, else venv + pip (`--dev` adds test tooling)
+├── setup.bat                   # 1-click setup with uv (`--dev` adds test tooling)
 ├── run_server.bat              # 1-click server launch script
 ├── run_server.py               # Server entry point
 ├── settings.json               # Persisted user settings
@@ -305,16 +293,12 @@ uv run ruff check .
 uv run pyrefly check
 ```
 
-Without uv, run the same tools through the venv interpreter, e.g. `.\.venv\Scripts\python.exe -m pytest` on Windows or `.venv/bin/python -m pytest` on macOS and Linux.
-
 ### Updating dependencies
 
-`pyproject.toml` declares the dependencies and `uv.lock` pins them. After changing either, regenerate the lock and the pip fallback files, and commit all of them:
+`pyproject.toml` declares the dependencies and `uv.lock` pins them. After changing `pyproject.toml`, regenerate the lock and commit both files:
 
 ```powershell
 uv lock                      # or: uv lock --upgrade-package yt-dlp
-uv export --no-dev --no-hashes -o requirements.txt
-uv export --no-hashes -o requirements-dev.txt
 ```
 
 ---
