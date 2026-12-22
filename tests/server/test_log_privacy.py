@@ -158,6 +158,18 @@ def test_recent_log_is_redacted_while_the_console_is_not(client, monkeypatch):
     assert late.title == "Later Title"
 
 
+def test_recent_log_covers_names_dropped_after_being_learned_late(isolated_env, monkeypatch):
+    monkeypatch.setattr(log_privacy, "_MAX_NAMES", 5)
+    log_line("Found Later Title and Later Title 2")
+    removed = DownloadTask("t6", "https://late.example/", title="Later Title")
+    del removed
+    gc.collect()
+    for i in range(10):
+        log_line(f"https://cdn.other{i}.example/")
+    assert "later title" not in log_privacy._names
+    assert re.fullmatch(r"Found title-(\w{6}) and title-\1 2", log_privacy.recent_log().splitlines()[0])
+
+
 def test_recent_log_keeps_only_the_latest_lines(isolated_env):
     for i in range(log_privacy._MAX_RECENT + 2):
         log_line(f"line {i}")

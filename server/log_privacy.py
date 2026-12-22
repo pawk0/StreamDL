@@ -19,6 +19,7 @@ import secrets
 import threading
 import urllib.parse
 from collections import OrderedDict, deque
+from collections.abc import Mapping
 from pathlib import Path
 from typing import override
 from weakref import WeakKeyDictionary
@@ -105,8 +106,16 @@ def _remember(text: str, alias: str, task: object = None) -> None:
         # Also kept here, for lines logged after the task was removed from the list.
         _names[text] = alias
         _names.move_to_end(text)
+        dropped: dict[str, str] = {}
         while len(_names) > _MAX_NAMES:
-            _names.popitem(last=False)
+            name, replacement = _names.popitem(last=False)
+            dropped[name] = replacement
+        if dropped:
+            # recent_log can no longer apply these to lines logged before they were learned.
+            for i, line in enumerate(_recent):
+                redacted = _replace_names(line, dropped)
+                if redacted != line:
+                    _recent[i] = redacted
 
 
 def _remember_name(kind: str, name: str | None, task: object) -> None:
@@ -165,10 +174,13 @@ def _redact_url(match: re.Match[str]) -> str:
 
 
 def _redact_names(text: str) -> str:
-    lowered = text.lower()
     with _lock:
-        known = (*_task_names.values(), _names, _paths)
-        found = {name: alias for names in known for name, alias in names.items() if name in lowered}
+        return _replace_names(text, *_task_names.values(), _names, _paths)
+
+
+def _replace_names(text: str, *known: Mapping[str, str]) -> str:
+    lowered = text.lower()
+    found = {name: alias for names in known for name, alias in names.items() if name in lowered}
     if not found:
         return text
     # Longest first: a file name before the title it starts with, a folder before its parent.
