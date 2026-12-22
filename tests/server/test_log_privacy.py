@@ -127,6 +127,45 @@ def test_formatter_follows_the_setting_and_covers_tracebacks(client):
     assert formatter.format(record).count(MASTER) == 2
 
 
+def log_line(message):
+    record = logging.LogRecord("x", logging.INFO, "f", 1, message, None, None)
+    return PrivateLogFormatter(logging.Formatter("%(message)s")).format(record)
+
+
+def test_recent_log_is_redacted_while_the_console_is_not(client, monkeypatch):
+    monkeypatch.setattr(log_privacy, "_MAX_NAMES", 5)
+    removed = DownloadTask("t4", MASTER, title=TITLE, provider_name="HostNick")
+    message = f"\x1b[32mINFO\x1b[0m Task t4 [HostNick] '{TITLE}' from {MASTER}"
+    assert log_line(message) == message
+    del removed
+    gc.collect()
+    # Pushes the removed task's names out of memory.
+    for i in range(10):
+        log_line(f"https://cdn.other{i}.example/")
+    log_line("Found Later Title")
+    late = DownloadTask("t5", "https://late.example/", title="Later Title")
+
+    response = client.get("/api/logs")
+    assert response.headers["content-type"].startswith("text/plain")
+    assert response.headers["cache-control"] == "no-store"
+    lines = response.text.splitlines()
+    assert len(lines) == 12
+    assert re.fullmatch(
+        r"INFO Task t4 \[provider-\w{6}\] 'title-\w{6}' from https://sub-\w{6}\.site-\w{6}/hls2/01/id-\w{6}/id-\w{6}/master\.m3u8",
+        lines[0],
+    ), lines[0]
+    assert re.fullmatch(r"Found title-\w{6}", lines[-1]), lines[-1]
+    assert late.title == "Later Title"
+
+
+def test_recent_log_keeps_only_the_latest_lines(isolated_env):
+    for i in range(log_privacy._MAX_RECENT + 2):
+        log_line(f"line {i}")
+    lines = log_privacy.recent_log().splitlines()
+    assert len(lines) == log_privacy._MAX_RECENT
+    assert (lines[0], lines[-1]) == ("line 2", f"line {log_privacy._MAX_RECENT + 1}")
+
+
 def test_redact_handlers_wraps_each_handler_once():
     logger = logging.getLogger("test_log_privacy.handlers")
     handler = logging.StreamHandler()

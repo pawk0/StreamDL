@@ -6,6 +6,9 @@ keeps its alias until the server restarts, so lines can still be compared with e
 
 URLs and paths are recognised by their form. Titles, file names, provider names and hosts outside
 a URL are not, so the code that learns one reports it here (see remember_task and remember_file).
+
+The latest lines are also kept in memory, always redacted, so a problem that already happened can
+be shared whether or not the console was being redacted (see recent_log).
 """
 
 import hashlib
@@ -15,11 +18,12 @@ import re
 import secrets
 import threading
 import urllib.parse
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from pathlib import Path
 from typing import override
 from weakref import WeakKeyDictionary
 
+from server.diagnostics import strip_terminal_codes
 from server.utils import is_generic_title, registrable_domain, site_label
 
 logger = logging.getLogger("video_dl.log_privacy")
@@ -29,6 +33,8 @@ _KEY = secrets.token_bytes(16)
 # How many names no listed task owns are looked for in each line; the least recently seen are dropped.
 _MAX_NAMES = 500
 _MIN_NAME_LENGTH = 3
+# How many log records recent_log goes back; debug logging writes several for each request.
+_MAX_RECENT = 5000
 # Site names and IDs are taken from addresses rather than given by anyone, so short ones,
 # which could match ordinary words, are left alone.
 _MIN_ID_LENGTH = 5
@@ -63,6 +69,8 @@ _names: OrderedDict[str, str] = OrderedDict()
 # The names each task can still be logged by, kept for as long as the task itself exists.
 _task_names: WeakKeyDictionary[object, dict[str, str]] = WeakKeyDictionary()
 _paths: dict[str, str] = {}
+# The latest log records, already redacted.
+_recent: deque[str] = deque(maxlen=_MAX_RECENT)
 
 
 def redaction_enabled() -> bool:
@@ -219,7 +227,11 @@ def remember_task(task: object, url: str, title: str | None, provider: str | Non
 
 
 class PrivateLogFormatter(logging.Formatter):
-    """Formats with another formatter, then redacts the result while redaction is enabled."""
+    """Formats with another formatter, then redacts the result while redaction is enabled.
+
+    Every record is redacted for recent_log, even while the console shows it as it is: by the
+    time someone asks for the log, the names of removed tasks may have been dropped.
+    """
 
     def __init__(self, inner: logging.Formatter) -> None:
         super().__init__()
@@ -228,7 +240,19 @@ class PrivateLogFormatter(logging.Formatter):
     @override
     def format(self, record: logging.LogRecord) -> str:
         text = self.inner.format(record)
-        return redact_line(text) if _enabled else text
+        redacted = redact_line(text)
+        with _lock:
+            # uvicorn colors its lines on a terminal.
+            _recent.append(strip_terminal_codes(redacted))
+        return redacted if _enabled else text
+
+
+def recent_log() -> str:
+    """The latest log lines, redacted whatever the redact_logs setting says."""
+    with _lock:
+        lines = list(_recent)
+    # Again, for names that were only learned after the line was logged.
+    return "".join(f"{_redact_names(line)}\n" for line in lines)
 
 
 def redact_handlers(*names: str) -> None:

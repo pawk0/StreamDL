@@ -13,7 +13,7 @@ import uvicorn
 from fastapi import APIRouter, Depends, FastAPI, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.sse import EventSourceResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -41,7 +41,7 @@ from server.config import (
 from server.diagnostics import apply_debug_logging, console_safe, debug_forced
 from server.downloader import DownloadManager, DuplicateTaskError, QueueMove
 from server.events import QueuePublisher
-from server.log_privacy import PrivateLogFormatter, apply_log_redaction, redact_handlers
+from server.log_privacy import PrivateLogFormatter, apply_log_redaction, recent_log, redact_handlers
 from server.models import (
     ActionResponse,
     DomainError,
@@ -317,6 +317,12 @@ def clear_task(task_id: str, manager: Manager):
 @action_route("/api/settings", method="GET")
 def manage_settings():
     return {"success": True, "settings": load_settings()}
+
+
+@router.get("/api/logs", response_class=PlainTextResponse)
+def get_logs():
+    """The server's latest log lines with websites, titles and folders redacted, for sharing."""
+    return PlainTextResponse(recent_log(), headers={"Cache-Control": "no-store"})
 
 
 # Held from a save until it is applied, so overlapping updates apply in the order they were saved.

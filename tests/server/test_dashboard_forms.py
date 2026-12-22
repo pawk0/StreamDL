@@ -392,3 +392,33 @@ def test_redact_logs_toggle_loads_and_saves(browser_context):
         assert settings["redact_logs"] is False
     finally:
         page.close()
+
+
+@pytest.mark.parametrize(
+    ("response", "toast", "text"),
+    [
+        ({"body": "line 1\nline 2\n"}, "Redacted log copied", "line 1\nline 2\n"),
+        ({"body": ""}, "The log is empty", None),
+        ({"status": 500}, "Failed to load the log", None),
+    ],
+    ids=["copied", "empty", "failed"],
+)
+def test_copy_redacted_log(browser_context, response, toast, text):
+    page = open_rendered_dashboard(browser_context, [], saved_settings())
+    page.add_init_script("""
+        window.copied = null;
+        Object.defineProperty(navigator, 'clipboard', { value: { writeText: async t => { window.copied = t; } } });
+        Object.defineProperty(window, 'isSecureContext', { value: true });
+    """)
+    page.route(f"{BASE_TEST_URL}/api/logs", lambda route: route.fulfill(content_type="text/plain", **response))
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        open_settings(page)
+        page.locator("#btn-copy-log").click()
+        expect(page.locator("#toast-container .toast")).to_have_text(toast)
+        assert page.evaluate("window.copied") == text
+        # Copying neither saves nor closes the dialog.
+        expect(page.locator("#modal-settings")).to_have_class("modal-backdrop open")
+        expect(page.locator("#btn-copy-log")).to_be_enabled()
+    finally:
+        page.close()

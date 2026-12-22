@@ -43,7 +43,7 @@ The StreamDL browser companion extension requests only the minimum necessary per
 
 - **Server Configuration**: User settings (such as download paths, concurrency limits, and provider definitions) are saved locally in `settings.json` within your project folder.
 - **Downloaded Media**: Media files are saved exclusively to the destination folder you configure on your local file system.
-- **Logs**: Download task status and logs are kept strictly in local memory and can be cleared at any time from the web dashboard.
+- **Logs**: Download task status and logs are kept strictly in local memory. Finished tasks can be cleared at any time from the web dashboard; the recent log lines kept for **Copy Redacted Log** have names and links redacted and are discarded when the server stops.
 - **Source Page URL**: The page a download was queued from is shown on that task in the dashboard, held only in local memory, and removed when the task is cleared or the server stops. It is never sent to the media host.
 
 ---
