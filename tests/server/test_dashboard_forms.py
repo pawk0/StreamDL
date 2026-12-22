@@ -3,6 +3,7 @@ import pytest
 from playwright.sync_api import expect, sync_playwright
 
 from server.config import load_settings, save_settings
+from tests.contrast import CONTRAST_JS
 from tests.server.test_dom_reconciliation import BASE_TEST_URL, CSS_PATH, open_rendered_dashboard, saved_settings
 
 TASK = {"id": "t", "title": "T", "url": "https://example.com/v.mp4", "page_url": "https://example.com/watch",
@@ -139,21 +140,6 @@ def test_broken_thumbnail_shows_the_play_icon(browser_context):
         page.close()
 
 
-# Contrast of an element's text against the solid colours behind it, opacity included.
-CONTRAST_JS = r"""el => {
-  const parse = s => { const m = s.match(/[\d.]+/g).map(Number); return [m[0], m[1], m[2], m[3] ?? 1]; };
-  const over = (a, b) => [0, 1, 2].map(i => a[i] * a[3] + b[i] * (1 - a[3]));
-  const lum = c => { const f = c.map(v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
-    return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]; };
-  const chain = []; for (let e = el; e; e = e.parentElement) chain.unshift(e);
-  let bg = [0, 0, 0], opacity = 1;
-  for (const e of chain) { const s = getComputedStyle(e); bg = over(parse(s.backgroundColor), bg); opacity *= s.opacity; }
-  const color = parse(getComputedStyle(el).color); color[3] *= opacity;
-  const [hi, lo] = [lum(over(color, bg)), lum(bg)].sort((a, b) => b - a);
-  return (hi + 0.05) / (lo + 0.05);
-}"""
-
-
 def test_small_text_contrast_and_target_sizes(browser_context):
     tasks = [{**TASK, "id": s, "status": s, "error_message": "Broke"} for s in ("queued", "processing", "failed")]
     page = open_rendered_dashboard(browser_context, tasks)
@@ -163,7 +149,7 @@ def test_small_text_contrast_and_target_sizes(browser_context):
         page.add_style_tag(content="*, *::before { transition: none !important; animation: none !important; }")
         page.locator(".task-item").first.wait_for()
         for selector in (".stat-footer", ".task-url", ".task-url-label", ".task-size-unknown",
-                         ".badge-processing", ".badge-failed", ".task-error-text"):
+                         ".badge-processing", ".badge-failed", ".task-error-text", "#btn-submit-download"):
             assert page.locator(selector).first.evaluate(CONTRAST_JS) >= 4.5, selector
         # Icons need 3:1.
         assert page.locator(".btn-copy").first.evaluate(CONTRAST_JS) >= 3

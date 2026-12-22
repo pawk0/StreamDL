@@ -78,10 +78,13 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // Copy Stream URL
   if (btnCopyUrl) {
-    btnCopyUrl.addEventListener("click", () => {
-      if (currentStreamUrl) {
-        navigator.clipboard.writeText(currentStreamUrl);
+    btnCopyUrl.addEventListener("click", async () => {
+      if (!currentStreamUrl) return;
+      try {
+        await navigator.clipboard.writeText(currentStreamUrl);
         showBanner("Stream URL copied to clipboard!", "success");
+      } catch (_) {
+        showBanner("Could not copy the stream URL.", "error");
       }
     });
   }
@@ -352,9 +355,14 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   // Download Page URL Action (Direct yt-dlp page extractor)
-  btnDownloadPage.addEventListener("click", () => {
+  btnDownloadPage.addEventListener("click", async () => {
     if (!activeTab || !activeTab.url) return;
-    queueDownload({ url: activeTab.url, referer: activeTab.url });
+    btnDownloadPage.disabled = true;
+    try {
+      await queueDownload({ url: activeTab.url, referer: activeTab.url });
+    } finally {
+      btnDownloadPage.disabled = false;
+    }
   });
 
   // Link to Web UI Dashboard
