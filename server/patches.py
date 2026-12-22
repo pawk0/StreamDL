@@ -152,13 +152,15 @@ def _patch_request_gate() -> None:
         url = _request_url(req)
         if not isinstance(gate, RequestGate) or url is None:
             return original(self, req)
-        gate.before(url)
+        sent_at = gate.before(url)
         try:
             response = original(self, req)
         except HTTPError as err:
-            gate.after(url, err.status, err.response.headers.get("Retry-After"), err.response.url)
+            gate.after(
+                url, err.status, err.response.headers.get("Retry-After"), err.response.url, sent_at=sent_at,
+            )
             raise
-        gate.after(url, response.status, response_url=response.url)
+        gate.after(url, response.status, response_url=response.url, sent_at=sent_at)
         return response
 
     cast(Any, urlopen)._video_dl_patched = True

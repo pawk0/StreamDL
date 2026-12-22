@@ -74,7 +74,7 @@ class _HostState:
     next_request: float = 0.0
     cooldown_until: float = 0.0
     # 429s in a row, each one after the previous cooldown ended; reset by any other response
-    # outside a cooldown.
+    # to a request sent after the cooldown.
     strikes: int = 0
 
 
@@ -153,15 +153,20 @@ class HostThrottle:
                 self._group_holds[group] = max(self._group_holds.get(group, 0.0), hold)
             return wait
 
-    def succeeded(self, host: str) -> None:
+    def now(self) -> float:
+        """The current time on the throttle's clock, as `succeeded` takes it."""
+        return self._clock()
+
+    def succeeded(self, host: str, sent_at: float | None = None) -> None:
         """Record a response other than 429: the next 429 starts over at the base cooldown.
 
-        One that arrives during a cooldown was requested before it began, so it does not show
-        that the host accepts requests again and changes nothing.
+        Only one to a request sent (`sent_at`, by default now) after the last cooldown ended
+        shows that the host accepts requests again. One sent earlier was already on its way
+        when the cooldown began, however late its response arrives, and changes nothing.
         """
         with self._lock:
             state = self._state(host)
-            if self._clock() >= state.cooldown_until:
+            if (self._clock() if sent_at is None else sent_at) >= state.cooldown_until:
                 state.strikes = 0
 
     def cooldown_remaining(self, host: str) -> float:
@@ -230,18 +235,20 @@ class RequestGate:
             self._showing = remaining is not None
             self.on_cooldown(remaining)
 
-    def before(self, url: str) -> None:
-        """Wait until a request to `url` may be sent."""
+    def before(self, url: str) -> float:
+        """Wait until a request to `url` may be sent; the time it is sent, for `after`."""
         host = request_host(url)
         if host is not None:
             self.throttle.wait_turn(host, self.delay, self.check, self._show)
         # The cooldown a 429 showed can end before the retry comes: clear it either way.
         self._show(None)
+        return self.throttle.now()
 
     def after(
         self, url: str, status: int, retry_after: str | None = None, response_url: str | None = None,
+        sent_at: float | None = None,
     ) -> None:
-        """Record the HTTP status the request for `url` ended with.
+        """Record the HTTP status the request for `url`, sent at `sent_at`, ended with.
 
         yt-dlp follows redirects inside one request, so `response_url` (where it ended) can be
         on another host. A 429 then holds both hosts: the one that refused, which other
@@ -252,7 +259,7 @@ class RequestGate:
         ))
         if status != HTTP_TOO_MANY_REQUESTS:
             for host in hosts:
-                self.throttle.succeeded(host)
+                self.throttle.succeeded(host, sent_at)
             return
         seconds = parse_retry_after(retry_after)
         note = "" if retry_after else " (no Retry-After)"

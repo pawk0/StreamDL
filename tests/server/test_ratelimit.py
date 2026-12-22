@@ -1,4 +1,6 @@
+import contextlib
 import email.utils
+import io
 import logging
 import threading
 import time
@@ -8,6 +10,7 @@ from typing import Any, cast, override
 
 import pytest
 from yt_dlp import YoutubeDL
+from yt_dlp.networking.common import RequestDirector, Response
 from yt_dlp.networking.exceptions import HTTPError
 
 from server import ratelimit
@@ -241,6 +244,45 @@ def test_gate_shares_one_cooldown_between_tasks(throttle, clock, caplog):
     first.after("https://example.net/a_converted56.ts", 200)
     first.after("https://example.net/a_converted57.ts", 429, "7")
     assert throttle.cooldown_remaining("example.net") == pytest.approx(7.0)
+
+
+@pytest.mark.parametrize("status", [200, 404])
+def test_late_response_to_an_early_request_keeps_the_streak(monkeypatch, clock, throttle, status):
+    """Through the patched urlopen: a slow request outlives a cooldown another request started."""
+    gate = RequestGate("task-1", 0.0, _no_check, throttle=throttle)
+    url = "https://example.net/a.ts"
+    cooldowns = []
+    meanwhile = []
+
+    def refuse():
+        gate.after(url, 429)
+        cooldowns.append(throttle.cooldown_remaining("example.net"))
+        clock.now += cooldowns[-1] + 1
+
+    def send(_director, _request):
+        # What happens while the request is on its way.
+        for event in meanwhile:
+            event()
+        response = Response(io.BytesIO(b""), url, {}, status=status)
+        if status != 200:
+            raise HTTPError(response)
+        return response
+
+    monkeypatch.setattr(RequestDirector, "send", send)
+
+    def request(ydl):
+        with contextlib.suppress(HTTPError):
+            ydl.urlopen(url)
+
+    with YoutubeDL(cast(Any, {"quiet": True, REQUEST_GATE_PARAM: gate})) as ydl:
+        meanwhile.append(refuse)
+        request(ydl)
+        refuse()
+        # A request sent after the cooldown does show that the host has recovered.
+        meanwhile.clear()
+        request(ydl)
+        refuse()
+    assert cooldowns == [COOLDOWN_BASE_SECONDS, 2 * COOLDOWN_BASE_SECONDS, COOLDOWN_BASE_SECONDS]
 
 
 def _serve_hls(segments, limited):
