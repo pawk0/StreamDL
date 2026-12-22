@@ -3,6 +3,7 @@
 import http.server
 import threading
 from collections.abc import Iterator
+from pathlib import Path
 from typing import cast, override
 
 import pytest
@@ -39,6 +40,8 @@ class MediaHost(http.server.ThreadingHTTPServer):
         self.requests: list[str] = []
         self.cookies: list[str | None] = []
         self.responses = dict(RESPONSES)
+        # Paths whose next response is cut off halfway, after which they are gone.
+        self.dies_midway: set[str] = set()
 
     @property
     def base(self) -> str:
@@ -70,6 +73,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Set-Cookie", "seen=1; Path=/")
         self.end_headers()
         if self.command == "GET":
+            if self.path in host.dies_midway:
+                del host.responses[self.path]
+                body = body[:len(body) // 2]
+                self.close_connection = True
             self.wfile.write(body)
 
     do_HEAD = do_GET  # noqa: N815 - name set by BaseHTTPRequestHandler
@@ -204,6 +211,62 @@ def test_refused_lookup_link_is_looked_up_again(isolated_env, host, looked_up, r
 
     assert (task.status, task.error_message) == ("completed", None)
     assert host.requests == ["GET /video.mp4", "GET /page", "GET /new.mp4"]
+
+
+def _hls_page(host: MediaHost, name: str, segments: int, available: int) -> bytes:
+    """Serve a page playing the `name` stream, with only its first `available` segments still up."""
+    entries = "".join(f"#EXTINF:4,\n/{name}{index}.ts\n" for index in range(segments))
+    playlist = f"#EXTM3U\n#EXT-X-TARGETDURATION:4\n{entries}#EXT-X-ENDLIST\n"
+    host.responses[f"/{name}.m3u8"] = (HLS, playlist.encode())
+    for index in range(available):
+        host.responses[f"/{name}{index}.ts"] = ("video/mp2t", b"\x47\0" + f"{name}{index}".encode() * 200)
+    page = f'<html><title>Clip</title><video><source src="/{name}.m3u8" type="application/x-mpegURL"></video></html>'
+    host.responses["/page"] = ("text/html", page.encode())
+    return b"".join(host.responses[f"/{name}{index}.ts"][1] for index in range(available))
+
+
+def test_dead_lookup_link_starts_over_only_without_saved_data(isolated_env, host, monkeypatch):
+    """A resolver's fresh link can lead to another encode, so it never continues a partial file."""
+    monkeypatch.setattr("server.engine.retry_backoff", lambda n: 0.0)
+    links = {"now": "/old.mp4"}
+
+    def resolver(url: str, headers: dict[str, str] | None) -> tuple[str, dict[str, str]]:
+        return host.base + links["now"], {}
+
+    for task_id, drops_midway in (("refused", False), ("dropped", True)):
+        host.responses["/old.mp4"] = ("video/mp4", VIDEO)
+        links["now"] = "/old.mp4"
+        task = DownloadTask(task_id, f"{host.base}/embed/{task_id}")
+        probe_download_size(task, resolver)
+
+        links["now"] = "/new.mp4"
+        host.responses["/new.mp4"] = ("video/mp4", VIDEO[:20] + b"\1" * 5000)
+        if drops_midway:
+            host.dies_midway.add("/old.mp4")
+        else:
+            del host.responses["/old.mp4"]
+        host.requests.clear()
+        execute_download(task, str(isolated_env["download_dir"]), resolver)
+
+        if drops_midway:
+            assert task.status == "failed"
+            assert "GET /new.mp4" not in host.requests
+        else:
+            assert (task.status, task.error_message) == ("completed", None)
+            assert task.filepath is not None
+            assert Path(task.filepath).read_bytes() == host.responses["/new.mp4"][1]
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_reused_playlist_downloads_every_segment(isolated_env, host, looked_up, threads):
+    save_settings({"concurrent_fragment_downloads": threads})
+    content = _hls_page(host, "seg", segments=12, available=12)
+    task = looked_up("/page")
+    execute_download(task, str(isolated_env["download_dir"]))
+
+    assert (task.status, task.error_message) == ("completed", None)
+    assert task.filepath is not None
+    assert Path(task.filepath).read_bytes() == content
 
 
 @pytest.mark.parametrize("change", ["expired", "tls_mode", "retry"])

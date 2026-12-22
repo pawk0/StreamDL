@@ -615,6 +615,11 @@ def _saved_size(part: str, final: str | None) -> int:
     return 0
 
 
+def _has_saved_data(task: DownloadTask) -> bool:
+    """Whether any file the task wrote holds data."""
+    return any(_saved_size(path, None) > 0 for path in task.tracked_files)
+
+
 def _is_staged(path: str, staging: str) -> bool:
     """True when path is directly inside the (absolute) staging folder."""
     # Path equality follows the platform's case rules, as os.path.normcase did.
@@ -1184,7 +1189,9 @@ def execute_download(
         try:
             attempt(lookup)
         except Exception as err:
-            if lookup is None or not may_be_expired_link(err):
+            # Once data is saved, a fresh link must not continue it unasked: it can lead to
+            # another encode of the video, and the joined file would still read as completed.
+            if lookup is None or not may_be_expired_link(err) or _has_saved_data(task):
                 raise
             raise_if_interrupted(task)
             release_file_handles(task.tracked_files)
