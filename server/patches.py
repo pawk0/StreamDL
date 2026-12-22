@@ -14,6 +14,7 @@ import yt_dlp
 import yt_dlp.utils
 import yt_dlp.utils._utils
 from yt_dlp.downloader.fragment import FragmentFD
+from yt_dlp.downloader.hls import HlsFD
 from yt_dlp.networking.common import Request, RequestHandler, Response
 from yt_dlp.networking.exceptions import HTTPError
 
@@ -60,11 +61,16 @@ def apply_ytdlp_patches() -> None:
        saves its fragment as the resume point. The resume point also records the partial
        file's size, and a resumed download first cuts the file back to it (see
        _patch_fragment_output).
+
+    6. HLS livestream warning:
+       yt-dlp's "Live HLS streams are not supported" warning is dropped for playlists that
+       are marked as complete (see _patch_hls_live_warning).
     """
     _patch_http_headers()
     _patch_request_gate()
     _patch_fragment_resume_point()
     _patch_fragment_output()
+    _patch_hls_live_warning()
     orig_determine_ext: Any = getattr(yt_dlp.utils, "_orig_determine_ext", None)
     if orig_determine_ext is None:
         orig_determine_ext = yt_dlp.utils.determine_ext
@@ -447,3 +453,48 @@ def _patch_fragment_output() -> None:
     fragment_type._prepare_frag_download = prepare_frag_download
     fragment_type.download_and_append_fragments = download_and_append_fragments
     fragment_type._write_ytdl_file = write_ytdl_file
+
+
+_HLS_LIVE_WARNING = "Live HLS streams are not supported by the native downloader"
+
+
+def _patch_hls_live_warning() -> None:
+    """Drop yt-dlp's livestream warning for HLS playlists that cannot be live.
+
+    yt-dlp guesses from the first segment's number: any playlist from its generic extractor
+    whose EXT-X-MEDIA-SEQUENCE is not 0 gets the warning, though many finished videos start
+    at 1. EXT-X-ENDLIST states that no segments will be added, so such a playlist is not
+    live. Without that tag the stream may be live and the warning stays.
+    """
+    hls_type = cast(Any, HlsFD)
+    original_download = hls_type.real_download
+    if getattr(original_download, "_video_dl_patched", False):
+        return
+
+    @wraps(original_download)
+    def real_download(self: Any, filename: str, info_dict: Any) -> Any:
+        original_can_download = self.can_download
+        original_warning = self.report_warning
+        complete = False
+
+        # real_download passes the playlist it fetched to can_download before it warns.
+        def can_download(manifest: str, *args: Any, **kwargs: Any) -> Any:
+            nonlocal complete
+            complete = any(line.strip() == "#EXT-X-ENDLIST" for line in manifest.splitlines())
+            return original_can_download(manifest, *args, **kwargs)
+
+        def report_warning(message: str, *args: Any, **kwargs: Any) -> None:
+            if complete and message.startswith(_HLS_LIVE_WARNING):
+                return
+            original_warning(message, *args, **kwargs)
+
+        self.can_download = can_download
+        self.report_warning = report_warning
+        try:
+            return original_download(self, filename, info_dict)
+        finally:
+            self.can_download = original_can_download
+            self.report_warning = original_warning
+
+    cast(Any, real_download)._video_dl_patched = True
+    hls_type.real_download = real_download
