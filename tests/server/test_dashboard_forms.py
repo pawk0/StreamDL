@@ -279,3 +279,16 @@ def test_reduced_motion_stops_entrances_and_transitions(browser_context):
         expect(page.locator(".task-item")).to_have_css("animation-timing-function", "steps(1)")
     finally:
         page.close()
+
+
+@pytest.mark.parametrize(("width", "digits"), [(390, "normal"), (1280, "tabular-nums")])
+def test_tab_counts_use_narrow_digits_only_on_phones(browser_context, width, digits):
+    """Equal-width digits stop the tabs shifting, but at phone width they cost an extra line."""
+    page = open_rendered_dashboard(browser_context, [TASK])
+    page.set_viewport_size({"width": width, "height": 844})
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.add_style_tag(path=str(CSS_PATH))
+        expect(page.locator(".tab-btn").first).to_have_css("font-variant-numeric", digits)
+    finally:
+        page.close()

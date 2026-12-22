@@ -1533,6 +1533,8 @@ input[type="range"] {
   .tab-btn {
     padding: 6px 9px;
     font-size: 0.82rem;
+    /* Equal-width digits are wider, which can push the last tab onto a line of its own. */
+    font-variant-numeric: normal;
   }
 }
 
