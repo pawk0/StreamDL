@@ -1,0 +1,231 @@
+"""Optional redaction of the console log, so it can be shared without editing it by hand.
+
+Works on finished log lines (see PrivateLogFormatter), so tracebacks and other libraries' output
+are covered too. Hosts, IDs, titles and file names become aliases such as "site-3fa2c1". A value
+keeps its alias until the server restarts, so lines can still be compared with each other.
+
+URLs and paths are recognised by their form. Titles, file names, provider names and hosts outside
+a URL are not, so the code that learns one reports it here (see remember_task and remember_file).
+"""
+
+import hashlib
+import hmac
+import logging
+import re
+import secrets
+import threading
+import urllib.parse
+from collections import OrderedDict
+from pathlib import Path
+from typing import override
+
+from server.utils import is_generic_title, registrable_domain, site_label
+
+logger = logging.getLogger("video_dl.log_privacy")
+
+# Aliases are keyed with a value that is never logged, so they cannot be reversed by guessing.
+_KEY = secrets.token_bytes(16)
+# How many remembered names are looked for in each line; the least recently seen are dropped.
+_MAX_NAMES = 500
+_MIN_NAME_LENGTH = 3
+# Site names and IDs are taken from addresses rather than given by anyone, so short ones,
+# which could match ordinary words, are left alone.
+_MIN_ID_LENGTH = 5
+_MIN_SITE_LENGTH = 4
+
+# Names that are also ordinary words of the log.
+_LOG_WORDS = frozenset({
+    "debug", "download", "error", "file", "generic", "http", "https", "info", "python", "server",
+    "stream", "task", "video", "warning", "yt-dlp",
+})
+
+_URL = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+_URL_END = re.compile(r"[.,;:!?)\]}]+$")
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+# yt-dlp's own links, such as the one it asks bugs to be reported at.
+_PUBLIC_URL = re.compile(r"https://github\.com/yt-dlp/", re.IGNORECASE)
+
+_EXTENSION = re.compile(r"\.[a-z][a-z0-9]{1,4}$", re.IGNORECASE)
+# Path parts that say how a stream is served, not which one it is: "hls2", "master",
+# "index-v1-a1", "seg-12-v1-a1", "720p", and page words such as "embed".
+_PLAIN_SEGMENT = re.compile(
+    r"(?:[a-z]{1,2}|\d{1,2}|\d{3,4}p|api|dl|embed|file|files|get_file|media|player|stream|video|videos|watch"
+    r"|(?:audio|chunk|chunklist|dash|encryption|frag|fragment|hls|index|init|key|manifest|master|playlist"
+    r"|seg|segment|tracks)\d*(?:[-_](?:[a-z]\d{0,3}|\d{1,6}|\d{3,4}p))*)",
+    re.IGNORECASE,
+)
+
+_lock = threading.Lock()
+_enabled = False
+# Lowercase text to replace -> what replaces it.
+_names: OrderedDict[str, str] = OrderedDict()
+_paths: dict[str, str] = {}
+
+
+def redaction_enabled() -> bool:
+    return _enabled
+
+
+def apply_log_redaction(enabled: bool, download_dir: str) -> None:
+    """Follow the redact_logs setting from the next log line on; names are remembered either way."""
+    global _enabled
+    with _lock:
+        for path, alias in ((str(Path.home()), "~"), (download_dir, "<download folder>")):
+            if len(path) > _MIN_NAME_LENGTH:
+                _paths[path.lower()] = alias
+                # As a Windows path appears inside a quoted list or dict.
+                _paths[path.lower().replace("\\", "\\\\")] = alias
+    if enabled != _enabled:
+        _enabled = enabled
+        logger.info("Log redaction %s", "enabled" if enabled else "disabled")
+
+
+def _alias(kind: str, value: str) -> str:
+    return f"{kind}-{hmac.new(_KEY, value.lower().encode(errors='replace'), hashlib.sha256).hexdigest()[:6]}"
+
+
+def _remember(text: str, alias: str) -> None:
+    text = text.lower()
+    if text in _LOG_WORDS:
+        return
+    with _lock:
+        _names[text] = alias
+        _names.move_to_end(text)
+        while len(_names) > _MAX_NAMES:
+            _names.popitem(last=False)
+
+
+def _remember_name(kind: str, name: str | None) -> None:
+    # The log collapses whitespace.
+    name = " ".join((name or "").split())
+    if len(name) >= _MIN_NAME_LENGTH and not is_generic_title(name):
+        _remember(name, _alias(kind, name))
+
+
+def _host_alias(host: str) -> str:
+    """The alias of a URL's host, which is remembered for lines that name it without a URL."""
+    host = host.lower().rstrip(".")
+    if host in _LOCAL_HOSTS:
+        return host
+    domain = registrable_domain(host)
+    label = site_label(host)
+    alias = _alias("site" if label else "ip", domain)
+    if len(label) >= _MIN_SITE_LENGTH:
+        _remember(label, alias)
+    _remember(domain, alias)
+    if host != domain:
+        alias = f"{_alias('sub', host.removesuffix(domain))}.{alias}"
+        _remember(host, alias)
+    return alias
+
+
+def _split_extension(segment: str) -> tuple[str, str]:
+    match = _EXTENSION.search(segment)
+    return (segment[: match.start()], match.group()) if match else (segment, "")
+
+
+def _segment_alias(segment: str) -> str:
+    stem, extension = _split_extension(segment)
+    if not stem or _PLAIN_SEGMENT.fullmatch(stem):
+        return segment
+    return _alias("id", stem) + extension
+
+
+def _redact_url(match: re.Match[str]) -> str:
+    text = match.group()
+    if _PUBLIC_URL.match(text):
+        return text
+    end = _URL_END.search(text)
+    tail = end.group() if end else ""
+    try:
+        parts = urllib.parse.urlsplit(text.removesuffix(tail))
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return "<invalid URL>"
+    if not host:
+        return "<invalid URL>"
+    path = "/".join(_segment_alias(segment) for segment in parts.path.split("/"))
+    query = "?<redacted>" if parts.query else ""
+    return f"{parts.scheme}://{_host_alias(host)}{f':{port}' if port else ''}{path}{query}{tail}"
+
+
+def _redact_names(text: str) -> str:
+    lowered = text.lower()
+    with _lock:
+        found = {name: alias for name, alias in (*_names.items(), *_paths.items()) if name in lowered}
+    if not found:
+        return text
+    # Longest first: a file name before the title it starts with, a folder before its parent.
+    names = "|".join(re.escape(name) for name in sorted(found, key=len, reverse=True))
+    # A character whose lowercase form differs from what re matched has no entry of its own.
+    return re.sub(
+        rf"(?<!\w)(?:{names})(?!\w)", lambda m: found.get(m.group().lower(), "<redacted>"), text, flags=re.IGNORECASE,
+    )
+
+
+def redact_line(text: str) -> str:
+    """The log text with URLs, known names and personal folders replaced by aliases."""
+    # Aliased first, so a host named earlier in the text than its URL is known too.
+    urls = [(match.span(), _redact_url(match)) for match in _URL.finditer(text)]
+    result: list[str] = []
+    position = 0
+    for (start, end), alias in urls:
+        result += [_redact_names(text[position:start]), alias]
+        position = end
+    return "".join([*result, _redact_names(text[position:])])
+
+
+def remember_title(title: str | None) -> None:
+    _remember_name("title", title)
+
+
+def remember_provider(name: str | None) -> None:
+    _remember_name("provider", name)
+
+
+def remember_file(path: str) -> None:
+    """Remember a download's file name; its partial and temporary files start with the same one."""
+    _remember_name("file", Path(path).stem)
+
+
+def remember_task(url: str, title: str | None, provider: str | None) -> None:
+    """Remember what a task's log lines can name: its title, provider, host and the IDs in its URL."""
+    host: str | None = None
+    values: list[str] = []
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host = parts.hostname
+        values += [value for _, value in urllib.parse.parse_qsl(parts.query)]
+        values += [_split_extension(segment)[0] for segment in parts.path.split("/")]
+    except ValueError:
+        logger.debug("Could not read a task's address to redact it")
+    for value in values:
+        # yt-dlp logs a video's ID on its own. Short numbers are more likely sizes or counts.
+        if len(value) >= _MIN_ID_LENGTH + value.isdigit() and not _PLAIN_SEGMENT.fullmatch(value):
+            _remember(value, _alias("id", value))
+    # Later entries win: a provider or title that equals the site's name keeps its own alias.
+    if host:
+        _host_alias(host)
+    remember_provider(provider)
+    remember_title(title)
+
+
+class PrivateLogFormatter(logging.Formatter):
+    """Formats with another formatter, then redacts the result while redaction is enabled."""
+
+    def __init__(self, inner: logging.Formatter) -> None:
+        super().__init__()
+        self.inner = inner
+
+    @override
+    def format(self, record: logging.LogRecord) -> str:
+        text = self.inner.format(record)
+        return redact_line(text) if _enabled else text
+
+
+def redact_handlers(*names: str) -> None:
+    """Route every handler of the named loggers through PrivateLogFormatter."""
+    for name in names:
+        for handler in logging.getLogger(name).handlers:
+            if not isinstance(handler.formatter, PrivateLogFormatter):
+                handler.setFormatter(PrivateLogFormatter(handler.formatter or logging.Formatter()))

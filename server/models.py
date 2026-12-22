@@ -143,6 +143,8 @@ class SettingsPatch(BaseModel):
     min_free_space_mb: int = Field(default=DEFAULT_MIN_FREE_SPACE_MB, ge=MIN_FREE_SPACE_MB, le=MAX_FREE_SPACE_MB)
     # Takes effect at once; VIDEO_DL_DEBUG keeps debug logging on whatever this says.
     debug_logging: StrictBool = False
+    # Takes effect for the next log line; earlier lines are not changed.
+    redact_logs: StrictBool = False
     tls_verify: bool = True
     check_certificate: bool = True
 

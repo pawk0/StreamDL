@@ -24,6 +24,7 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
   const settingMinFreeSpace = document.getElementById('setting-min-free-space');
   // Disabled (and shown on) when VIDEO_DL_DEBUG keeps debug logging on for the whole run.
   const settingDebugLogging = document.getElementById('setting-debug-logging');
+  const settingRedactLogs = document.getElementById('setting-redact-logs');
 
   // The settings the open dialog was filled from; a save sends only what differs from them.
   let loaded = null;
@@ -120,6 +121,7 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
     settingTlsMode.value = settings.tls_mode;
     settingMinFreeSpace.value = settings.min_free_space_mb;
     if (!settingDebugLogging.disabled) settingDebugLogging.checked = settings.debug_logging;
+    settingRedactLogs.checked = settings.redact_logs;
     renderProviderRows(settings.providers);
     modalSettings.classList.add('open');
   });
@@ -212,6 +214,7 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
       default_quality: settingQuality.value,
       default_format: settingFormat.value,
       tls_mode: settingTlsMode.value,
+      redact_logs: settingRedactLogs.checked,
     };
     if (!settingDebugLogging.disabled) updated.debug_logging = settingDebugLogging.checked;
     const reserve = clampedInt(settingMinFreeSpace);

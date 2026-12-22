@@ -108,6 +108,13 @@ $env:VIDEO_DL_DEBUG = "1"
 
 Set `$env:VIDEO_DL_DEBUG = "0"` and restart the server to give control back to the Settings toggle.
 
+To share a log, for example in a bug report, turn on **Redact Logs for Sharing** in Settings and save,
+then reproduce the problem. Websites, video IDs, titles, file names, provider names, your home folder
+and the download folder are replaced with aliases such as `site-3fa2c1`; link tokens and cookie values
+are never logged, with or without it. The same value keeps the same alias until the server restarts, so
+requests can still be compared. Lines logged before you turned it on are not changed. Skim the result
+before posting it: text a site or yt-dlp words in an unexpected way can still name something.
+
 #### macOS and Linux
 
 There are no shell wrappers; run the same steps as `setup.bat` and `run_server.bat` from the project folder:
