@@ -16,6 +16,8 @@ export function initProviderMapping({ refresh: fetchQueue }) {
   let currentProviders = [];
   let defaultProviderLimit = 1;
   let currentMapDomain = '';
+  // True while a save is in flight; the dialog can be closed and reopened meanwhile.
+  let saving = false;
 
   // Quick Map Provider Modal Logic
   function openMapModal(domain) {
@@ -35,7 +37,7 @@ export function initProviderMapping({ refresh: fetchQueue }) {
         selectExistingProvider.appendChild(opt);
         if (btnSubmitAddDomain) btnSubmitAddDomain.disabled = true;
       } else {
-        if (btnSubmitAddDomain) btnSubmitAddDomain.disabled = false;
+        if (btnSubmitAddDomain) btnSubmitAddDomain.disabled = saving;
         currentProviders.forEach(p => {
           const opt = document.createElement('option');
           opt.value = p.id;
@@ -85,6 +87,8 @@ export function initProviderMapping({ refresh: fetchQueue }) {
   // list back, then toasts the outcome. `mutate` returns false to cancel after showing its
   // own message; `ok` is called after it, so it can name what was changed.
   async function updateProviders(mutate, { ok, fail }) {
+    if (saving) return;
+    saving = true;
     try {
       // Both options rewrite the whole list, so neither may start while the other is saving.
       const done = await withDisabled([btnSubmitAddDomain, btnSubmitNewProvider], async () => {
@@ -97,6 +101,8 @@ export function initProviderMapping({ refresh: fetchQueue }) {
     } catch (err) {
       showToast(err.message, 'error');
       return;
+    } finally {
+      saving = false;
     }
     showToast(ok(), 'success');
     closeMapModal();

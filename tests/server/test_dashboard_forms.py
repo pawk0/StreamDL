@@ -132,6 +132,30 @@ def test_submit_buttons_ignore_a_second_click_while_saving(browser_context, open
         page.close()
 
 
+def test_reopened_mapping_dialog_stays_locked_while_saving(browser_context):
+    """Each save rewrites the whole provider list, so a second one started early would drop the first."""
+    settings = saved_settings(providers=[{"id": "site", "name": "Site", "patterns": [], "max_concurrent": None}])
+    page = open_rendered_dashboard(browser_context, [TASK], settings)
+    held = []
+    page.route(f"{BASE_TEST_URL}/api/settings",
+               lambda route: held.append(route) if route.request.method == "POST" else route.fallback())
+    add, create = page.locator("#btn-submit-add-domain"), page.locator("#btn-submit-new-provider")
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.locator(".btn-map-provider").click()
+        with page.expect_request(lambda r: r.method == "POST"):
+            create.click()
+        page.locator("#btn-close-map-provider").click()
+        page.locator(".btn-map-provider").click()
+        expect(add).to_be_disabled()
+        expect(create).to_be_disabled()
+        held[0].fulfill(status=500, json={"success": False, "error": "Disk full"})
+        expect(add).to_be_enabled()
+        expect(create).to_be_enabled()
+    finally:
+        page.close()
+
+
 def test_broken_thumbnail_shows_the_play_icon(browser_context):
     page = open_rendered_dashboard(browser_context, [{**TASK, "thumbnail": "https://example.com/gone.jpg"}])
     try:
