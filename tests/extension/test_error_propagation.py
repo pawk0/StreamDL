@@ -635,7 +635,7 @@ def test_dom_media_referer_is_http_only(fresh_worker, frame_referer, tab_url, ex
 @pytest.mark.parametrize(
     ("tab_url", "expected_referer"),
     [
-        ("https://site.example.com/watch", {"Referer": "https://site.example.com/watch", "Origin": "https://site.example.com"}),
+        ("https://site.example.com/watch", {"Referer": "https://site.example.com/", "Origin": "https://site.example.com"}),
         ("file:///home/user/v.html", {}),
         ("chrome://newtab/", {}),
     ],
@@ -788,7 +788,7 @@ def test_context_menu_in_frame_sends_frame_url(fresh_worker):
     }""", PAGE)
     assert len(payloads) == 1
     assert payloads[0]["url"] == "https://voe.sx/e/abc123"
-    assert payloads[0]["headers"]["Referer"] == PAGE
+    assert payloads[0]["headers"]["Referer"] == "https://site.example.com/"
     assert payloads[0]["page_url"] == PAGE
 
 

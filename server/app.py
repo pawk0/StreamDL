@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Annotated, Any, override
 
 import uvicorn
-from fastapi import APIRouter, Depends, FastAPI, Request
+from fastapi import APIRouter, Depends, FastAPI, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -215,10 +215,17 @@ def get_status(manager: Manager):
 
 @action_route("/api/download", 400, 409)
 @action_route("/download", 400, 409)
-def queue_download(body: DownloadRequest, manager: Manager):
+def queue_download(
+    body: DownloadRequest, manager: Manager, accept_language: Annotated[str | None, Header()] = None,
+):
     headers = dict(body.headers or {})
     if body.referer and not get_header(headers, "Referer"):
         headers["Referer"] = body.referer
+    # A stream queued before it was played has no captured request to take the language from, and
+    # some CDNs refuse a link requested without the language of the browser it was issued to. The
+    # extension's own request carries that exact value; a captured User-Agent marks such requests.
+    if accept_language and get_header(headers, "User-Agent") and not get_header(headers, "Accept-Language"):
+        headers["Accept-Language"] = accept_language
     settings = load_settings()
     try:
         task = manager.add_task(

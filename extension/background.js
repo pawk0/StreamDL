@@ -508,7 +508,7 @@ async function sendDownloadRequest({
   const serverUrl = await getServerUrl();
   // The worker's navigator.userAgent is the browser's real one, as in the popup.
   const userAgent = typeof navigator !== "undefined" ? navigator.userAgent : "";
-  const headers = fillRequestHeaders(customHeaders, { referer, userAgent });
+  const headers = fillRequestHeaders(customHeaders, { url, referer, userAgent });
 
   let res;
   try {
