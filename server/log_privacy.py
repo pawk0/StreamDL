@@ -75,10 +75,6 @@ _paths: dict[str, str] = {}
 _recent: deque[str] = deque(maxlen=_MAX_RECENT)
 
 
-def redaction_enabled() -> bool:
-    return _enabled
-
-
 def apply_log_redaction(enabled: bool, download_dir: str) -> None:
     """Follow the redact_logs setting from the next log line on; names are remembered either way."""
     global _enabled

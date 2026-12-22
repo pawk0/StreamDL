@@ -103,12 +103,6 @@ def get_settings_file() -> Path:
     return Path(__file__).parent.parent / "settings.json"
 
 
-def __getattr__(name: str):
-    if name == "SETTINGS_FILE":
-        return get_settings_file()
-    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
-
-
 DEFAULT_DOWNLOAD_DIR = str(Path.home() / "Downloads" / "VideoDL")
 
 # Built-in Doodstream domains. Each also covers its subdomains. The Doodstream resolver

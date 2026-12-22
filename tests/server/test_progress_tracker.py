@@ -79,11 +79,13 @@ def test_each_stream_file_starts_from_its_own_baseline(task):
         pytest.param([{"status": "finished", "filename": "video.mp4"}], 0, id="finished"),
     ],
 )
-def test_events_count_calls_that_received_new_bytes(task, calls, expected):
+def test_new_data_is_saved_only_by_calls_that_received_new_bytes(task, calls, expected):
     tracker = ProgressTracker(task, StatusLog())
+    saved = 0
     for call in calls:
         tracker.on_progress(call)
-    assert tracker.events == expected
+        saved += tracker.saved_new_data()
+    assert saved == expected
 
 
 def test_unfragmented_stream_saves_each_byte_it_reports(task):
@@ -155,7 +157,7 @@ def test_concurrent_progress_calls_are_serialized(task):
     assert overlaps == 0
     assert task.downloaded_bytes == highest
     assert task.progress == round(highest / 10_000 * 100, 1)
-    assert 1 <= tracker.events <= threads_count * calls_per_thread
+    assert tracker.saved_new_data()
 
 
 def fragment(index: int, count: int = 100) -> dict:
@@ -269,7 +271,7 @@ def test_hooks_raise_once_interrupted(task, flag, error):
     # The files seen are still tracked for cleanup, but no progress is reported.
     assert str(Path("video.mp4.part").absolute()) in task.tracked_files
     assert reports.reports == []
-    assert tracker.events == 0
+    assert not tracker.saved_new_data()
 
 
 def test_audio_extraction_tracks_converted_file_before_it_exists(task, tmp_path):

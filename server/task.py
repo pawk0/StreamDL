@@ -110,9 +110,7 @@ class DownloadTask:
         quality: str = "best",
         fmt: str = "mp4",
         headers: dict[str, str] | None = None,
-        provider_id: str | None = None,
         provider_name: str | None = None,
-        provider_limit: int | None = None,
         page_url: str | None = None,
     ):
         self.id = task_id
@@ -126,9 +124,9 @@ class DownloadTask:
 
         # Resolve provider
         match = match_provider(url, get_header(self.headers, "Referer"))
-        self.provider_id = provider_id or match.id
+        self.provider_id = match.id
         self.provider_name = provider_name or match.name
-        self.provider_limit = provider_limit or match.limit
+        self.provider_limit = match.limit
 
         self.status: TaskStatus = "queued"
         self.progress = 0.0  # 0.0 to 100.0

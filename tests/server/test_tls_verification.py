@@ -553,14 +553,17 @@ def test_tls_fallback_ignores_fallback_ids_that_equal_a_provider_id():
     assert tls_fallback_provider_name("https://media.example.net/v.mp4", settings=settings) is None
 
 
-@pytest.mark.parametrize("task_kwargs", [
-    pytest.param({"headers": {"Referer": "https://dood.to/e/page"}}, id="provider-referer"),
-    pytest.param({"provider_id": "doodstream", "provider_name": "Doodstream"}, id="provider-task"),
+@pytest.mark.parametrize("headers", [
+    pytest.param({"Referer": "https://dood.to/e/page"}, id="provider-referer"),
+    pytest.param(None, id="provider-task"),
 ])
-def test_execute_download_no_tls_retry_for_media_host_on_provider_page(monkeypatch, task_kwargs):
+def test_execute_download_no_tls_retry_for_media_host_on_provider_page(monkeypatch, headers):
     """Only the download host decides the auto-mode retry, not the Referer or the task's provider."""
     save_settings({"tls_mode": "auto"})
-    task = DownloadTask(task_id="task_embedded_media", url="https://media.example.net/v.mp4", **task_kwargs)
+    task = DownloadTask(task_id="task_embedded_media", url="https://media.example.net/v.mp4", headers=headers)
+    if headers is None:
+        # Assigned as rematch_providers does, without a Referer that names the provider.
+        task.provider_id, task.provider_name = "doodstream", "Doodstream"
     assert task.provider_id == "doodstream"
     attempt_opts = []
 

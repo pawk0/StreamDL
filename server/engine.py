@@ -408,21 +408,14 @@ class ProgressTracker:
         # each report their own counters, so progress is only comparable within the same file.
         self._high_water: dict[str, int] = {}
         self._progress: dict[str, float] = {}
-        self._events = 0
-        # events at the last saved_new_data call.
-        self._events_checked = 0
+        # Whether an unfragmented stream passed its previous byte count since the last saved_new_data call.
+        self._new_bytes = False
         # Fragmented stream files by .part path: the finished file's path and the most
         # data seen saved in either.
         self._fragmented: dict[str, tuple[str | None, int]] = {}
         self._clock = clock
         # Last progress call per fragment worker thread, by thread ident.
         self._fragment_workers: dict[int, float] = {}
-
-    @property
-    def events(self) -> int:
-        """How many progress calls so far moved an unfragmented stream past its previous byte count."""
-        with self._lock:
-            return self._events
 
     def saved_new_data(self) -> bool:
         """Whether a stream file holds more data than at the previous call, or than when first seen.
@@ -432,8 +425,8 @@ class ProgressTracker:
         partial attempts at a fragment, so only fragments appended to the file count there.
         """
         with self._lock:
-            grew = self._events != self._events_checked
-            self._events_checked = self._events
+            grew = self._new_bytes
+            self._new_bytes = False
             for part, (final, most) in self._fragmented.items():
                 size = _saved_size(part, final)
                 if size > most:
@@ -532,7 +525,7 @@ class ProgressTracker:
             if downloaded > self._high_water.get(stream_key, 0):
                 self._high_water[stream_key] = downloaded
                 if not fragmented:
-                    self._events += 1
+                    self._new_bytes = True
             downloaded = self._high_water.get(stream_key, downloaded)
             # yt-dlp re-estimates fragmented totals as fragments land (faster with parallel
             # fragments), so a raw ratio can dip; the bar only moves forward within a file.

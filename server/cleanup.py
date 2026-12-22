@@ -4,8 +4,9 @@ import logging
 import re
 import stat
 import time
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Iterator
 from pathlib import Path
+from typing import NamedTuple
 
 from server.config import load_settings
 from server.task import DownloadTask
@@ -16,10 +17,32 @@ logger = logging.getLogger("video_dl.cleanup")
 # Extensions yt-dlp gives the separately downloaded format streams it later merges.
 _STREAM_EXTENSIONS = r"(?:mp4|m4a|webm|mkv|mp3|ogg|wav|aac|flv|ts)"
 
+# File times can be coarser than the clock a task's start is taken from.
+_MTIME_TOLERANCE_SECONDS = 2
+
 
 def _is_format_stream_of(stem: str, filename: str) -> bool:
     """Whether a lower-cased filename is a format stream of `stem` (stem.f137.mp4, stem.fhls-1.mp4.part)."""
     return re.match(re.escape(stem) + FORMAT_STREAM_SUFFIX + r"\." + _STREAM_EXTENSIONS + r"(?:\.|$)", filename) is not None
+
+
+def _is_stream_variant_of(stem: str, filename: str) -> bool:
+    """Whether a lower-cased filename is a format stream or a merge or fixup output (stem.temp.mp4) of `stem`."""
+    return filename == f"{stem}.temp" or filename.startswith(f"{stem}.temp.") or _is_format_stream_of(stem, filename)
+
+
+def _is_partial_of_title(stem: str, filename: str, recent: bool) -> bool:
+    """Whether a lower-cased filename is an unfinished file of a task known only by its title's `stem`.
+
+    Never matches a finished file: "show.s01e01.mp4" may belong to another download than "show".
+    A partial file with an unusual extension counts only when it is `recent`.
+    """
+    if _is_stream_variant_of(stem, filename):
+        return True
+    name = re.escape(stem)
+    if re.match(rf"{name}\.{_STREAM_EXTENSIONS}\.(?:part|ytdl|temp)(?:-frag\d+\.part)?$", filename):
+        return True
+    return recent and re.match(rf"{name}\.[a-z0-9]{{2,5}}\.(?:part|ytdl)", filename) is not None
 
 
 def _absolute(path: str | Path) -> Path:
@@ -57,12 +80,8 @@ def _is_task_file(cand: Path, targets: Iterable[Path]) -> bool:
             return True
 
         # 3. Base stream variants (e.g. format streams target.f137.mp4.part or target.temp.mp4)
-        base_fn = t_lower.stem
-        if base_fn and cand_fn.startswith(base_fn + "."):
-            if cand_fn.startswith(base_fn + ".temp.") or cand_fn == (base_fn + ".temp"):
-                return True
-            if _is_format_stream_of(base_fn, cand_fn):
-                return True
+        if t_lower.stem and _is_stream_variant_of(t_lower.stem, cand_fn):
+            return True
 
     return False
 
@@ -150,6 +169,80 @@ def remove_file_with_retry(
     return True
 
 
+class _Candidate(NamedTuple):
+    """A file found in the download or staging folder."""
+
+    path: Path
+    # The absolute, lower-cased path, as targets are compared.
+    key: Path
+    mtime: float
+    # In the staging folder, where every file is unfinished.
+    staged: bool
+
+
+def _task_targets(task: DownloadTask, download_abs: Path, staging_abs: Path) -> set[Path]:
+    """The absolute paths a task is known to have written, in both folders its files can be in.
+
+    The title is not one: as a filename it would match every "<title>.*" file, such as
+    "Show.S01E01.mp4" for "Show" (see _is_partial_of_title).
+    """
+    targets = {_absolute(f) for f in task.tracked_files if f}
+    if task.filepath:
+        targets.add(_absolute(task.filepath))
+    elif task.filename:
+        targets.add(_absolute(download_abs / task.filename))
+
+    # The same names may sit in the staging folder (unfinished) or the download folder
+    # (finished, or left there by versions without a staging folder).
+    # Path equality and hashing follow the platform's case rules, as os.path.normcase did.
+    folders = (download_abs, staging_abs)
+    names = {f.name for f in targets if f.parent in folders}
+    return targets | {folder / name for folder in folders for name in names}
+
+
+def _list_candidates(download_path: Path, staging: Path) -> Iterator[_Candidate]:
+    """The files in both folders. Each one is examined only when it is reached; subfolders are skipped."""
+    try:
+        entries = [(path, download_path.resolve(), False) for path in download_path.iterdir()]
+    except OSError:
+        logger.exception("Failed to list download directory %s", download_path)
+        return
+    try:
+        entries += [(path, staging.resolve(), True) for path in staging.iterdir()]
+    except FileNotFoundError:
+        pass
+    except OSError:
+        logger.exception("Failed to list staging directory %s", staging)
+
+    for path, folder_abs, staged in entries:
+        # lstat() reads the entry itself, so a symlink is judged by the link (including one
+        # whose target is gone), not by the file it points to.
+        try:
+            st = path.lstat()
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode) or (stat.S_ISLNK(st.st_mode) and not path.is_dir()):
+            yield _Candidate(path, _lower(folder_abs / path.name), st.st_mtime, staged)
+
+
+def _should_remove(
+    candidate: _Candidate, targets: Collection[Path], title: str | None, started_at: float,
+) -> bool:
+    """Whether a file belongs to a stopped task and is not a finished file from before it.
+
+    `targets` are the task's paths, lower-cased. `title` is its lower-cased title stem when
+    no output file is known, else None.
+    """
+    recent = candidate.mtime >= started_at - _MTIME_TOLERANCE_SECONDS
+    if _is_task_file(candidate.key, targets):
+        # Only the output's exact name in the download folder can be a finished file that
+        # predates this task. Suffixed names (.part, .ytdl, -Frag*.part, .temp, .f<fmt>.)
+        # and anything in the staging folder are unfinished.
+        may_predate_task = candidate.key in targets and not candidate.staged
+        return recent or not may_predate_task
+    return title is not None and _is_partial_of_title(title, candidate.key.name, recent)
+
+
 def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> list[str]:
     """
     Identifies and removes all incomplete, temporary, and fragment files for a cancelled task
@@ -170,115 +263,30 @@ def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> l
     Never call this while a worker is running the task: it closes the task's open files
     and deletes the files the worker is writing.
     """
-    if not download_dir:
-        settings = load_settings()
-        download_dir = settings.get("download_dir")
-
-    if not download_dir or not Path(download_dir).exists():
+    download_path = Path(download_dir or load_settings()["download_dir"])
+    if not download_path.exists():
         return []
-    download_path = Path(download_dir)
-
-    target_filename = task.filename or (Path(task.filepath).name if task.filepath else None)
-    clean_title = title_stem(task.title)
-    task_started_at = task.started_at or task.created_at
-
-    # Build comprehensive target paths for this task
-    all_tracked: set[Path] = {_absolute(f) for f in task.tracked_files if f}
-    if task.filepath:
-        all_tracked.add(_absolute(task.filepath))
-    elif target_filename:
-        all_tracked.add(_absolute(download_path / target_filename))
-    # A title alone is not a target: as a filename it would match every "<title>.*" file, such
-    # as "Show.S01E01.mp4" for "Show". The title fallback below matches only partial files.
-
-    # The same names may sit in the staging folder (unfinished) or the download folder
-    # (finished, or left there by versions without a staging folder).
-    staging = Path(staging_dir(download_dir))
-    download_abs, staging_abs = download_path.resolve(), staging.resolve()
-    # Path equality and hashing follow the platform's case rules, as os.path.normcase did.
-    task_dirs = {download_abs, staging_abs}
-    for f in list(all_tracked):
-        if f.parent in task_dirs:
-            all_tracked.add(download_abs / f.name)
-            all_tracked.add(staging_abs / f.name)
+    staging = Path(staging_dir(str(download_path)))
+    targets = _task_targets(task, download_path.resolve(), staging.resolve())
 
     # Close Python file streams belonging to THIS task that its finished worker leaked.
-    release_file_handles(all_tracked)
+    release_file_handles(targets)
 
-    tracked_lower = {_lower(t) for t in all_tracked}
+    targets_lower = {_lower(t) for t in targets}
+    clean_title = title_stem(task.title)
+    output_known = bool(task.filename or task.filepath)
+    title = clean_title.lower() if clean_title and not output_known else None
+    started_at = task.started_at or task.created_at
 
-    deleted: list[str] = []
-    try:
-        entries = [(fp, download_abs, False) for fp in download_path.iterdir()]
-    except OSError:
-        logger.exception("Failed to list download directory %s", download_dir)
-        return []
-    try:
-        entries += [(fp, staging_abs, True) for fp in staging.iterdir()]
-    except FileNotFoundError:
-        pass
-    except OSError:
-        logger.exception("Failed to list staging directory %s", staging)
-
-    for fp, folder_abs, staged in entries:
-        # lstat() reads the entry itself, so a symlink is judged by the link (including one
-        # whose target is gone), not by the file it points to.
-        try:
-            st = fp.lstat()
-        except OSError:
-            continue
-        if not (stat.S_ISREG(st.st_mode) or (stat.S_ISLNK(st.st_mode) and not fp.is_dir())):
-            continue
-
-        should_remove = False
-        fp_lower = _lower(folder_abs / fp.name)
-        fn_lower = fp_lower.name
-        mtime = st.st_mtime
-
-        # Check if the file strictly belongs to this task
-        if _is_task_file(fp_lower, tracked_lower):
-            # If it is the exact finished output file, only delete if modified during this task run
-            # to avoid deleting pre-existing completed files.
-            is_exact_output = fp_lower in tracked_lower
-
-            # Anything in the staging folder is unfinished, so only the download folder
-            # can hold a completed file that predates this task.
-            if is_exact_output and not staged:
-                if mtime >= (task_started_at - 2):
-                    should_remove = True
-            else:
-                # Suffixes (.part, .ytdl, -Frag*.part, .temp, .f<fmt>.) belonging to this task
-                should_remove = True
-
-        # Fallback: if filename was not known and title was used
-        elif not target_filename and clean_title:
-            ct_lower = clean_title.lower()
-            if fn_lower.startswith(ct_lower + "."):
-                is_temp_or_part = any(ext in fn_lower for ext in [".part", ".ytdl", ".temp"])
-                is_format_stream = _is_format_stream_of(ct_lower, fn_lower)
-                is_title_temp_media = bool(re.search(
-                    r"^" + re.escape(ct_lower) + r"\." + _STREAM_EXTENSIONS + r"(\.(part|ytdl|temp))(-frag\d+\.part)?$",
-                    fn_lower
-                ))
-                if (
-                    is_format_stream
-                    or is_title_temp_media
-                    or fn_lower.startswith(ct_lower + ".temp.")
-                    or fn_lower == (ct_lower + ".temp")
-                    or (
-                        is_temp_or_part
-                        and mtime >= (task_started_at - 2)
-                        and re.match(r"^" + re.escape(ct_lower) + r"\.[a-zA-Z0-9]{2,5}\.(part|ytdl)", fn_lower)
-                    )
-                ):
-                    should_remove = True
-
-        if should_remove and remove_file_with_retry(fp, scan_heap=False):
-            deleted.append(str(fp))
+    deleted = [
+        str(candidate.path)
+        for candidate in _list_candidates(download_path, staging)
+        if _should_remove(candidate, targets_lower, title, started_at)
+        and remove_file_with_retry(candidate.path, scan_heap=False)
+    ]
 
     gc.collect()
     if deleted:
         names = [Path(f).name for f in deleted]
         logger.info("Task %s cleanup deleted %d file(s): %s", task.id, len(deleted), names)
     return deleted
-

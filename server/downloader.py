@@ -139,9 +139,7 @@ class DownloadManager:
         quality: str = "best",
         fmt: str = "mp4",
         headers: dict[str, str] | None = None,
-        provider_id: str | None = None,
         provider_name: str | None = None,
-        provider_limit: int | None = None,
         page_url: str | None = None,
         size_hint: int | None = None,
         size_estimate: int | None = None,
@@ -163,9 +161,7 @@ class DownloadManager:
                 quality=quality,
                 fmt=fmt,
                 headers=headers,
-                provider_id=provider_id,
                 provider_name=provider_name,
-                provider_limit=provider_limit,
                 page_url=page_url,
             )
             # A size the page states ranks below a length the browser saw, whichever comes
@@ -489,25 +485,24 @@ class DownloadManager:
                 provider_counts[t.provider_id] = provider_counts.get(t.provider_id, 0) + 1
 
         slots_available = max_concurrent - active_count
-        if slots_available > 0:
-            for tid in self.task_order:
-                task = self.tasks.get(tid)
-                if task and task.status == "queued" and not task.cancel_requested:
-                    p_active = provider_counts.get(task.provider_id, 0)
-                    # Dynamically resolve latest limit for this provider from settings
-                    p_limit = resolve_provider_limit(task.provider_id, settings)
-                    task.provider_limit = p_limit
+        for tid in self.task_order:
+            task = self.tasks.get(tid)
+            if task and task.status == "queued" and not task.cancel_requested:
+                p_active = provider_counts.get(task.provider_id, 0)
+                # Dynamically resolve latest limit for this provider from settings
+                p_limit = resolve_provider_limit(task.provider_id, settings)
+                task.provider_limit = p_limit
 
-                    # If this provider has hit its concurrency limit, skip this task for now
-                    if p_active >= p_limit:
-                        continue
+                # If this provider has hit its concurrency limit, skip this task for now
+                if p_active >= p_limit:
+                    continue
 
-                    # Start task in background thread
-                    self._start_task_locked(task)
-                    provider_counts[task.provider_id] = p_active + 1
-                    slots_available -= 1
-                    if slots_available <= 0:
-                        break
+                # Start task in background thread
+                self._start_task_locked(task)
+                provider_counts[task.provider_id] = p_active + 1
+                slots_available -= 1
+                if slots_available <= 0:
+                    break
 
     def _start_size_probes_locked(self) -> None:
         """Look up the download size of queued tasks, in queue order, within SIZE_PROBE_LIMIT.

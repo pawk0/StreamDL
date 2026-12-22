@@ -167,9 +167,7 @@ def test_custom_resolver_registration_and_resolution():
         return f"{url}/direct_stream.mp4", {"X-Resolved-By": "MockHub"}
 
     registry.register("mockhub", mock_matcher, mock_resolver, priority=100)
-    assert registry.get("mockhub") is not None
-    assert registry.find_resolver("https://custom-video-hub.com/watch?v=1") is not None
-    assert registry.find_resolver("https://other.com/watch") is None
+    assert registry.resolve("https://other.com/watch") is None
 
     # A resolver may return a plain tuple; the registry names its fields.
     result = registry.resolve("https://custom-video-hub.com/watch?v=1")
@@ -212,10 +210,9 @@ def test_resolver_priority_ordering():
 def test_resolver_unregistration():
     registry = ResolverRegistry()
     registry.register("test_res", lambda url: True, lambda url, headers=None: ("https://test.com", {}))
-    assert registry.get("test_res") is not None
+    assert registry.resolve("https://test.com") is not None
 
     assert registry.unregister("test_res") is True
-    assert registry.get("test_res") is None
     assert registry.resolve("https://test.com") is None
 
 
@@ -227,14 +224,17 @@ def test_reset_restores_builtin_resolvers():
 
     registry.reset()
 
-    assert registry.get("builtin") is builtin
-    assert registry.get("extra") is None
-    assert ResolverRegistry().find_resolver("https://any-url.com") is None
+    # "extra" has the higher priority, so it would answer if it were still registered.
+    assert registry.resolve("https://any-url.com") == ResolvedStream("https://builtin.com", {})
+    assert registry.unregister("extra") is False
+    assert ResolverRegistry().resolve("https://any-url.com") is None
 
 
-def test_default_registry_has_doodstream():
-    assert default_resolver_registry.find_resolver("https://dood.to/e/abc") is default_resolver_registry.get("doodstream")
-    assert default_resolver_registry.get("doodstream") is not None
+def test_default_registry_has_doodstream(monkeypatch):
+    stream = ResolvedStream("https://cdn.example.com/v.mp4", {})
+    monkeypatch.setattr("server.providers.doodstream.resolve_doodstream", lambda url, headers=None: stream)
+    assert default_resolver_registry.resolve("https://dood.to/e/abc") == stream
+    assert default_resolver_registry.resolve("https://other.com/e/abc") is None
 
 
 def test_global_registry_helpers():
