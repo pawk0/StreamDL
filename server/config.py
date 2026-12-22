@@ -250,8 +250,10 @@ def _provider_patterns(raw: object) -> list[str]:
 
 
 def _provider_id(raw_id: object, name: str) -> str:
+    """The stored ID, else one from the name as providerId() in static/js/ui.js derives it; never blank."""
     pid = str(raw_id).strip().lower() if raw_id is not None else ""
-    return pid or re.sub(r'[^a-zA-Z0-9_-]', '', name.lower())
+    lowered = name.lower()
+    return pid or re.sub(r"[^\w-]", "", lowered) or lowered
 
 
 def _normalize_provider(raw: object) -> ProviderConfig | None:

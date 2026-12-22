@@ -1,4 +1,4 @@
-import { apiError, copyText, showToast } from './ui.js';
+import { apiError, copyText, showToast, withDisabled } from './ui.js';
 
 // Task card buttons and the endpoint each posts to; `ok` is the toast on success.
 const TASK_ACTIONS = [
@@ -23,6 +23,7 @@ const REPEAT_MOVE_PX = 4;
 export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilter, anchorTask }) {
   const formDownload = document.getElementById('form-download');
   const inputUrl = document.getElementById('input-url');
+  const btnSubmitDownload = document.getElementById('btn-submit-download');
   const selectQuality = document.getElementById('select-quality');
   const selectFormat = document.getElementById('select-format');
 
@@ -156,23 +157,28 @@ export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilt
       format: selectFormat.value
     };
 
-    try {
-      const res = await fetch('/api/download', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      const data = await res.json();
-      if (data.success) {
-        showToast('Download queued successfully!', 'success');
-        inputUrl.value = '';
-        fetchQueue();
-      } else {
-        showToast(apiError(data, 'Failed to queue download'), 'error');
+    await withDisabled([btnSubmitDownload], async () => {
+      let res;
+      try {
+        res = await fetch('/api/download', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+      } catch (err) {
+        showToast('Error connecting to server', 'error');
+        return;
       }
-    } catch (err) {
-      showToast('Error connecting to server', 'error');
-    }
+      // An unhandled server error answers in plain text, not JSON.
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        showToast(apiError(data, 'Failed to queue download'), 'error');
+        return;
+      }
+      showToast('Download queued successfully!', 'success');
+      inputUrl.value = '';
+      fetchQueue();
+    });
   });
 
   // Open Downloads Folder Button

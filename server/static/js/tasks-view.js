@@ -228,6 +228,8 @@ function pendingNoteText(remainingSizeStr, unknownCount) {
 }
 
 // Owns task rendering, filtering, and DOM reconciliation.
+const THUMB_FALLBACK = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>';
+
 export function createTasksView() {
   // DOM Elements
   const statActive = document.getElementById('stat-active');
@@ -265,6 +267,12 @@ export function createTasksView() {
   // focus to the page then, before the render that replaces the control; renderTasks puts it
   // back. Any other focus change or click forgets it.
   let blurredSpot = null;
+  // A thumbnail that fails to load gives way to the play icon. Image errors do not bubble, hence capture.
+  tasksContainer.addEventListener('error', event => {
+    const thumb = event.target.closest('.task-thumb');
+    if (thumb) thumb.innerHTML = THUMB_FALLBACK;
+  }, true);
+
   tasksContainer.addEventListener('focusout', event => {
     blurredSpot = event.target.disabled && !event.relatedTarget ? focusSpot(tasksContainer, event.target) : null;
   });
@@ -533,8 +541,8 @@ export function createTasksView() {
       // Thumbnail / icon
       const safeThumb = sanitizeMediaUrl(task.thumbnail);
       const thumbHtml = safeThumb
-        ? `<img src="${safeThumb}" alt="Thumbnail" onerror="this.style.display='none'">`
-        : `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>`;
+        ? `<img src="${safeThumb}" alt="Thumbnail">`
+        : THUMB_FALLBACK;
 
       // Progress bar fill class
       let fillClass = '';

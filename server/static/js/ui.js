@@ -96,10 +96,28 @@ export function apiError(body, fallback) {
   return fallback;
 }
 
-// A provider's ID, derived from its display name. The settings form and the quick
-// mapping modal must agree, or a re-saved provider would become a new one.
+// A provider's ID, derived from its display name. The settings form, the quick mapping
+// modal and the server (server/config.py _provider_id) must agree, or a re-saved provider
+// would become a new one. Letters of any script count; a name with none is its own ID.
 export function providerId(name) {
-  return String(name || '').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+  const lowered = String(name || '').trim().toLowerCase();
+  return lowered.replace(/[^\p{L}\p{N}_-]/gu, '') || lowered;
+}
+
+// Runs `task` with the buttons disabled, so a second click or Enter cannot submit twice.
+// Disabling a button drops its focus; it is given back unless focus has moved on.
+export async function withDisabled(buttons, task) {
+  const focused = buttons.find(btn => btn === document.activeElement);
+  const wasDisabled = buttons.map(btn => btn.disabled);
+  buttons.forEach(btn => { btn.disabled = true; });
+  try {
+    return await task();
+  } finally {
+    buttons.forEach((btn, i) => { btn.disabled = wasDisabled[i]; });
+    if (focused && (!document.activeElement || document.activeElement === document.body)) {
+      focused.focus({ preventScroll: true });
+    }
+  }
 }
 
 // A number input's value as an integer clamped to the min/max the server rendered into
