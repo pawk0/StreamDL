@@ -615,7 +615,7 @@ function formatStreamLabel(stream, configuredProviders = []) {
     const u = new URL(stream.url);
     const fn = extractFilename(stream.url);
     const provider = detectProvider(stream.url, stream.referer, configuredProviders);
-    const prefix = stream.isDownloadLink ? "[Download] " : stream.isEmbed ? "[Embed] " : stream.isMaster ? "⭐ [Master] " : "";
+    const prefix = stream.isDownloadLink ? "[Download] " : stream.isEmbed ? "[Embed] " : stream.isMaster ? "[Master] " : "";
     const name = (stream.isDownloadLink && stream.label) || fn;
     const size = formatBytes(stream.size);
     return `${prefix}${name} (${provider || u.hostname})${size ? ` · ${size}` : ""}`;

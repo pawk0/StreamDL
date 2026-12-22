@@ -1,0 +1,294 @@
+"""Dashboard form feedback, provider naming, and the sizes and contrast of small controls."""
+import re
+
+import pytest
+from playwright.sync_api import expect, sync_playwright
+
+from server.config import load_settings, save_settings
+from tests.contrast import CONTRAST_JS
+from tests.server.test_dom_reconciliation import BASE_TEST_URL, CSS_PATH, open_rendered_dashboard, saved_settings
+
+TASK = {"id": "t", "title": "T", "url": "https://example.com/v.mp4", "page_url": "https://example.com/watch",
+        "status": "queued", "provider_id": "example.com", "provider": "example.com", "size_checked": True}
+
+
+@pytest.fixture(scope="module")
+def browser_context():
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        yield browser
+        browser.close()
+
+
+def open_settings_with_cards(page, cards):
+    page.goto(f"{BASE_TEST_URL}/")
+    page.locator("#btn-open-settings").click()
+    for i, (name, patterns) in enumerate(cards):
+        page.locator("#btn-add-provider").click()
+        page.locator(".provider-name-input").nth(i).fill(name)
+        page.locator(".provider-patterns-input").nth(i).fill(patterns)
+
+
+@pytest.mark.parametrize(
+    ("cards", "error"),
+    [
+        ([("", "*lost.com*")], "Enter a name for the provider, or delete it"),
+        ([("Foo", "*a.com*"), ("Foo", "*b.com*")], 'Provider "Foo" is listed twice; rename or delete one'),
+        ([("Foo Bar", "*a.com*"), ("foobar", "*b.com*")],
+         'Provider names "Foo Bar" and "foobar" are too similar; rename or delete one'),
+    ],
+    ids=["blank-name", "same-name", "same-id"],
+)
+def test_settings_refuse_providers_that_would_be_lost(browser_context, cards, error):
+    settings = saved_settings()
+    page = open_rendered_dashboard(browser_context, [], settings)
+    try:
+        open_settings_with_cards(page, cards)
+        page.locator('#form-settings button[type="submit"]').click()
+        expect(page.locator("#toast-container .toast.error")).to_have_text(error)
+        expect(page.locator(".provider-name-input").last).to_be_focused()
+        expect(page.locator("#modal-settings")).to_have_class("modal-backdrop open")
+        assert settings["providers"] == []
+    finally:
+        page.close()
+
+
+def test_settings_save_names_in_any_script_and_skip_blank_cards(browser_context):
+    settings = saved_settings()
+    page = open_rendered_dashboard(browser_context, [], settings)
+    names = ["日本 1", "中文 1", "🎬"]
+    try:
+        open_settings_with_cards(page, [(name, "*a.com*") for name in names] + [("", "")])
+        page.locator('#form-settings button[type="submit"]').click()
+        expect(page.locator("#toast-container .toast.success")).to_be_visible()
+        saved = settings["providers"]
+        assert [p["name"] for p in saved] == names
+        assert [p["id"] for p in saved] == ["日本1", "中文1", "🎬"]
+    finally:
+        page.close()
+
+    # The server derives the same IDs when none (or, from older versions, a blank one) is stored.
+    save_settings({"providers": [{"name": name, "id": ""} for name in names]})
+    assert [p["id"] for p in load_settings()["providers"]] == [p["id"] for p in saved]
+
+
+def test_mapping_dialog_says_what_it_did(browser_context):
+    settings = saved_settings(providers=[
+        {"id": "site", "name": "Site", "patterns": ["*example.com*"], "max_concurrent": None}])
+    page = open_rendered_dashboard(browser_context, [TASK], settings)
+    toasts = page.locator("#toast-container .toast.success")
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.locator(".btn-map-provider").click()
+        page.locator("#btn-submit-add-domain").click()
+        expect(toasts.last).to_have_text("Site already includes *example.com*")
+        page.locator(".btn-map-provider").click()
+        page.locator("#input-new-provider-name").fill("SITE")
+        page.locator("#input-new-provider-pattern").fill("*other.com*")
+        page.locator("#btn-submit-new-provider").click()
+        expect(toasts.last).to_have_text('Updated existing provider "Site"')
+        assert [p["patterns"] for p in settings["providers"]] == [["*example.com*", "*other.com*"]]
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize(
+    ("opener", "button", "api"),
+    [
+        (None, "#btn-submit-download", "download"),
+        ("#btn-open-settings", '#form-settings button[type="submit"]', "settings"),
+        (".btn-map-provider", "#btn-submit-add-domain", "settings"),
+        (".btn-map-provider", "#btn-submit-new-provider", "settings"),
+    ],
+    ids=["download", "settings", "add-domain", "new-provider"],
+)
+def test_submit_buttons_ignore_a_second_click_while_saving(browser_context, opener, button, api):
+    settings = saved_settings(providers=[{"id": "site", "name": "Site", "patterns": [], "max_concurrent": None}])
+    page = open_rendered_dashboard(browser_context, [TASK], settings)
+    held = []
+
+    def hold_posts(route):
+        if route.request.method == "POST":
+            held.append(route)
+        else:
+            route.fallback()
+
+    page.route(f"{BASE_TEST_URL}/api/{api}", hold_posts)
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.locator("#input-url").fill("https://example.com/v")
+        expect(page.locator(".btn-map-provider")).to_be_visible()
+        if opener:
+            page.locator(opener).click()
+        with page.expect_request(lambda r: r.method == "POST"):
+            page.locator(button).evaluate("b => { b.click(); b.click(); }")
+        expect(page.locator(button)).to_be_disabled()
+        # An unhandled server error is plain text; the dashboard still names what failed.
+        held[0].fulfill(status=500, content_type="text/plain", body="Internal Server Error")
+        expect(page.locator(button)).to_be_enabled()
+        expect(page.locator("#toast-container .toast.error")).to_contain_text("Failed to")
+        assert len(held) == 1
+    finally:
+        page.close()
+
+
+def test_reopened_mapping_dialog_stays_locked_while_saving(browser_context):
+    """Each save rewrites the whole provider list, so a second one started early would drop the first."""
+    settings = saved_settings(providers=[{"id": "site", "name": "Site", "patterns": [], "max_concurrent": None}])
+    page = open_rendered_dashboard(browser_context, [TASK], settings)
+    held = []
+    page.route(f"{BASE_TEST_URL}/api/settings",
+               lambda route: held.append(route) if route.request.method == "POST" else route.fallback())
+    add, create = page.locator("#btn-submit-add-domain"), page.locator("#btn-submit-new-provider")
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.locator(".btn-map-provider").click()
+        with page.expect_request(lambda r: r.method == "POST"):
+            create.click()
+        page.locator("#btn-close-map-provider").click()
+        page.locator(".btn-map-provider").click()
+        expect(add).to_be_disabled()
+        expect(create).to_be_disabled()
+        held[0].fulfill(status=500, json={"success": False, "error": "Disk full"})
+        expect(add).to_be_enabled()
+        expect(create).to_be_enabled()
+    finally:
+        page.close()
+
+
+def test_broken_thumbnail_shows_the_play_icon(browser_context):
+    page = open_rendered_dashboard(browser_context, [{**TASK, "thumbnail": "https://example.com/gone.jpg"}])
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        expect(page.locator(".task-thumb svg")).to_be_visible()
+        expect(page.locator(".task-thumb img")).to_have_count(0)
+    finally:
+        page.close()
+
+
+def test_small_text_contrast_and_target_sizes(browser_context):
+    tasks = [{**TASK, "id": s, "status": s, "error_message": "Broke"} for s in ("queued", "processing", "failed")]
+    page = open_rendered_dashboard(browser_context, tasks)
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.add_style_tag(path=str(CSS_PATH))
+        page.add_style_tag(content="*, *::before { transition: none !important; animation: none !important; }")
+        page.locator(".task-item").first.wait_for()
+        for selector in (".stat-footer", ".task-url", ".task-url-label", ".task-size-unknown",
+                         ".badge-processing", ".badge-failed", ".task-error-text", "#btn-submit-download"):
+            assert page.locator(selector).first.evaluate(CONTRAST_JS) >= 4.5, selector
+        # Icons need 3:1.
+        assert page.locator(".btn-copy").first.evaluate(CONTRAST_JS) >= 3
+
+        page.locator("#btn-open-settings").click()
+        assert page.locator("#modal-settings .form-hint").first.evaluate(CONTRAST_JS) >= 4.5
+        for selector in (".btn-map-provider", ".btn-copy", "#btn-close-settings"):
+            box = page.locator(selector).first.bounding_box()
+            assert box is not None, selector
+            assert min(box["width"], box["height"]) >= 24, selector
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("width", [360, 390, 1280])
+def test_provider_card_controls_share_one_line(browser_context, width):
+    page = open_rendered_dashboard(browser_context, [])
+    page.set_viewport_size({"width": width, "height": 844})
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.add_style_tag(path=str(CSS_PATH))
+        page.locator("#btn-open-settings").click()
+        add = page.locator("#btn-add-provider")
+        add.click()
+        assert add.evaluate("b => getComputedStyle(b).whiteSpace") == "nowrap"
+        bottoms = page.locator(".provider-limit-input, .provider-delay-input, .btn-remove-provider").evaluate_all(
+            "els => els.map(e => e.getBoundingClientRect().bottom)")
+        assert max(bottoms) - min(bottoms) < 3
+        assert page.locator(".provider-card-header .provider-field-label").evaluate_all(
+            "els => els.every(e => e.scrollWidth <= e.parentElement.clientWidth)")
+    finally:
+        page.close()
+
+
+def test_dashboard_loads_nothing_from_third_parties(client):
+    html = client.get("/").text
+    assert re.findall(r'(?:href|src)="((?:https?:)?//[^"]+)"', html) == []
+    fonts = re.findall(r"url\(\.\./(fonts/[^)]+)\)", client.get("/static/css/fonts.css").text)
+    assert fonts
+    for font in fonts:
+        response = client.get(f"/static/{font}")
+        assert response.status_code == 200, font
+        assert response.content.startswith(b"wOF2"), font
+
+
+def test_card_text_keeps_domain_case_whole_words_and_icons(browser_context):
+    task = {**TASK, "status": "failed", "error_message": "First problem"}
+    page = open_rendered_dashboard(browser_context, [task])
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.add_style_tag(path=str(CSS_PATH))
+        assert page.locator(".badge-provider > span").inner_text().strip() == "example.com"
+        error = page.locator(".task-error-text")
+        expect(error).to_have_css("word-break", "normal")
+        expect(error).to_have_css("overflow-wrap", "anywhere")
+        expect(error.locator("svg")).to_have_count(1)
+
+        # A changed message updates the element in place and must keep its icon.
+        task["error_message"] = "Second <b>problem</b>"
+        page.evaluate("window.__testFetchQueue()")
+        expect(error).to_have_text("Second <b>problem</b>")
+        expect(error.locator("svg")).to_have_count(1)
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("width", [360, 768])
+def test_quality_and_format_share_a_row(browser_context, width):
+    page = open_rendered_dashboard(browser_context, [TASK])
+    page.set_viewport_size({"width": width, "height": 844})
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.add_style_tag(path=str(CSS_PATH))
+        # Applying the stylesheet late animates the controls into place; measure them at rest.
+        page.add_style_tag(content="* { transition: none !important; }")
+        boxes = [page.locator(s).bounding_box() for s in ("#input-url", "#select-quality", "#select-format", "#btn-submit-download")]
+        url, quality, fmt, button = (box or {} for box in boxes)
+        assert quality["y"] == fmt["y"]
+        assert url["y"] + url["height"] <= quality["y"]
+        assert quality["y"] + quality["height"] <= button["y"]
+        assert url["width"] == button["width"]
+
+        page.locator(".btn-map-provider").click()
+        page.wait_for_function("document.querySelector('#modal-map-provider .modal-card').getAnimations().length === 0")
+        heights = page.locator("#select-existing-provider, #btn-submit-add-domain").evaluate_all("els => els.map(e => e.offsetHeight)")
+        assert heights[0] == heights[1]
+    finally:
+        page.close()
+
+
+def test_reduced_motion_stops_entrances_and_transitions(browser_context):
+    page = open_rendered_dashboard(browser_context, [TASK])
+    page.emulate_media(reduced_motion="reduce")
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.add_style_tag(path=str(CSS_PATH))
+        expect(page.locator("#modal-settings .modal-card")).to_have_css("animation-name", "none")
+        for selector in ("#btn-submit-download", ".progress-bar-fill", ".disk-meter-fill"):
+            expect(page.locator(selector)).to_have_css("transition-duration", "0s")
+        page.locator(".task-item").evaluate("card => card.classList.add('task-moved')")
+        expect(page.locator(".task-item")).to_have_css("animation-timing-function", "steps(1)")
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize(("width", "digits"), [(390, "normal"), (1280, "tabular-nums")])
+def test_tab_counts_use_narrow_digits_only_on_phones(browser_context, width, digits):
+    """Equal-width digits stop the tabs shifting, but at phone width they cost an extra line."""
+    page = open_rendered_dashboard(browser_context, [TASK])
+    page.set_viewport_size({"width": width, "height": 844})
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.add_style_tag(path=str(CSS_PATH))
+        expect(page.locator(".tab-btn").first).to_have_css("font-variant-numeric", digits)
+    finally:
+        page.close()

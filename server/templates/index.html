@@ -5,9 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>StreamDL - Local Video Downloader</title>
   <link rel="icon" href="/static/favicon.ico" sizes="16x16 32x32 48x48">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/css/fonts.css">
   <link rel="stylesheet" href="/static/css/style.css">
 </head>
 <body>
@@ -130,7 +128,7 @@
               >
             </div>
             
-            <div class="input-group">
+            <div class="input-group input-group-quality">
               <select id="select-quality">
                 <option value="best" selected>Best Quality</option>
                 <option value="1080p">1080p FHD</option>
@@ -328,7 +326,7 @@
           </div>
 
           <div class="or-divider">
-            <span>— OR —</span>
+            <span>OR</span>
           </div>
 
           <!-- Option 2: Create Brand New Provider -->
@@ -337,7 +335,7 @@
             <small class="form-hint">Register a new provider entry for this domain.</small>
             <div class="form-group">
               <label for="input-new-provider-name">Provider Name</label>
-              <input type="text" id="input-new-provider-name" placeholder="e.g. ElliotIntel" required>
+              <input type="text" id="input-new-provider-name" placeholder="e.g. ElliotIntel" aria-required="true">
             </div>
             <div class="form-row">
               <div class="form-group flex-1">

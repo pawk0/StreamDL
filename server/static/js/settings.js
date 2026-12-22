@@ -1,4 +1,4 @@
-import { clampedInt, escapeHtml, providerId, showToast } from './ui.js';
+import { clampedInt, escapeHtml, providerId, showToast, withDisabled } from './ui.js';
 import { loadSettings, saveSettings } from './settings-api.js';
 
 export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
@@ -8,6 +8,7 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
   const btnCloseSettings = document.getElementById('btn-close-settings');
   const btnCancelSettings = document.getElementById('btn-cancel-settings');
   const formSettings = document.getElementById('form-settings');
+  const btnSaveSettings = formSettings.querySelector('[type="submit"]');
   const settingConcurrency = document.getElementById('setting-concurrency');
   const valConcurrency = document.getElementById('val-concurrency');
   const settingProviderConcurrency = document.getElementById('setting-provider-concurrency');
@@ -147,27 +148,49 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
     });
   });
 
-  formSettings.addEventListener('submit', async (e) => {
-    e.preventDefault();
-
-    // Collect providers
+  // Reads the provider cards. A card left entirely blank is skipped; one that would be lost
+  // or clash with another is reported and focused instead, and the result is null.
+  function collectProviders() {
     const providerCards = providersList.querySelectorAll('.provider-card');
     const providers = [];
-    providerCards.forEach(card => {
-      const name = card.querySelector('.provider-name-input').value.trim();
+    const reject = (nameInput, message) => {
+      showToast(message, 'error');
+      nameInput.focus();
+      return null;
+    };
+    for (const card of providerCards) {
+      const nameInput = card.querySelector('.provider-name-input');
+      const name = nameInput.value.trim();
       const patternsRaw = card.querySelector('.provider-patterns-input').value.trim();
-      if (name) {
-        const patterns = patternsRaw.split(',').map(x => x.trim()).filter(Boolean);
-        providers.push({
-          id: providerId(name),
-          name: name,
-          patterns: patterns,
-          max_concurrent: clampedInt(card.querySelector('.provider-limit-input')),
-          max_fragments: clampedInt(card.querySelector('.provider-fragments-input')),
-          request_delay_ms: clampedInt(card.querySelector('.provider-delay-input'))
-        });
+      if (!name) {
+        if ([...card.querySelectorAll('input')].some(input => input.value.trim())) {
+          return reject(nameInput, 'Enter a name for the provider, or delete it');
+        }
+        continue;
       }
-    });
+      const id = providerId(name);
+      const clash = providers.find(p => p.id === id);
+      if (clash) {
+        return reject(nameInput, clash.name === name
+          ? `Provider "${name}" is listed twice; rename or delete one`
+          : `Provider names "${clash.name}" and "${name}" are too similar; rename or delete one`);
+      }
+      providers.push({
+        id,
+        name: name,
+        patterns: patternsRaw.split(',').map(x => x.trim()).filter(Boolean),
+        max_concurrent: clampedInt(card.querySelector('.provider-limit-input')),
+        max_fragments: clampedInt(card.querySelector('.provider-fragments-input')),
+        request_delay_ms: clampedInt(card.querySelector('.provider-delay-input'))
+      });
+    }
+    return providers;
+  }
+
+  formSettings.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const providers = collectProviders();
+    if (!providers) return;
 
     const updated = {
       max_concurrent: parseInt(settingConcurrency.value, 10),
@@ -185,7 +208,7 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
 
     let saved;
     try {
-      saved = await saveSettings(updated);
+      saved = await withDisabled([btnSaveSettings], () => saveSettings(updated));
     } catch (err) {
       showToast(err.message, 'error');
       return;

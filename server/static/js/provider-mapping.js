@@ -1,4 +1,4 @@
-import { clampedInt, providerId, showToast } from './ui.js';
+import { clampedInt, providerId, showToast, withDisabled } from './ui.js';
 import { loadSettings, saveSettings } from './settings-api.js';
 
 export function initProviderMapping({ refresh: fetchQueue }) {
@@ -16,6 +16,8 @@ export function initProviderMapping({ refresh: fetchQueue }) {
   let currentProviders = [];
   let defaultProviderLimit = 1;
   let currentMapDomain = '';
+  // True while a save is in flight; the dialog can be closed and reopened meanwhile.
+  let saving = false;
 
   // Quick Map Provider Modal Logic
   function openMapModal(domain) {
@@ -35,7 +37,7 @@ export function initProviderMapping({ refresh: fetchQueue }) {
         selectExistingProvider.appendChild(opt);
         if (btnSubmitAddDomain) btnSubmitAddDomain.disabled = true;
       } else {
-        if (btnSubmitAddDomain) btnSubmitAddDomain.disabled = false;
+        if (btnSubmitAddDomain) btnSubmitAddDomain.disabled = saving;
         currentProviders.forEach(p => {
           const opt = document.createElement('option');
           opt.value = p.id;
@@ -85,13 +87,22 @@ export function initProviderMapping({ refresh: fetchQueue }) {
   // list back, then toasts the outcome. `mutate` returns false to cancel after showing its
   // own message; `ok` is called after it, so it can name what was changed.
   async function updateProviders(mutate, { ok, fail }) {
+    if (saving) return;
+    saving = true;
     try {
-      const { providers } = await loadSettings(fail);
-      if (mutate(providers) === false) return;
-      await saveSettings({ providers }, fail);
+      // Both options rewrite the whole list, so neither may start while the other is saving.
+      const done = await withDisabled([btnSubmitAddDomain, btnSubmitNewProvider], async () => {
+        const { providers } = await loadSettings(fail);
+        if (mutate(providers) === false) return false;
+        await saveSettings({ providers }, fail);
+        return true;
+      });
+      if (!done) return;
     } catch (err) {
       showToast(err.message, 'error');
       return;
+    } finally {
+      saving = false;
     }
     showToast(ok(), 'success');
     closeMapModal();
@@ -108,6 +119,7 @@ export function initProviderMapping({ refresh: fetchQueue }) {
       }
       const patternToAdd = `*${currentMapDomain}*`;
       let providerName = '';
+      let alreadyExists = false;
 
       await updateProviders(providers => {
         const prov = providers.find(p => p.id === selectedId);
@@ -120,14 +132,19 @@ export function initProviderMapping({ refresh: fetchQueue }) {
         if (!Array.isArray(prov.patterns)) {
           prov.patterns = prov.patterns ? [prov.patterns] : [];
         }
-        const alreadyExists = prov.patterns.some(pat => {
+        alreadyExists = prov.patterns.some(pat => {
           const clean = pat.replace(/\*/g, '').toLowerCase();
           return clean === currentMapDomain.toLowerCase();
         });
         if (!alreadyExists) {
           prov.patterns.push(patternToAdd);
         }
-      }, { ok: () => `Added ${patternToAdd} to ${providerName}!`, fail: 'Failed to update provider' });
+      }, {
+        ok: () => (alreadyExists
+          ? `${providerName} already includes ${patternToAdd}`
+          : `Added ${patternToAdd} to ${providerName}!`),
+        fail: 'Failed to update provider',
+      });
     });
   }
 
@@ -147,10 +164,12 @@ export function initProviderMapping({ refresh: fetchQueue }) {
       const patterns = patternVal.split(',').map(s => s.trim()).filter(Boolean);
       // Blank inherits the global per-provider default.
       const limit = inputNewProviderLimit ? clampedInt(inputNewProviderLimit) : null;
-      const genId = providerId(name) || ('prov_' + Date.now());
+      const genId = providerId(name);
+      let existing;
 
       await updateProviders(providers => {
-        const existing = providers.find(p => p.id === genId);
+        // Stored IDs can predate the current ID rule, so compare the names' IDs too.
+        existing = providers.find(p => p.id === genId || providerId(p.name) === genId);
         if (existing) {
           patterns.forEach(pat => {
             if (!existing.patterns.includes(pat)) existing.patterns.push(pat);
@@ -164,7 +183,10 @@ export function initProviderMapping({ refresh: fetchQueue }) {
             max_concurrent: limit
           });
         }
-      }, { ok: () => `Created provider "${name}"!`, fail: 'Failed to create provider' });
+      }, {
+        ok: () => (existing ? `Updated existing provider "${existing.name}"` : `Created provider "${name}"!`),
+        fail: 'Failed to create provider',
+      });
     });
   }
 

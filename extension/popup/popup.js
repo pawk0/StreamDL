@@ -6,6 +6,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const pageUrl = document.getElementById("page-url");
 
   const streamTypeBadge = document.getElementById("stream-type-badge");
+  const streamTypeText = document.getElementById("stream-type-text");
   const streamFilename = document.getElementById("stream-filename");
   const streamProviderBadge = document.getElementById("stream-provider-badge");
   const streamSizeBadge = document.getElementById("stream-size-badge");
@@ -78,10 +79,13 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // Copy Stream URL
   if (btnCopyUrl) {
-    btnCopyUrl.addEventListener("click", () => {
-      if (currentStreamUrl) {
-        navigator.clipboard.writeText(currentStreamUrl);
+    btnCopyUrl.addEventListener("click", async () => {
+      if (!currentStreamUrl) return;
+      try {
+        await navigator.clipboard.writeText(currentStreamUrl);
         showBanner("Stream URL copied to clipboard!", "success");
+      } catch (_) {
+        showBanner("Could not copy the stream URL.", "error");
       }
     });
   }
@@ -208,9 +212,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     );
   }
 
+  // Master playlists, the ones offering every quality, get a star.
+  function setStreamType(text, isMaster = false) {
+    streamTypeText.textContent = text;
+    streamTypeBadge.classList.toggle("master", isMaster);
+  }
+
   function showNoStreams() {
     currentStreamUrl = null;
-    streamTypeBadge.textContent = "None";
+    setStreamType("None");
     streamFilename.textContent = "No stream";
     streamProviderBadge.style.display = "none";
     if (streamSizeBadge) streamSizeBadge.style.display = "none";
@@ -239,7 +249,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     function applyStream(stream) {
       currentStreamUrl = stream.url;
-      streamTypeBadge.textContent = stream.isMaster ? "⭐ Master Playlist" : stream.type;
+      setStreamType(stream.isMaster ? "Master Playlist" : stream.type, Boolean(stream.isMaster));
       // An embed's page name alone ("abc123") says little; show where the player is from.
       // A download link is named by its button ("MP4 720p, 73.54 Mb").
       if (stream.isEmbed) {
@@ -352,9 +362,14 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   // Download Page URL Action (Direct yt-dlp page extractor)
-  btnDownloadPage.addEventListener("click", () => {
+  btnDownloadPage.addEventListener("click", async () => {
     if (!activeTab || !activeTab.url) return;
-    queueDownload({ url: activeTab.url, referer: activeTab.url });
+    btnDownloadPage.disabled = true;
+    try {
+      await queueDownload({ url: activeTab.url, referer: activeTab.url });
+    } finally {
+      btnDownloadPage.disabled = false;
+    }
   });
 
   // Link to Web UI Dashboard

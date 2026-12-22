@@ -571,7 +571,7 @@ def test_format_stream_label(browser_page):
         "([s, p]) => StreamDLUtils.formatStreamLabel(s, p)",
         [master_stream, providers_list],
     )
-    assert "⭐ [Master]" in label1
+    assert "[Master]" in label1
     assert "master.m3u8" in label1
     assert "LuluStream" in label1
 
@@ -584,7 +584,7 @@ def test_format_stream_label(browser_page):
         "([s, p]) => StreamDLUtils.formatStreamLabel(s, p)",
         [variant_stream, providers_list],
     )
-    assert "⭐ [Master]" not in label2
+    assert "[Master]" not in label2
     assert "1080p.m3u8" in label2
     assert "example.com" in label2
 
@@ -610,7 +610,7 @@ def test_format_bytes_rejects_non_sizes(browser_page, size):
 def test_format_stream_label_shows_captured_size(browser_page, size, suffix):
     stream = {"url": "https://cdn.example.com/v/clip.mp4", "isMaster": True, "referer": "", "size": size}
     label = browser_page.evaluate("s => StreamDLUtils.formatStreamLabel(s, [])", stream)
-    assert label == f"⭐ [Master] clip.mp4 (example.com){suffix}"
+    assert label == f"[Master] clip.mp4 (example.com){suffix}"
 
 
 @pytest.mark.parametrize(

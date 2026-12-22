@@ -2,7 +2,9 @@ import json
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
+
+from tests.contrast import CONTRAST_JS
 
 POPUP_HTML = Path(__file__).resolve().parent.parent.parent / "extension" / "popup" / "popup.html"
 SERVER_URL = "http://streamdl.test"
@@ -317,7 +319,7 @@ def test_download_links_preselect_best_quality_and_send_tab(browser):
             "[Download] MP4 Preview, 70.54 Kb (example.com)",
         ]
         assert page.text_content("#stream-filename") == "MP4 1080p, 117.00 Mb"
-        assert page.text_content("#stream-type-badge") == "Download Link"
+        assert page.text_content("#stream-type-text") == "Download Link"
 
         page.click("#btn-download-stream")
         page.wait_for_function("window.__sentDownloads.length === 1")
@@ -380,5 +382,97 @@ def test_slow_server_does_not_hold_up_stream_list(browser):
         assert page.locator("#server-status-text").inner_text() == "Checking…"
         assert page.locator("#server-status").get_attribute("class") == "server-status checking"
         assert held
+    finally:
+        page.close()
+
+
+def test_small_text_contrast(browser):
+    providers = [{"id": "gateway", "name": "Gateway", "patterns": ["*gateway.example.com*"]}]
+    page = open_popup(browser, providers)
+    try:
+        expect(page.locator("#server-status")).to_have_class("server-status online")
+        page.add_style_tag(content="* { transition: none !important; animation: none !important; }")
+        ratios = {selector: page.locator(selector).first.evaluate(CONTRAST_JS) for selector in (
+            ".page-url", ".select-group label", ".section-title", ".badge-type", ".badge-provider",
+            ".stream-filename", ".stream-url-text", ".btn-text-ghost", "#btn-download-stream",
+            "#btn-download-page", ".footer-link",
+        )}
+        for state in ("checking", "online", "offline"):
+            ratios[state] = page.locator("#server-status").evaluate(
+                f"(el, _) => {{ el.className = 'server-status {state}'; return ({CONTRAST_JS})(el); }}")
+        for kind in ("success", "error"):
+            ratios[f"{kind} banner"] = page.locator("#message-banner").evaluate(
+                f"(el, _) => {{ el.className = 'message-banner {kind}'; return ({CONTRAST_JS})(el); }}")
+        assert {name: round(ratio, 2) for name, ratio in ratios.items() if ratio < 4.5} == {}
+    finally:
+        page.close()
+
+
+def test_small_buttons_are_at_least_24px(any_browser):
+    page = open_popup(any_browser, [], streams=LONG_STREAMS)
+    try:
+        for selector in ("#btn-copy-url", "#btn-clear-streams"):
+            box = page.locator(selector).bounding_box()
+            assert box is not None, selector
+            assert min(box["width"], box["height"]) >= 24, (selector, box)
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("button", ["#btn-download-stream", "#btn-download-page"])
+def test_second_click_does_not_queue_twice(browser, button):
+    page = open_popup(browser, [])
+    try:
+        page.locator(button).evaluate("b => { b.click(); b.click(); }")
+        expect(page.locator("#message-banner")).to_contain_text("Queued:")
+        expect(page.locator(button)).to_be_enabled()
+        assert page.evaluate("window.__sentDownloads.length") == 1
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize(
+    ("write", "banner"),
+    [("async () => {}", "Stream URL copied to clipboard!"),
+     ("async () => { throw new Error('denied'); }", "Could not copy the stream URL.")],
+    ids=["copied", "refused"],
+)
+def test_copy_reports_what_happened(browser, write, banner):
+    page = open_popup(browser, [])
+    try:
+        page.evaluate(f"Object.defineProperty(navigator, 'clipboard', {{ value: {{ writeText: {write} }} }})")
+        page.click("#btn-copy-url")
+        expect(page.locator("#message-banner")).to_have_text(banner)
+    finally:
+        page.close()
+
+
+def test_badges_and_layout(browser):
+    streams = [STREAMS[0], {**STREAMS[1], "isMaster": False}]
+    page = open_popup(browser, [], streams=streams)
+    try:
+        assert page.locator("#stream-provider-badge").inner_text() == "example.com"
+        star = page.locator("#stream-type-badge svg")
+        expect(page.locator("#stream-type-text")).to_have_text("Master Playlist")
+        expect(star).to_be_visible()
+        page.select_option("#select-stream-choice", streams[1]["url"])
+        expect(page.locator("#stream-type-text")).to_have_text("MP4 Video")
+        expect(star).to_be_hidden()
+
+        card, button = page.locator("#stream-section").bounding_box(), page.locator("#btn-download-page").bounding_box()
+        assert card is not None
+        assert button is not None
+        assert button["y"] > card["y"] + card["height"]
+    finally:
+        page.close()
+
+
+def test_reduced_motion_stops_popup_animations(browser):
+    page = open_popup(browser, [], paused_clock=True)
+    page.emulate_media(reduced_motion="reduce")
+    try:
+        page.click("#btn-download-page")
+        expect(page.locator("#message-banner")).to_have_css("animation-name", "none")
+        expect(page.locator("#btn-download-page")).to_have_css("transition-duration", "0s")
     finally:
         page.close()
