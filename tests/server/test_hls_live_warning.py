@@ -9,6 +9,9 @@ from yt_dlp.downloader.hls import HlsFD
 from server.engine import build_ydl_options
 from server.task import DownloadTask
 
+# Binary, as media is: a text reply counts as a failed segment.
+SEGMENT = b"\x47\x00segment"
+
 
 class _Logger:
     def __init__(self):
@@ -37,7 +40,7 @@ def test_livestream_warning_only_for_playlists_without_an_end(tmp_path, sequence
     manifest = newline.join([
         "#EXTM3U", "#EXT-X-TARGETDURATION:1", f"#EXT-X-MEDIA-SEQUENCE:{sequence}", "#EXTINF:1,", "0.ts", ending, "",
     ])
-    responses = {"/index.m3u8": manifest.encode(), "/0.ts": b"segment"}
+    responses = {"/index.m3u8": manifest.encode(), "/0.ts": SEGMENT}
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -70,5 +73,5 @@ def test_livestream_warning_only_for_playlists_without_an_end(tmp_path, sequence
             worker.join(timeout=2)
 
     assert success
-    assert output.read_bytes() == b"segment"
+    assert output.read_bytes() == SEGMENT
     assert any("Live HLS streams are not supported" in message for message in log.warnings) is warns
