@@ -147,6 +147,9 @@ def test_cooldown_grows_while_host_keeps_refusing(throttle, clock):
     assert throttle.rate_limited(host, None) is None
     assert throttle.cooldown_remaining(host) == COOLDOWN_BASE_SECONDS - 10
 
+    # Nor does a success that was on its way count as the host accepting requests again.
+    throttle.succeeded(host)
+
     clock.now += COOLDOWN_BASE_SECONDS
     assert throttle.rate_limited(host, None) == 2 * COOLDOWN_BASE_SECONDS
     clock.now += 2 * COOLDOWN_BASE_SECONDS

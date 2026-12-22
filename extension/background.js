@@ -342,8 +342,11 @@ function updateBadge(tabId, count) {
 }
 
 function clearTab(tabId) {
-  whenReady(() => forgetTab(tabId));
-  updateBadge(tabId, 0);
+  // Together, so a sighting queued earlier while the worker wakes cannot set the badge after.
+  whenReady(() => {
+    forgetTab(tabId);
+    updateBadge(tabId, 0);
+  });
 }
 
 // Each tab's last page URL without its fragment, so in-page anchor jumps keep the

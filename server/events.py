@@ -44,10 +44,12 @@ class QueuePublisher:
             if self._stopped:
                 queue.put_nowait(None)
                 return queue
+            # Everyone moves to this snapshot: if only the new queue got it and the state then
+            # went back to _last, publication would see no change and leave that queue stale.
+            self._broadcast(snapshot)
             queue.put_nowait(snapshot)
             self._subscribers.add(queue)
             if self._task is None:
-                self._last = snapshot
                 self._task = asyncio.create_task(self._publish())
         return queue
 
@@ -64,6 +66,16 @@ class QueuePublisher:
             with suppress(asyncio.CancelledError):
                 await task
 
+    def _broadcast(self, snapshot: Snapshot) -> None:
+        """Hand every subscriber a snapshot that differs from the last one (call under the lock)."""
+        if snapshot == self._last:
+            return
+        self._last = snapshot
+        for queue in self._subscribers:
+            if queue.full():
+                queue.get_nowait()
+            queue.put_nowait(snapshot)
+
     async def _publish(self) -> None:
         while True:
             await asyncio.sleep(self.interval)
@@ -73,13 +85,7 @@ class QueuePublisher:
                 except Exception:
                     logger.exception("Queue snapshot failed; retrying")
                     continue
-                if current == self._last:
-                    continue
-                self._last = current
-                for queue in self._subscribers:
-                    if queue.full():
-                        queue.get_nowait()
-                    queue.put_nowait(current)
+                self._broadcast(current)
 
     async def stop(self) -> None:
         self._stopped = True

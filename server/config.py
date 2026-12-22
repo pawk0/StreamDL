@@ -76,6 +76,10 @@ class SettingsSaveError(OSError):
     """settings.json could not be written; the previous settings stay in effect."""
 
 
+class SettingsConflictError(Exception):
+    """The providers changed since the caller loaded them; nothing was saved."""
+
+
 def _set_cache(settings: Settings | None, path: Path | None, mtime: float | None) -> None:
     """Cache a private copy of `settings` as the contents of `path` at modification time `mtime`."""
     global _cached_settings, _cached_path, _cached_mtime
@@ -442,10 +446,18 @@ def load_settings(force_reload: bool = False) -> Settings:
         return copy.deepcopy(settings)
 
 
-def save_settings(new_settings: Mapping[str, Any]) -> Settings:
-    """Apply a partial update and write it; invalid values keep the current setting."""
+def save_settings(new_settings: Mapping[str, Any], expected_providers: list[Any] | None = None) -> Settings:
+    """Apply a partial update and write it; invalid values keep the current setting.
+
+    An update replaces the whole provider list. A caller that edited a list it loaded earlier
+    passes that list as `expected_providers`, and SettingsConflictError is raised if the saved
+    one has changed since, so the update cannot drop someone else's change.
+    """
     with _settings_lock:
-        settings = _settings_from_stored(new_settings, fallback=load_settings())
+        current = load_settings()
+        if expected_providers is not None and normalize_providers(expected_providers) != current["providers"]:
+            raise SettingsConflictError("The providers changed since they were loaded")
+        settings = _settings_from_stored(new_settings, fallback=current)
         _ensure_download_dir(settings["download_dir"])
 
         settings_file = get_settings_file()

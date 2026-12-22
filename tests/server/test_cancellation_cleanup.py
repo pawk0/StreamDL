@@ -599,7 +599,7 @@ def test_cancel_leaves_running_worker_files_until_it_exits(manager, isolated_env
     download_dir = isolated_env["download_dir"]
     engine = BlockingEngine(str(download_dir), outcome)
     monkeypatch.setattr("server.downloader.execute_download", engine)
-    monkeypatch.setattr("server.downloader.CANCEL_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr("server.downloader.WORKER_EXIT_WAIT_SECONDS", 0.05)
 
     task = manager.add_task("https://example.com/slow.mp4", title="Slow")
     with manager._lock:
@@ -662,7 +662,7 @@ def test_clear_during_worker_unwind_defers_cleanup_to_worker(manager, monkeypatc
 @pytest.mark.manual_dispatch
 def test_name_stays_reserved_until_stopped_worker_is_cleaned_up(manager, isolated_env, monkeypatch, stop):
     # A task re-added meanwhile must not share the name whose files are about to be deleted.
-    monkeypatch.setattr("server.downloader.CANCEL_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr("server.downloader.WORKER_EXIT_WAIT_SECONDS", 0.05)
     started, release = threading.Event(), threading.Event()
 
     def engine(task, report_status, claim_name=None):

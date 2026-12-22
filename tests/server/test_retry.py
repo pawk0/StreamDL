@@ -109,7 +109,8 @@ def test_retry_rejects_live_duplicates(client, manager, conflict):
     assert failed.id not in manager._reservations
 
 
-def test_retry_waits_for_failed_worker_to_unwind(manager, monkeypatch):
+def test_retry_refused_while_failed_worker_is_stuck(manager, monkeypatch):
+    monkeypatch.setattr("server.downloader.WORKER_EXIT_WAIT_SECONDS", 0.05)
     failed = threading.Event()
     release = threading.Event()
     runs = []
@@ -133,6 +134,36 @@ def test_retry_waits_for_failed_worker_to_unwind(manager, monkeypatch):
         release.set()
     wait_until(lambda: task.id not in manager._active_threads)
     assert manager.retry_task(task.id)
+    wait_until(lambda: task.status == "completed")
+    assert runs == [task.id, task.id]
+
+
+def test_retry_right_after_failure_waits_for_the_worker(manager, monkeypatch):
+    failed = threading.Event()
+    release = threading.Event()
+    runs = []
+
+    def execute(task, report_status, claim_name=None):
+        runs.append(task.id)
+        if len(runs) == 1:
+            report_status(task, "failed", "boom")
+            failed.set()
+            assert release.wait(5)
+        else:
+            report_status(task, "completed", None)
+
+    monkeypatch.setattr("server.downloader.execute_download", execute)
+    monkeypatch.setattr("server.downloader.WORKER_EXIT_WAIT_SECONDS", 5)
+    task = manager.add_task("https://example.com/a.mp4")
+    assert failed.wait(5)
+    # The worker exits only once the retry is already waiting for it.
+    timer = threading.Timer(0.1, release.set)
+    timer.start()
+    try:
+        assert manager.retry_task(task.id)
+    finally:
+        release.set()
+        timer.join()
     wait_until(lambda: task.status == "completed")
     assert runs == [task.id, task.id]
 

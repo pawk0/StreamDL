@@ -25,6 +25,9 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
   // Disabled (and shown on) when VIDEO_DL_DEBUG keeps debug logging on for the whole run.
   const settingDebugLogging = document.getElementById('setting-debug-logging');
 
+  // The settings the open dialog was filled from; a save sends only what differs from them.
+  let loaded = null;
+
   function copyBounds(source, target) {
     target.min = source.min;
     target.max = source.max;
@@ -104,6 +107,7 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
       showToast(err.message, 'error');
       return;
     }
+    loaded = settings;
     settingConcurrency.value = settings.max_concurrent;
     valConcurrency.textContent = settingConcurrency.value;
     settingProviderConcurrency.value = settings.max_concurrent_per_provider;
@@ -187,6 +191,14 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
     return providers;
   }
 
+  // Whether the cards' providers differ from the loaded ones, compared in the cards' shape.
+  function providersChanged(providers) {
+    const shape = list => JSON.stringify(list.map(p => [
+      p.name, p.patterns, p.max_concurrent ?? null, p.max_fragments ?? null, p.request_delay_ms ?? null,
+    ]));
+    return shape(providers) !== shape(loaded.providers);
+  }
+
   formSettings.addEventListener('submit', async (e) => {
     e.preventDefault();
     const providers = collectProviders();
@@ -196,7 +208,6 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
       max_concurrent: parseInt(settingConcurrency.value, 10),
       max_concurrent_per_provider: parseInt(settingProviderConcurrency.value, 10),
       concurrent_fragment_downloads: parseInt(settingFragmentConcurrency.value, 10),
-      providers: providers,
       download_dir: settingFolder.value.trim(),
       default_quality: settingQuality.value,
       default_format: settingFormat.value,
@@ -206,9 +217,16 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
     const reserve = clampedInt(settingMinFreeSpace);
     if (reserve !== null) updated.min_free_space_mb = reserve;
 
+    // Unchanged settings are left out, so this save cannot undo a change made in another tab.
+    const patch = Object.fromEntries(Object.entries(updated).filter(([key, value]) => value !== loaded[key]));
+    if (providersChanged(providers)) {
+      patch.providers = providers;
+      patch.expected_providers = loaded.providers;
+    }
+
     let saved;
     try {
-      saved = await withDisabled([btnSaveSettings], () => saveSettings(updated));
+      saved = await withDisabled([btnSaveSettings], () => saveSettings(patch));
     } catch (err) {
       showToast(err.message, 'error');
       return;

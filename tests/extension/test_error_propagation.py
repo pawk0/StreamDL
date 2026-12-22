@@ -305,6 +305,19 @@ def test_event_during_restore_keeps_both_streams(fresh_worker):
     assert len(page.evaluate("() => window.__sessionStorage")["tabStreams:7"]) == 2
 
 
+def test_navigation_while_worker_wakes_leaves_no_badge(fresh_worker):
+    page = fresh_worker()
+    result = page.evaluate("""async () => {
+        const badges = [];
+        chrome.action.setBadgeText = ({text}) => badges.push(text);
+        // Both fire before the session read resolves.
+        window.__requestListeners[0]({tabId: 7, url: "https://cdn.example.com/v/master.m3u8", type: "media"});
+        window.__tabUpdatedListeners[0](7, {status: "loading"});
+        return {streams: await window.__getStreams(7), badges};
+    }""")
+    assert result == {"streams": [], "badges": ["1", ""]}
+
+
 @pytest.mark.parametrize(
     "event_js",
     [

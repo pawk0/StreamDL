@@ -40,8 +40,8 @@ def _title_key(title: str | None) -> str | None:
 # Where move_task can put a queued task, relative to the other queued tasks.
 QueueMove = Literal["top", "up", "down", "bottom"]
 
-# How long cancel_task waits for an active worker to unwind and clean up before returning.
-CANCEL_WAIT_SECONDS = 1.5
+# How long cancel_task and retry_task wait for a stopping worker to exit before returning.
+WORKER_EXIT_WAIT_SECONDS = 1.5
 
 # Queued tasks whose download size is looked up at once; one per provider at a time, and
 # none for a provider held after a 429 (see _start_size_probes_locked).
@@ -276,10 +276,17 @@ class DownloadManager:
         """
         with self._lock:
             task = self.tasks.get(task_id)
+            worker = self._active_threads.get(task_id) if task and task.status == "failed" else None
+        if worker is not None:
+            # A task reads as failed slightly before its worker has exited.
+            worker.join(timeout=WORKER_EXIT_WAIT_SECONDS)
+
+        with self._lock:
+            task = self.tasks.get(task_id)
             if self._stop_dispatcher or not task or task.status != "failed":
                 return False
             if self._has_live_worker_locked(task_id):
-                # The failed worker has not unwound yet; starting now would overlap it.
+                # The failed worker has still not unwound; starting now would overlap it.
                 return False
             self._raise_if_duplicate_locked(task.url, task.title, exclude_id=task_id)
 
@@ -344,7 +351,7 @@ class DownloadManager:
         if worker is not None:
             # Wait briefly so callers usually see the files gone, but never clean up under a
             # running worker: it would close and delete the files it is still writing.
-            worker.join(timeout=CANCEL_WAIT_SECONDS)
+            worker.join(timeout=WORKER_EXIT_WAIT_SECONDS)
             return True
 
         # File deletion retries on locked files (Windows), so it never runs under the manager lock.

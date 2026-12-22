@@ -292,3 +292,82 @@ def test_tab_counts_use_narrow_digits_only_on_phones(browser_context, width, dig
         expect(page.locator(".tab-btn").first).to_have_css("font-variant-numeric", digits)
     finally:
         page.close()
+
+
+CONFLICT = {"success": False, "error": "The providers were changed elsewhere"}
+
+
+def test_settings_save_sends_only_what_changed(browser_context):
+    provider = {"id": "old-id", "name": "Site", "patterns": ["*site.com*"], "max_concurrent": 2,
+                "max_fragments": None, "request_delay_ms": None}
+    page = open_rendered_dashboard(browser_context, [], saved_settings(providers=[provider]))
+    posted = []
+    page.on("request", lambda r: posted.append(r.post_data_json) if r.method == "POST" else None)
+    save, dialog = page.locator('#form-settings button[type="submit"]'), page.locator("#modal-settings")
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.locator("#btn-open-settings").click()
+        page.locator("#setting-quality").select_option("480p")
+        save.click()
+        expect(dialog).not_to_have_class("modal-backdrop open")
+        assert posted == [{"default_quality": "480p"}]
+
+        page.locator("#btn-open-settings").click()
+        # Opens only after its fields are filled again.
+        expect(dialog).to_have_class("modal-backdrop open")
+        page.locator(".provider-limit-input").fill("3")
+        save.click()
+        expect(dialog).not_to_have_class("modal-backdrop open")
+        assert set(posted[1]) == {"providers", "expected_providers"}
+        assert posted[1]["providers"][0]["max_concurrent"] == 3
+        assert posted[1]["expected_providers"] == [provider]
+    finally:
+        page.close()
+
+
+def test_settings_dialog_stays_open_when_providers_changed_elsewhere(browser_context):
+    page = open_rendered_dashboard(browser_context, [], saved_settings())
+    page.route(f"{BASE_TEST_URL}/api/settings", lambda route: route.fulfill(status=409, json=CONFLICT)
+               if route.request.method == "POST" else route.fallback())
+    try:
+        open_settings_with_cards(page, [("Mine", "*mine.com*")])
+        page.locator('#form-settings button[type="submit"]').click()
+        expect(page.locator("#toast-container .toast.error")).to_have_text(CONFLICT["error"])
+        expect(page.locator("#modal-settings")).to_have_class("modal-backdrop open")
+        expect(page.locator(".provider-name-input")).to_have_value("Mine")
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("conflicts", [1, 3], ids=["once", "every-time"])
+def test_mapping_starts_over_when_providers_changed_elsewhere(browser_context, conflicts):
+    site = {"id": "site", "name": "Site", "patterns": [], "max_concurrent": None}
+    other = {"id": "other", "name": "Other", "patterns": ["*other.com*"], "max_concurrent": None}
+    settings = saved_settings(providers=[site])
+    page = open_rendered_dashboard(browser_context, [TASK], settings)
+    posts = []
+
+    def conflict(route):
+        if route.request.method != "POST":
+            return route.fallback()
+        posts.append(route.request.post_data_json)
+        if len(posts) > conflicts:
+            return route.fallback()
+        # Another tab added a provider between this save's load and its post.
+        settings["providers"] = [site, other]
+        return route.fulfill(status=409, json=CONFLICT)
+
+    page.route(f"{BASE_TEST_URL}/api/settings", conflict)
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.locator(".btn-map-provider").click()
+        page.locator("#btn-submit-add-domain").click()
+        if conflicts == 1:
+            expect(page.locator("#toast-container .toast.success")).to_have_text("Added *example.com* to Site!")
+            assert settings["providers"] == [{**site, "patterns": ["*example.com*"]}, other]
+            assert len(posts) == 2
+        else:
+            expect(page.locator("#toast-container .toast.error")).to_have_text(CONFLICT["error"])
+            assert len(posts) == 3
+    finally:
+        page.close()

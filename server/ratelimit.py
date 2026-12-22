@@ -73,7 +73,8 @@ class _HostState:
     # Monotonic time the next paced request may start.
     next_request: float = 0.0
     cooldown_until: float = 0.0
-    # 429s in a row, each one after the previous cooldown ended; reset by any other response.
+    # 429s in a row, each one after the previous cooldown ended; reset by any other response
+    # outside a cooldown.
     strikes: int = 0
 
 
@@ -153,9 +154,15 @@ class HostThrottle:
             return wait
 
     def succeeded(self, host: str) -> None:
-        """Record a response other than 429: the next 429 starts over at the base cooldown."""
+        """Record a response other than 429: the next 429 starts over at the base cooldown.
+
+        One that arrives during a cooldown was requested before it began, so it does not show
+        that the host accepts requests again and changes nothing.
+        """
         with self._lock:
-            self._state(host).strikes = 0
+            state = self._state(host)
+            if self._clock() >= state.cooldown_until:
+                state.strikes = 0
 
     def cooldown_remaining(self, host: str) -> float:
         """Seconds until requests to `host` may resume; 0 when it is not cooling down."""

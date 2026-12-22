@@ -1060,9 +1060,13 @@ def test_provider_dialog_saves_only_the_provider_list(browser_context):
         page.locator("#btn-submit-add-domain").click()
         expect(page.locator("#modal-map-provider")).not_to_have_class("modal-backdrop open")
         expect(page.locator("#toast-container .toast.success")).to_have_text("Added *example.com* to Site!")
-        assert posted == [{"providers": [
-            {"id": "site", "name": "Site", "patterns": ["*site.com*", "*example.com*"], "max_concurrent": 2}
-        ]}]
+        assert posted == [{
+            "providers": [
+                {"id": "site", "name": "Site", "patterns": ["*site.com*", "*example.com*"], "max_concurrent": 2}
+            ],
+            # The list it was edited from, so the server can refuse a stale save.
+            "expected_providers": [{"id": "site", "name": "Site", "patterns": ["*site.com*"], "max_concurrent": 2}],
+        }]
     finally:
         page.close()
 
