@@ -108,11 +108,17 @@ $env:VIDEO_DL_DEBUG = "1"
 
 Set `$env:VIDEO_DL_DEBUG = "0"` and restart the server to give control back to the Settings toggle.
 
-To share a log, for example in a bug report, turn on **Redact Logs for Sharing** in Settings and save,
-then reproduce the problem. Websites, video IDs, titles, file names, provider names, your home folder
+To share a log, for example in a bug report, click **Copy Redacted Log** in Settings. It copies the latest
+5000 log entries since the server started, redacted even if the console is not, so it also covers a
+problem that already happened. Debug details are included only for the time debug logging was on.
+
+To redact the console itself, turn on **Redact Logs for Sharing** in Settings and save. Lines the console
+showed before that are not changed.
+
+In both, websites, video IDs, titles, file names, provider names, your home folder
 and the download folder are replaced with aliases such as `site-3fa2c1`; link tokens and cookie values
 are never logged, with or without it. The same value keeps the same alias until the server restarts, so
-requests can still be compared. Lines logged before you turned it on are not changed. Skim the result
+requests can still be compared. Skim the result
 before posting it: text a site or yt-dlp words in an unexpected way can still name something.
 
 #### macOS and Linux

@@ -4,6 +4,7 @@ import gc
 import logging
 import re
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -90,6 +91,18 @@ def test_listed_tasks_names_outlive_the_limit(task, monkeypatch):
         assert secret not in redacted, redacted
 
 
+def test_a_lines_own_urls_do_not_drop_the_names_it_mentions(isolated_env, monkeypatch):
+    monkeypatch.setattr(log_privacy, "_MAX_NAMES", 3)
+    removed = DownloadTask("t8", "https://late.example/", title="Old Title")
+    del removed
+    gc.collect()
+    line = "Old Title from https://cdn.newhost.example/ and https://cdn.otherhost.example/ on newhost.example"
+    redacted = redact_line(line)
+    assert "old title" not in log_privacy._names
+    for secret in ("Old Title", "newhost", "otherhost"):
+        assert secret not in redacted, redacted
+
+
 def test_removed_tasks_names_are_released(isolated_env):
     removed = DownloadTask("t3", MASTER, title=TITLE)
     assert len(log_privacy._task_names) == 1
@@ -125,6 +138,99 @@ def test_formatter_follows_the_setting_and_covers_tracebacks(client):
 
     client.post("/api/settings", json={"redact_logs": False})
     assert formatter.format(record).count(MASTER) == 2
+
+
+def log_line(message):
+    record = logging.LogRecord("x", logging.INFO, "f", 1, message, None, None)
+    return PrivateLogFormatter(logging.Formatter("%(message)s")).format(record)
+
+
+def test_recent_log_is_redacted_while_the_console_is_not(client, monkeypatch):
+    monkeypatch.setattr(log_privacy, "_MAX_NAMES", 5)
+    removed = DownloadTask("t4", MASTER, title=TITLE, provider_name="HostNick")
+    message = f"\x1b[32mINFO\x1b[0m Task t4 [HostNick] '{TITLE}' from {MASTER}"
+    assert log_line(message) == message
+    del removed
+    gc.collect()
+    # Pushes the removed task's names out of memory.
+    for i in range(10):
+        log_line(f"https://cdn.other{i}.example/")
+    log_line("Found Later Title")
+    late = DownloadTask("t5", "https://late.example/", title="Later Title")
+
+    response = client.get("/api/logs")
+    assert response.headers["content-type"].startswith("text/plain")
+    assert response.headers["cache-control"] == "no-store"
+    lines = response.text.splitlines()
+    assert len(lines) == 12
+    assert re.fullmatch(
+        r"INFO Task t4 \[provider-\w{6}\] 'title-\w{6}' from https://sub-\w{6}\.site-\w{6}/hls2/01/id-\w{6}/id-\w{6}/master\.m3u8",
+        lines[0],
+    ), lines[0]
+    assert re.fullmatch(r"Found title-\w{6}", lines[-1]), lines[-1]
+    assert late.title == "Later Title"
+
+
+def test_recent_log_covers_names_dropped_after_being_learned_late(isolated_env, monkeypatch):
+    monkeypatch.setattr(log_privacy, "_MAX_NAMES", 5)
+    log_line("Found Later Title and Later Title 2")
+    removed = DownloadTask("t6", "https://late.example/", title="Later Title")
+    del removed
+    gc.collect()
+    for i in range(10):
+        log_line(f"https://cdn.other{i}.example/")
+    assert "later title" not in log_privacy._names
+    assert re.fullmatch(r"Found title-(\w{6}) and title-\1 2", log_privacy.recent_log().splitlines()[0])
+
+
+def test_recent_log_covers_names_dropped_while_it_is_exported(isolated_env, monkeypatch):
+    log_line("First Later Title")
+    log_line("Second Later Title")
+    removed = DownloadTask("t7", "https://late.example/", title="Later Title")
+    del removed
+    gc.collect()
+    replace_names = log_privacy._replace_names
+
+    def replace_then_drop(text, known):
+        result = replace_names(text, known)
+        # As other threads' log lines can do between two lines of the export.
+        log_privacy._names.clear()
+        return result
+
+    monkeypatch.setattr(log_privacy, "_replace_names", replace_then_drop)
+    assert re.fullmatch(r"First (title-\w{6})\nSecond \1\n", log_privacy.recent_log())
+
+
+def test_recent_log_covers_names_dropped_before_a_line_is_stored(isolated_env, monkeypatch):
+    monkeypatch.setattr(log_privacy, "_MAX_NAMES", 1)
+    redact = log_privacy.redact_line
+
+    def learn_and_drop():
+        for name in ("Later Title", "Another Title"):
+            log_privacy._remember(name.lower(), "title-alias")
+
+    other = threading.Thread(target=learn_and_drop)
+
+    def redact_then_churn(text):
+        result = redact(text)
+        other.start()
+        # Finishes here unless names have to wait until the line is stored.
+        other.join(0.2)
+        return result
+
+    monkeypatch.setattr(log_privacy, "redact_line", redact_then_churn)
+    log_line("Found Later Title")
+    other.join()
+    assert "later title" not in log_privacy._names
+    assert log_privacy.recent_log() == "Found title-alias\n"
+
+
+def test_recent_log_keeps_only_the_latest_lines(isolated_env):
+    for i in range(log_privacy._MAX_RECENT + 2):
+        log_line(f"line {i}")
+    lines = log_privacy.recent_log().splitlines()
+    assert len(lines) == log_privacy._MAX_RECENT
+    assert (lines[0], lines[-1]) == ("line 2", f"line {log_privacy._MAX_RECENT + 1}")
 
 
 def test_redact_handlers_wraps_each_handler_once():

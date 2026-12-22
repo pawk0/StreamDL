@@ -6,6 +6,9 @@ keeps its alias until the server restarts, so lines can still be compared with e
 
 URLs and paths are recognised by their form. Titles, file names, provider names and hosts outside
 a URL are not, so the code that learns one reports it here (see remember_task and remember_file).
+
+The latest lines are also kept in memory, always redacted, so a problem that already happened can
+be shared whether or not the console was being redacted (see recent_log).
 """
 
 import hashlib
@@ -15,11 +18,13 @@ import re
 import secrets
 import threading
 import urllib.parse
-from collections import OrderedDict
+from collections import OrderedDict, deque
+from collections.abc import Mapping
 from pathlib import Path
 from typing import override
 from weakref import WeakKeyDictionary
 
+from server.diagnostics import strip_terminal_codes
 from server.utils import is_generic_title, registrable_domain, site_label
 
 logger = logging.getLogger("video_dl.log_privacy")
@@ -29,6 +34,8 @@ _KEY = secrets.token_bytes(16)
 # How many names no listed task owns are looked for in each line; the least recently seen are dropped.
 _MAX_NAMES = 500
 _MIN_NAME_LENGTH = 3
+# How many log records recent_log goes back; debug logging writes several for each request.
+_MAX_RECENT = 5000
 # Site names and IDs are taken from addresses rather than given by anyone, so short ones,
 # which could match ordinary words, are left alone.
 _MIN_ID_LENGTH = 5
@@ -56,13 +63,16 @@ _PLAIN_SEGMENT = re.compile(
     re.IGNORECASE,
 )
 
-_lock = threading.Lock()
+# Reentrant: a line is redacted and stored in one step (see PrivateLogFormatter).
+_lock = threading.RLock()
 _enabled = False
 # Lowercase text to replace -> what replaces it.
 _names: OrderedDict[str, str] = OrderedDict()
 # The names each task can still be logged by, kept for as long as the task itself exists.
 _task_names: WeakKeyDictionary[object, dict[str, str]] = WeakKeyDictionary()
 _paths: dict[str, str] = {}
+# The latest log records, already redacted.
+_recent: deque[str] = deque(maxlen=_MAX_RECENT)
 
 
 def redaction_enabled() -> bool:
@@ -97,8 +107,16 @@ def _remember(text: str, alias: str, task: object = None) -> None:
         # Also kept here, for lines logged after the task was removed from the list.
         _names[text] = alias
         _names.move_to_end(text)
+        dropped: dict[str, str] = {}
         while len(_names) > _MAX_NAMES:
-            _names.popitem(last=False)
+            name, replacement = _names.popitem(last=False)
+            dropped[name] = replacement
+        if dropped:
+            # recent_log can no longer apply these to lines logged before they were learned.
+            for i, line in enumerate(_recent):
+                redacted = _replace_names(line, dropped)
+                if redacted != line:
+                    _recent[i] = redacted
 
 
 def _remember_name(kind: str, name: str | None, task: object) -> None:
@@ -156,11 +174,20 @@ def _redact_url(match: re.Match[str]) -> str:
     return f"{parts.scheme}://{_host_alias(host)}{f':{port}' if port else ''}{path}{query}{tail}"
 
 
-def _redact_names(text: str) -> str:
+def _known_names() -> dict[str, str]:
+    """A copy of all text to replace, which stays complete when names are dropped meanwhile.
+
+    Call with _lock held.
+    """
+    known: dict[str, str] = {}
+    for names in (*_task_names.values(), _names, _paths):
+        known.update(names)
+    return known
+
+
+def _replace_names(text: str, known: Mapping[str, str]) -> str:
     lowered = text.lower()
-    with _lock:
-        known = (*_task_names.values(), _names, _paths)
-        found = {name: alias for names in known for name, alias in names.items() if name in lowered}
+    found = {name: alias for name, alias in known.items() if name in lowered}
     if not found:
         return text
     # Longest first: a file name before the title it starts with, a folder before its parent.
@@ -173,14 +200,21 @@ def _redact_names(text: str) -> str:
 
 def redact_line(text: str) -> str:
     """The log text with URLs, known names and personal folders replaced by aliases."""
+    with _lock:
+        known = _known_names()
     # Aliased first, so a host named earlier in the text than its URL is known too.
-    urls = [(match.span(), _redact_url(match)) for match in _URL.finditer(text)]
+    urls: list[tuple[tuple[int, int], str]] = []
+    for match in _URL.finditer(text):
+        urls.append((match.span(), _redact_url(match)))
+        # Added to the names from before, which this URL's own names can have pushed out.
+        with _lock:
+            known.update(_known_names())
     result: list[str] = []
     position = 0
     for (start, end), alias in urls:
-        result += [_redact_names(text[position:start]), alias]
+        result += [_replace_names(text[position:start], known), alias]
         position = end
-    return "".join([*result, _redact_names(text[position:])])
+    return "".join([*result, _replace_names(text[position:], known)])
 
 
 def remember_title(task: object, title: str | None) -> None:
@@ -219,7 +253,11 @@ def remember_task(task: object, url: str, title: str | None, provider: str | Non
 
 
 class PrivateLogFormatter(logging.Formatter):
-    """Formats with another formatter, then redacts the result while redaction is enabled."""
+    """Formats with another formatter, then redacts the result while redaction is enabled.
+
+    Every record is redacted for recent_log, even while the console shows it as it is: by the
+    time someone asks for the log, the names of removed tasks may have been dropped.
+    """
 
     def __init__(self, inner: logging.Formatter) -> None:
         super().__init__()
@@ -228,7 +266,22 @@ class PrivateLogFormatter(logging.Formatter):
     @override
     def format(self, record: logging.LogRecord) -> str:
         text = self.inner.format(record)
-        return redact_line(text) if _enabled else text
+        # In one step, so no name can be learned and dropped again before the line is stored.
+        with _lock:
+            redacted = redact_line(text)
+            # uvicorn colors its lines on a terminal.
+            _recent.append(strip_terminal_codes(redacted))
+        return redacted if _enabled else text
+
+
+def recent_log() -> str:
+    """The latest log lines, redacted whatever the redact_logs setting says."""
+    with _lock:
+        lines = list(_recent)
+        # Copied together with the lines, as names can be dropped while these are redacted.
+        known = _known_names()
+    # Again, for names that were only learned after the line was logged.
+    return "".join(f"{_replace_names(line, known)}\n" for line in lines)
 
 
 def redact_handlers(*names: str) -> None:

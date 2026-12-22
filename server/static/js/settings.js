@@ -1,4 +1,4 @@
-import { clampedInt, escapeHtml, providerId, showToast, withDisabled } from './ui.js';
+import { clampedInt, copyText, escapeHtml, providerId, showToast, withDisabled } from './ui.js';
 import { loadSettings, saveSettings } from './settings-api.js';
 
 export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
@@ -25,6 +25,7 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
   // Disabled (and shown on) when VIDEO_DL_DEBUG keeps debug logging on for the whole run.
   const settingDebugLogging = document.getElementById('setting-debug-logging');
   const settingRedactLogs = document.getElementById('setting-redact-logs');
+  const btnCopyLog = document.getElementById('btn-copy-log');
 
   // The settings the open dialog was filled from; a save sends only what differs from them.
   let loaded = null;
@@ -135,6 +136,25 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
   modalSettings.addEventListener('click', (e) => {
     if (e.target === modalSettings) closeModal();
   });
+
+  btnCopyLog.addEventListener('click', () => withDisabled([btnCopyLog], async () => {
+    let log;
+    try {
+      const res = await fetch('/api/logs');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      log = await res.text();
+    } catch (err) {
+      console.error(err);
+      showToast('Failed to load the log', 'error');
+      return;
+    }
+    if (!log) {
+      showToast('The log is empty', 'info');
+      return;
+    }
+    const copied = await copyText(log);
+    showToast(copied ? 'Redacted log copied' : 'Could not copy to the clipboard', copied ? 'success' : 'error');
+  }));
 
   settingConcurrency.addEventListener('input', () => {
     valConcurrency.textContent = settingConcurrency.value;

@@ -1332,6 +1332,10 @@ a.task-url-text:focus-visible {
   color: var(--text-dim);
 }
 
+#btn-copy-log {
+  align-self: flex-start;
+}
+
 .range-val-badge {
   background: var(--bg-surface-elevated);
   padding: 2px 10px;
