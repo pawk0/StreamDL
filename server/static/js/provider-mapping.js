@@ -1,6 +1,9 @@
 import { clampedInt, providerId, showToast, withDisabled } from './ui.js';
 import { loadSettings, saveSettings } from './settings-api.js';
 
+// Saves tried when the provider list keeps changing elsewhere.
+const MAX_SAVE_ATTEMPTS = 3;
+
 export function initProviderMapping({ refresh: fetchQueue }) {
   // Quick Map Provider Modal Elements
   const modalMapProvider = document.getElementById('modal-map-provider');
@@ -84,7 +87,8 @@ export function initProviderMapping({ refresh: fetchQueue }) {
   }
 
   // Reads the saved providers, lets `mutate` change the list in place and saves only that
-  // list back, then toasts the outcome. `mutate` returns false to cancel after showing its
+  // list back, then toasts the outcome. If the list changed elsewhere in between, it starts
+  // over from the new list, so `mutate` can run more than once. `mutate` returns false to cancel after showing its
   // own message; `ok` is called after it, so it can name what was changed.
   async function updateProviders(mutate, { ok, fail }) {
     if (saving) return;
@@ -92,10 +96,17 @@ export function initProviderMapping({ refresh: fetchQueue }) {
     try {
       // Both options rewrite the whole list, so neither may start while the other is saving.
       const done = await withDisabled([btnSubmitAddDomain, btnSubmitNewProvider], async () => {
-        const { providers } = await loadSettings(fail);
-        if (mutate(providers) === false) return false;
-        await saveSettings({ providers }, fail);
-        return true;
+        for (let attempt = 1; ; attempt++) {
+          const { providers } = await loadSettings(fail);
+          const loaded = structuredClone(providers);
+          if (mutate(providers) === false) return false;
+          try {
+            await saveSettings({ providers, expected_providers: loaded }, fail);
+            return true;
+          } catch (err) {
+            if (!err.conflict || attempt === MAX_SAVE_ATTEMPTS) throw err;
+          }
+        }
       });
       if (!done) return;
     } catch (err) {

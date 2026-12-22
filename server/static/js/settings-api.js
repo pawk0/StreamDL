@@ -14,7 +14,11 @@ async function request(init, fallback) {
     console.error(err);
     throw new Error(fallback);
   }
-  if (!res.ok || !body?.success || !body.settings) throw new Error(apiError(body, fallback));
+  if (!res.ok || !body?.success || !body.settings) {
+    const error = new Error(apiError(body, fallback));
+    error.conflict = res.status === 409;
+    throw error;
+  }
   return body.settings;
 }
 
@@ -26,6 +30,9 @@ export function loadSettings(fallback = 'Failed to load settings') {
 // Saves only the keys in `patch` (the server keeps every other setting as stored) and
 // resolves to the settings after the save; rejects like loadSettings. Send just the keys
 // the caller edits, so a save cannot overwrite a change made in another tab.
+// `providers` replaces the whole list: send the list it was edited from along with it as
+// `expected_providers`. If the saved list has changed since, nothing is saved and the
+// error has `conflict` set.
 export function saveSettings(patch, fallback = 'Failed to save settings') {
   return request({
     method: 'POST',

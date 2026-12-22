@@ -284,6 +284,24 @@ def test_publisher_latest_only_idle_and_recovery():
     asyncio.run(scenario())
 
 
+def test_state_that_changes_back_during_a_subscription_reaches_everyone():
+    async def scenario():
+        state = {"value": "A"}
+        publisher = QueuePublisher(lambda: dict(state), interval=0.01)
+        first = await publisher.subscribe()
+        assert first.get_nowait() == {"value": "A"}
+        # The new subscriber sees B, which is gone again before the next publication.
+        state["value"] = "B"
+        second = await publisher.subscribe()
+        assert first.get_nowait() == second.get_nowait() == {"value": "B"}
+        state["value"] = "A"
+        for queue in (first, second):
+            assert await asyncio.wait_for(queue.get(), timeout=2) == {"value": "A"}
+        await publisher.stop()
+
+    asyncio.run(scenario())
+
+
 def test_shutdown_during_subscription_snapshot():
     async def scenario():
         loop = asyncio.get_running_loop()
@@ -536,3 +554,52 @@ def test_root_favicon_redirects_to_static_icon(client):
     assert str(response.url).endswith("/static/favicon.ico")
     assert response.content.startswith(b"\x00\x00\x01\x00")  # ICO header
     assert '<link rel="icon" href="/static/favicon.ico"' in client.get("/").text
+
+
+def test_provider_save_from_a_stale_list_is_refused(client):
+    loaded = client.get("/api/settings").json()["settings"]["providers"]
+    first = [*loaded, {"id": "one", "name": "One", "patterns": ["*one.com*"]}]
+    second = [*loaded, {"id": "two", "name": "Two", "patterns": ["*two.com*"]}]
+
+    assert client.post("/api/settings", json={"providers": first, "expected_providers": loaded}).status_code == 200
+    refused = client.post(
+        "/api/settings", json={"providers": second, "expected_providers": loaded, "max_concurrent": 7})
+    assert refused.status_code == 409
+    assert refused.json()["success"] is False
+    saved = client.get("/api/settings").json()["settings"]
+    assert [p["id"] for p in saved["providers"]] == [p["id"] for p in first]
+    assert saved["max_concurrent"] != 7
+
+    # From the current list it is accepted, and without one it replaces the list as before.
+    current = saved["providers"]
+    assert client.post("/api/settings", json={"providers": second, "expected_providers": current}).status_code == 200
+    assert client.post("/api/settings", json={"providers": []}).json()["settings"]["providers"] == []
+
+
+def test_overlapping_settings_updates_apply_in_save_order(client, manager, monkeypatch):
+    applying, release = threading.Event(), threading.Event()
+    applied = []
+
+    def rematch(settings):
+        if not applied and not applying.is_set():
+            applying.set()
+            assert release.wait(5)
+        applied.append(settings["max_concurrent"])
+
+    monkeypatch.setattr(manager, "rematch_providers", rematch)
+    posts = [
+        threading.Thread(target=client.post, args=("/api/settings",), kwargs={"json": {"max_concurrent": n}})
+        for n in (4, 5)
+    ]
+    posts[0].start()
+    try:
+        assert applying.wait(5)
+        posts[1].start()
+        # Time for the second update to overtake the first, if nothing held it back.
+        posts[1].join(0.2)
+        assert applied == []
+    finally:
+        release.set()
+    for post in posts:
+        post.join(5)
+    assert applied == [4, 5]

@@ -3,6 +3,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -32,6 +33,7 @@ from server.config import (
     MIN_FREE_SPACE_MB,
     MIN_REQUEST_DELAY_MS,
     SERVER_PORT,
+    SettingsConflictError,
     SettingsSaveError,
     load_settings,
     save_settings,
@@ -288,7 +290,7 @@ def retry_task(task_id: str, manager: Manager):
         return error_response(
             "Another download with the same name or URL is already queued or downloading", 409
         )
-    return transition_result(manager, task_id, retried, "Task not found or has not failed")
+    return transition_result(manager, task_id, retried, "Task not found, has not failed or is still stopping")
 
 
 @action_route("/api/clear")
@@ -309,15 +311,27 @@ def manage_settings():
     return {"success": True, "settings": load_settings()}
 
 
-@action_route("/api/settings", 500)
+# Held from a save until it is applied, so overlapping updates apply in the order they were saved.
+_settings_update_lock = threading.Lock()
+
+
+@action_route("/api/settings", 409, 500)
 def update_settings(body: SettingsPatch, manager: Manager):
+    patch = body.model_dump(exclude_unset=True)
+    expected_providers = patch.pop("expected_providers", None)
     try:
-        updated = save_settings(body.model_dump(exclude_unset=True))
+        with _settings_update_lock:
+            updated = save_settings(patch, expected_providers)
+            manager.rematch_providers(updated)
+            apply_debug_logging(updated["debug_logging"])
+    except SettingsConflictError:
+        return error_response(
+            "The providers were changed elsewhere, such as in another tab. "
+            "Close and reopen this dialog, then make your changes again.", 409
+        )
     except SettingsSaveError:
         # save_settings already logged the OS error; keep file paths out of the response.
         return error_response("Could not save settings; see the server log for details", 500)
-    manager.rematch_providers(updated)
-    apply_debug_logging(updated["debug_logging"])
     return {"success": True, "settings": updated}
 
 

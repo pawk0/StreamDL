@@ -130,6 +130,9 @@ class SettingsPatch(BaseModel):
     default_quality: Quality = "best"
     default_format: MediaFormat = "mp4"
     providers: list[Provider] = Field(default_factory=list)
+    # The provider list the client loaded before editing it; the save is refused with a 409 if
+    # the stored list has changed since. Omit it to replace the list unconditionally.
+    expected_providers: list[dict[str, Any]] | None = None
     tls_mode: TlsMode = "auto"
     concurrent_fragment_downloads: int = Field(
         default=DEFAULT_CONCURRENT_FRAGMENTS,

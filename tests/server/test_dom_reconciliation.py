@@ -1060,9 +1060,13 @@ def test_provider_dialog_saves_only_the_provider_list(browser_context):
         page.locator("#btn-submit-add-domain").click()
         expect(page.locator("#modal-map-provider")).not_to_have_class("modal-backdrop open")
         expect(page.locator("#toast-container .toast.success")).to_have_text("Added *example.com* to Site!")
-        assert posted == [{"providers": [
-            {"id": "site", "name": "Site", "patterns": ["*site.com*", "*example.com*"], "max_concurrent": 2}
-        ]}]
+        assert posted == [{
+            "providers": [
+                {"id": "site", "name": "Site", "patterns": ["*site.com*", "*example.com*"], "max_concurrent": 2}
+            ],
+            # The list it was edited from, so the server can refuse a stale save.
+            "expected_providers": [{"id": "site", "name": "Site", "patterns": ["*site.com*"], "max_concurrent": 2}],
+        }]
     finally:
         page.close()
 
@@ -1098,6 +1102,8 @@ def test_settings_dialog_reports_api_failures(browser_context, method, status, b
         page.goto(f"{BASE_TEST_URL}/")
         page.locator("#btn-open-settings").click()
         if method == "POST":
+            # Opens only after its fields are filled.
+            expect(page.locator("#modal-settings")).to_have_class("modal-backdrop open")
             page.locator('#form-settings button[type="submit"]').click()
         expect(page.locator("#toast-container .toast.error")).to_have_text(toast)
         # A failed load never opens the dialog; a failed save keeps it open for another try.
