@@ -78,9 +78,7 @@ class TextResponseError(IncompleteRead):
 
 
 def apply_stream_guard() -> None:
-    """Install the checks. Call after the other fragment patches: these wrap them."""
-    if getattr(cast(Any, HttpFD).real_download, "_video_dl_patched", False):
-        return
+    """Install the checks. Call once, after the other fragment patches: these wrap them."""
     _patch_fragment_text_check()
     _patch_fragment_resume()
     _patch_file_resume()
@@ -351,7 +349,6 @@ def _patch_file_resume() -> None:
                 path.unlink()
         return original_download(self, filename, info_dict)
 
-    cast(Any, real_download)._video_dl_patched = True
     http_type.real_download = real_download
 
 
