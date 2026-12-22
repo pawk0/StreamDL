@@ -377,3 +377,18 @@ def test_mapping_starts_over_when_providers_changed_elsewhere(browser_context, c
             assert len(posts) == 3
     finally:
         page.close()
+
+
+def test_redact_logs_toggle_loads_and_saves(browser_context):
+    settings = saved_settings(redact_logs=True)
+    page = open_rendered_dashboard(browser_context, [], settings)
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        open_settings(page)
+        expect(page.locator("#setting-redact-logs")).to_be_checked()
+        page.locator("#setting-redact-logs").uncheck()
+        page.locator('#form-settings button[type="submit"]').click()
+        expect(page.locator("#toast-container .toast.success")).to_be_visible()
+        assert settings["redact_logs"] is False
+    finally:
+        page.close()

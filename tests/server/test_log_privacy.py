@@ -1,0 +1,141 @@
+"""The optional redaction of console logs (server/log_privacy.py)."""
+
+import gc
+import logging
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+from server import log_privacy
+from server.config import load_settings
+from server.log_privacy import (
+    PrivateLogFormatter,
+    apply_log_redaction,
+    redact_handlers,
+    redact_line,
+)
+from server.task import DownloadTask
+
+MASTER = "https://cdn77.streamhost.org/hls2/01/12345/qwerty6uiop_h/master.m3u8"
+TITLE = "My Holiday: Part 1"
+
+
+@pytest.fixture
+def task(isolated_env):
+    apply_log_redaction(True, r"D:\Secret Films")
+    task = DownloadTask("t1", MASTER + "?t=tok&s=1", title=TITLE, provider_name="HostNick")
+    task.set_output("/data/My Holiday Part 1 (1).mp4")
+    return task
+
+
+@pytest.mark.parametrize(
+    ("url", "pattern"),
+    [
+        (MASTER, r"https://sub-\w{6}\.site-\w{6}/hls2/01/id-\w{6}/id-\w{6}/master\.m3u8"),
+        ("https://streamhost.org:8443/e/abc123?x=1", r"https://site-\w{6}:8443/e/id-\w{6}\?<redacted>"),
+        ("https://streamhost.org/a/seg-12-v1-a1.ts", r"https://site-\w{6}/a/seg-12-v1-a1\.ts"),
+        ("https://streamhost.org/a/index-v1-a1.m3u8,", r"https://site-\w{6}/a/index-v1-a1\.m3u8,"),
+        ("https://streamhost.org/video-123456/my-clip.mp4", r"https://site-\w{6}/id-\w{6}/id-\w{6}\.mp4"),
+        ("https://user:pw@203.0.113.7/", r"https://ip-\w{6}/"),
+        ("http://localhost:7921/api", r"http://localhost:7921/api"),
+        ("https://github.com/yt-dlp/yt-dlp/issues.", r"https://github\.com/yt-dlp/yt-dlp/issues\."),
+        ("https://github.com/yt-dlp/yt-dlp/issues?q=tok", r"https://github\.com/yt-dlp/yt-dlp/issues\?<redacted>"),
+        ("https://github.com/yt-dlp/yt-dlp#tok", r"https://github\.com/yt-dlp/yt-dlp\?<redacted>"),
+        ("https://[bad/x", r"<invalid URL>"),
+    ],
+)
+def test_url_aliases_keep_the_structure(isolated_env, url, pattern):
+    assert re.fullmatch(pattern, redact_line(url)), redact_line(url)
+
+
+def test_aliases_can_be_compared(isolated_env):
+    line = redact_line("Referer https://a.example.com/e/clip99 Origin https://example.com then https://b.example.com/e/clip99")
+    sites = re.findall(r"site-\w{6}", line)
+    subdomains = re.findall(r"sub-\w{6}", line)
+    ids = re.findall(r"id-\w{6}", line)
+    assert (len(sites), len(set(sites))) == (3, 1)
+    assert len(set(subdomains)) == 2
+    assert (len(ids), len(set(ids))) == (2, 1)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Task t1 [HostNick] added to queue",
+        "Task t1: cdn77.streamhost.org answered HTTP 429; pausing",
+        "certificate is not valid for 'streamhost.org'",
+        "[Streamhost] qwerty6uiop_h: Downloading webpage",
+        f"Task with name '{TITLE}' is already queued",
+        "cleanup deleted 2 file(s): ['My Holiday Part 1 (1).mp4.part', 'My Holiday Part 1 (1).f137.mp4']",
+        r"Destination: D:\Secret Films\.streamdl-incomplete\My Holiday Part 1 (1).mp4",
+        r"tracked: ['d:\\secret films\\x.mp4']",
+        f'File "{Path.home()}/app/server/engine.py", line 3',
+    ],
+)
+def test_names_and_folders_are_redacted(task, line):
+    redacted = redact_line(line).lower()
+    for secret in ("hostnick", "streamhost", "cdn77", "qwerty", "holiday", "secret", str(Path.home()).lower()):
+        assert secret not in redacted, redacted
+
+
+def test_listed_tasks_names_outlive_the_limit(task, monkeypatch):
+    monkeypatch.setattr(log_privacy, "_MAX_NAMES", 5)
+    for i in range(10):
+        redact_line(f"https://cdn.other{i}.example/")
+    assert len(log_privacy._names) == 5
+    redacted = redact_line(f"[HostNick] '{TITLE}' My Holiday Part 1 (1).mp4 qwerty6uiop_h on cdn77.streamhost.org")
+    for secret in ("HostNick", "Holiday", "qwerty", "streamhost", "cdn77"):
+        assert secret not in redacted, redacted
+
+
+def test_removed_tasks_names_are_released(isolated_env):
+    removed = DownloadTask("t3", MASTER, title=TITLE)
+    assert len(log_privacy._task_names) == 1
+    del removed
+    gc.collect()
+    assert len(log_privacy._task_names) == 0
+    # Lines about its cleanup can still follow.
+    assert TITLE not in redact_line(TITLE)
+
+
+def test_ordinary_lines_are_unchanged(isolated_env):
+    apply_log_redaction(True, "/downloads")
+    DownloadTask("t2", "https://video.com/generic/56000", title="video", provider_name="Generic")
+    line = "Task t2 yt-dlp: [generic] video: 56000 bytes; User-Agent Firefox/162.0; server/engine.py line 12"
+    assert redact_line(line) == line
+
+
+def test_formatter_follows_the_setting_and_covers_tracebacks(client):
+    logger = logging.Logger("detached")  # noqa: LOG001 - must stay outside the shared logger registry
+    try:
+        raise OSError(f"cannot fetch {MASTER}")
+    except OSError:
+        record = logger.makeRecord("x", logging.ERROR, "f", 1, "Failed %s", (MASTER,), sys.exc_info())
+    formatter = PrivateLogFormatter(logging.Formatter("[%(levelname)s] %(message)s"))
+    assert formatter.format(record).count(MASTER) == 2
+
+    assert client.post("/api/settings", json={"redact_logs": True}).json()["settings"]["redact_logs"] is True
+    assert load_settings(force_reload=True)["redact_logs"] is True
+    redacted = formatter.format(record)
+    assert redacted.startswith("[ERROR] Failed https://sub-")
+    assert "Traceback" in redacted
+    assert "streamhost" not in redacted
+
+    client.post("/api/settings", json={"redact_logs": False})
+    assert formatter.format(record).count(MASTER) == 2
+
+
+def test_redact_handlers_wraps_each_handler_once():
+    logger = logging.getLogger("test_log_privacy.handlers")
+    handler = logging.StreamHandler()
+    logger.addHandler(handler)
+    try:
+        redact_handlers(logger.name)
+        wrapped = handler.formatter
+        redact_handlers(logger.name)
+        assert isinstance(wrapped, PrivateLogFormatter)
+        assert handler.formatter is wrapped
+    finally:
+        logger.removeHandler(handler)

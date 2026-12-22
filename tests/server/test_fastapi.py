@@ -117,6 +117,7 @@ def test_download_page_url_is_kept_or_dropped(client, manager, page_url, stored)
         ("download_dir", ""),
         ("debug_logging", "yes"),
         ("debug_logging", 1),
+        ("redact_logs", 1),
     ],
 )
 def test_settings_validation(client, field, value):
@@ -139,6 +140,7 @@ def test_settings_validation(client, field, value):
         ("min_free_space_mb", MAX_FREE_SPACE_MB),
         ("debug_logging", True),
         ("debug_logging", False),
+        ("redact_logs", True),
     ],
 )
 def test_settings_boundaries(field, value):

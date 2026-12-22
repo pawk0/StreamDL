@@ -7,6 +7,7 @@ from typing import Any, Literal, get_args
 
 from server.config import match_provider
 from server.diskspace import EstimateKind, replaces_estimate
+from server.log_privacy import remember_file, remember_task
 from server.streams import StreamType, stream_type_from_url
 from server.utils import format_bytes, get_header
 
@@ -167,6 +168,8 @@ class DownloadTask:
         self.size_checked = False
         self.thumbnail: str | None = None
 
+        remember_task(self, url, title, self.provider_name)
+
         self.created_at = time.time()
         self.started_at: float | None = None
         self.completed_at: float | None = None
@@ -228,6 +231,7 @@ class DownloadTask:
         """Record the file the task's download produces."""
         self.filepath = str(Path(path).absolute())
         self.filename = Path(path).name
+        remember_file(self, path)
 
     def record_file_size(self) -> None:
         """Store the size of the finished output file, or None when it cannot be read."""

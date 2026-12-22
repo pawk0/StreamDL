@@ -64,6 +64,8 @@ class Settings(TypedDict):
     min_free_space_mb: int
     # Debug logging and verbose yt-dlp output, switched on and off while the server runs.
     debug_logging: bool
+    # Replace hosts, IDs, titles and personal folders in the console log (see server/log_privacy.py).
+    redact_logs: bool
 
 
 _settings_lock = threading.RLock()
@@ -335,6 +337,7 @@ DEFAULT_SETTINGS: Settings = {
     "concurrent_fragment_downloads": DEFAULT_CONCURRENT_FRAGMENTS,
     "min_free_space_mb": DEFAULT_MIN_FREE_SPACE_MB,
     "debug_logging": False,
+    "redact_logs": False,
 }
 
 
@@ -379,6 +382,10 @@ def _settings_from_stored(stored: Mapping[str, Any], fallback: Settings = DEFAUL
     if not isinstance(debug_logging, bool):
         debug_logging = fallback["debug_logging"]
 
+    redact_logs = stored.get("redact_logs")
+    if not isinstance(redact_logs, bool):
+        redact_logs = fallback["redact_logs"]
+
     tls_mode = stored.get("tls_mode")
     if isinstance(tls_mode, str):
         tls_mode = tls_mode.strip().lower()
@@ -398,6 +405,7 @@ def _settings_from_stored(stored: Mapping[str, Any], fallback: Settings = DEFAUL
         ),
         "min_free_space_mb": clamp_min_free_space_mb(stored.get("min_free_space_mb"), fallback["min_free_space_mb"]),
         "debug_logging": debug_logging,
+        "redact_logs": redact_logs,
     }
 
 

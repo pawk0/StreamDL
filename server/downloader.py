@@ -11,6 +11,7 @@ from server.cleanup import cleanup_task_files
 from server.config import load_settings, match_provider, resolve_provider_limit
 from server.diagnostics import redact_message, redact_url
 from server.engine import SizeProbeDeferred, execute_download, probe_download_size
+from server.log_privacy import remember_provider
 from server.ratelimit import group_held
 from server.reservations import NameReservations
 from server.task import (
@@ -447,6 +448,7 @@ class DownloadManager:
             for task in self.tasks.values():
                 match = match_provider(task.url, get_header(task.headers, "Referer"), settings)
                 task.provider_id, task.provider_name, task.provider_limit = match
+                remember_provider(task, task.provider_name)
         logger.info("Rematched tasks against updated provider configuration.")
 
     def _dispatcher_loop(self):

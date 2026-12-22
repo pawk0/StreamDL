@@ -290,6 +290,14 @@
               </label>
               <small class="form-hint" id="hint-debug-logging">{% if debug_forced %}Always on: the server was started with VIDEO_DL_DEBUG. Restart it without that variable to turn debug logging off here.{% else %}Writes detailed server and yt-dlp diagnostics to the server console. Takes effect when you save, without a restart; downloads already running keep their current detail.{% endif %}</small>
             </div>
+
+            <div class="form-group">
+              <label for="setting-redact-logs" class="toggle-label">
+                <span>Redact Logs for Sharing</span>
+                <input type="checkbox" id="setting-redact-logs" role="switch" aria-describedby="hint-redact-logs">
+              </label>
+              <small class="form-hint" id="hint-redact-logs">Replaces websites, video IDs, titles, file names, provider names and your personal folders in the server console with aliases such as site-3fa2c1. Applies to lines logged after you save.</small>
+            </div>
           </div>
 
           <div class="modal-footer">

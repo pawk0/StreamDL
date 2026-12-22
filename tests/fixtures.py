@@ -1,11 +1,14 @@
 import json
 import logging
 import time
+from collections import OrderedDict
 from pathlib import Path
+from weakref import WeakKeyDictionary
 
 import pytest
 from fastapi.testclient import TestClient
 
+from server import log_privacy
 from server.app import create_app
 from server.config import DEFAULT_PROVIDERS, DEFAULT_SETTINGS
 from server.downloader import DownloadManager
@@ -45,6 +48,11 @@ def isolated_env(tmp_path, monkeypatch, request):
     monkeypatch.setattr("server.ratelimit.HOST_THROTTLE", HostThrottle())
     # Saving settings sets the shared "video_dl" log level (debug_logging); later tests need it back.
     monkeypatch.delenv("VIDEO_DL_DEBUG", raising=False)
+    # Log redaction and the names it knows are process-wide too.
+    monkeypatch.setattr(log_privacy, "_enabled", False)
+    monkeypatch.setattr(log_privacy, "_names", OrderedDict())
+    monkeypatch.setattr(log_privacy, "_paths", {})
+    monkeypatch.setattr(log_privacy, "_task_names", WeakKeyDictionary())
     video_dl_logger = logging.getLogger("video_dl")
     video_dl_level = video_dl_logger.level
 

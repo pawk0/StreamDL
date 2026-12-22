@@ -41,6 +41,7 @@ from server.config import (
 from server.diagnostics import apply_debug_logging, console_safe, debug_forced
 from server.downloader import DownloadManager, DuplicateTaskError, QueueMove
 from server.events import QueuePublisher
+from server.log_privacy import PrivateLogFormatter, apply_log_redaction, redact_handlers
 from server.models import (
     ActionResponse,
     DomainError,
@@ -330,6 +331,7 @@ def update_settings(body: SettingsPatch, manager: Manager):
         with _settings_update_lock:
             updated = save_settings(patch, expected_providers)
             manager.rematch_providers(updated)
+            apply_log_redaction(updated["redact_logs"], updated["download_dir"])
             apply_debug_logging(updated["debug_logging"])
     except SettingsConflictError:
         return error_response(
@@ -457,8 +459,12 @@ class StreamDLServer(uvicorn.Server):
 
 def configure_logging() -> None:
     """Set up console logging for the server process; importing modules leaves logging untouched."""
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-    apply_debug_logging(load_settings()["debug_logging"])
+    handler = logging.StreamHandler()
+    handler.setFormatter(PrivateLogFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")))
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
+    settings = load_settings()
+    apply_log_redaction(settings["redact_logs"], settings["download_dir"])
+    apply_debug_logging(settings["debug_logging"])
 
 
 def run_server(port: int = SERVER_PORT):
@@ -472,6 +478,8 @@ def run_server(port: int = SERVER_PORT):
         reload=False,
         timeout_graceful_shutdown=1,
     )
+    # uvicorn.Config sets up handlers of its own, which also print this app's tracebacks.
+    redact_handlers("uvicorn", "uvicorn.access")
     StreamDLServer(config).run()
 
 
