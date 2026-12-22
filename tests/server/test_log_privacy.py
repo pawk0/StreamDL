@@ -90,6 +90,18 @@ def test_listed_tasks_names_outlive_the_limit(task, monkeypatch):
         assert secret not in redacted, redacted
 
 
+def test_a_lines_own_urls_do_not_drop_the_names_it_mentions(isolated_env, monkeypatch):
+    monkeypatch.setattr(log_privacy, "_MAX_NAMES", 3)
+    removed = DownloadTask("t8", "https://late.example/", title="Old Title")
+    del removed
+    gc.collect()
+    line = "Old Title from https://cdn.newhost.example/ and https://cdn.otherhost.example/ on newhost.example"
+    redacted = redact_line(line)
+    assert "old title" not in log_privacy._names
+    for secret in ("Old Title", "newhost", "otherhost"):
+        assert secret not in redacted, redacted
+
+
 def test_removed_tasks_names_are_released(isolated_env):
     removed = DownloadTask("t3", MASTER, title=TITLE)
     assert len(log_privacy._task_names) == 1
@@ -178,8 +190,8 @@ def test_recent_log_covers_names_dropped_while_it_is_exported(isolated_env, monk
     gc.collect()
     replace_names = log_privacy._replace_names
 
-    def replace_then_drop(text, *known):
-        result = replace_names(text, *known)
+    def replace_then_drop(text, known):
+        result = replace_names(text, known)
         # As other threads' log lines can do between two lines of the export.
         log_privacy._names.clear()
         return result

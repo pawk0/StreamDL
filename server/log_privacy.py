@@ -173,14 +173,20 @@ def _redact_url(match: re.Match[str]) -> str:
     return f"{parts.scheme}://{_host_alias(host)}{f':{port}' if port else ''}{path}{query}{tail}"
 
 
-def _redact_names(text: str) -> str:
-    with _lock:
-        return _replace_names(text, *_task_names.values(), _names, _paths)
+def _known_names() -> dict[str, str]:
+    """A copy of all text to replace, which stays complete when names are dropped meanwhile.
+
+    Call with _lock held.
+    """
+    known: dict[str, str] = {}
+    for names in (*_task_names.values(), _names, _paths):
+        known.update(names)
+    return known
 
 
-def _replace_names(text: str, *known: Mapping[str, str]) -> str:
+def _replace_names(text: str, known: Mapping[str, str]) -> str:
     lowered = text.lower()
-    found = {name: alias for names in known for name, alias in names.items() if name in lowered}
+    found = {name: alias for name, alias in known.items() if name in lowered}
     if not found:
         return text
     # Longest first: a file name before the title it starts with, a folder before its parent.
@@ -193,14 +199,21 @@ def _replace_names(text: str, *known: Mapping[str, str]) -> str:
 
 def redact_line(text: str) -> str:
     """The log text with URLs, known names and personal folders replaced by aliases."""
+    with _lock:
+        known = _known_names()
     # Aliased first, so a host named earlier in the text than its URL is known too.
-    urls = [(match.span(), _redact_url(match)) for match in _URL.finditer(text)]
+    urls: list[tuple[tuple[int, int], str]] = []
+    for match in _URL.finditer(text):
+        urls.append((match.span(), _redact_url(match)))
+        # Added to the names from before, which this URL's own names can have pushed out.
+        with _lock:
+            known.update(_known_names())
     result: list[str] = []
     position = 0
     for (start, end), alias in urls:
-        result += [_redact_names(text[position:start]), alias]
+        result += [_replace_names(text[position:start], known), alias]
         position = end
-    return "".join([*result, _redact_names(text[position:])])
+    return "".join([*result, _replace_names(text[position:], known)])
 
 
 def remember_title(task: object, title: str | None) -> None:
@@ -264,9 +277,9 @@ def recent_log() -> str:
     with _lock:
         lines = list(_recent)
         # Copied together with the lines, as names can be dropped while these are redacted.
-        known = [dict(names) for names in (*_task_names.values(), _names, _paths)]
+        known = _known_names()
     # Again, for names that were only learned after the line was logged.
-    return "".join(f"{_replace_names(line, *known)}\n" for line in lines)
+    return "".join(f"{_replace_names(line, known)}\n" for line in lines)
 
 
 def redact_handlers(*names: str) -> None:
