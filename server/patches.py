@@ -19,7 +19,6 @@ from yt_dlp.networking.common import Request, RequestHandler, Response
 from yt_dlp.networking.exceptions import HTTPError
 
 from server.diagnostics import redact_url, summarize_cookies, summarize_headers
-from server.patching import patch_once
 from server.ratelimit import REQUEST_GATE_PARAM, RequestGate
 from server.stream_guard import apply_stream_guard
 
@@ -32,6 +31,33 @@ UNSAFE_SCRIPT_EXTS = frozenset([
 
 # Query parameters that commonly hold a media file name, in the order they are checked.
 _MEDIA_QUERY_PARAMS = ("file", "filename", "video", "url", "f", "src", "path", "media", "stream")
+
+
+# Kept on yt-dlp, whose classes hold the patches, so a second copy of a patch module sees them too.
+_APPLIED_ATTR = "_video_dl_applied_patches"
+
+
+def patch_once(patch: Callable[[], None]) -> Callable[[], None]:
+    """Make later calls of `patch` do nothing once it has succeeded.
+
+    A patch wraps whatever method it finds, so applying it again would wrap its own wrapper.
+    Patches are told apart by name, not by marking the methods they replace: several patches
+    can wrap the same method.
+    """
+    key = f"{patch.__module__}.{patch.__qualname__}"
+
+    @wraps(patch)
+    def apply() -> None:
+        target = cast(Any, yt_dlp)
+        applied: set[str] | None = getattr(target, _APPLIED_ATTR, None)
+        if applied is None:
+            applied = set()
+            setattr(target, _APPLIED_ATTR, applied)
+        if key not in applied:
+            patch()
+            applied.add(key)
+
+    return apply
 
 
 def apply_ytdlp_patches() -> None:
@@ -82,7 +108,7 @@ def apply_ytdlp_patches() -> None:
     _patch_fragment_output()
     _patch_hls_live_warning()
     # After the other fragment patches: these wrap them.
-    apply_stream_guard()
+    patch_once(apply_stream_guard)()
 
 
 def _media_ext_from_query(url: str, determine_ext: Callable[..., str | None]) -> str | None:

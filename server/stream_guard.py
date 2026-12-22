@@ -36,7 +36,6 @@ from yt_dlp.networking.exceptions import (
 from yt_dlp.utils import DownloadError, RetryManager, int_or_none, parse_http_range
 
 from server.diagnostics import redact_message
-from server.patching import patch_once
 from server.utils import read_text_payload, text_payload
 
 logger = logging.getLogger("video_dl.stream_guard")
@@ -79,7 +78,7 @@ class TextResponseError(IncompleteRead):
 
 
 def apply_stream_guard() -> None:
-    """Install the checks. Call after the other fragment patches: these wrap them."""
+    """Install the checks. Call once, after the other fragment patches: these wrap them."""
     _patch_fragment_text_check()
     _patch_fragment_resume()
     _patch_file_resume()
@@ -228,7 +227,6 @@ def _remove_fragment_files(part: str) -> None:
         leftover.unlink(missing_ok=True)
 
 
-@patch_once
 def _patch_fragment_text_check() -> None:
     """Fail a fragment that turns out to be text, before it counts as downloaded."""
     # Private downloader methods are missing from the third-party type stubs.
@@ -261,7 +259,6 @@ def _patch_fragment_text_check() -> None:
     fragment_type._start_frag_download = start_frag_download
 
 
-@patch_once
 def _patch_fragment_resume() -> None:
     """Check an HLS or DASH stream against its partial file before appending to it.
 
@@ -333,7 +330,6 @@ def _patch_fragment_resume() -> None:
     fragment_type._read_fragment = read_fragment
 
 
-@patch_once
 def _patch_file_resume() -> None:
     """Check a single file against its partial file before continuing it."""
     http_type = cast(Any, HttpFD)
@@ -362,7 +358,6 @@ def _is_stream_part(filename: str, info: Mapping[str, Any]) -> bool:
     return bool(format_id) and Path(filename).stem.endswith(f".f{format_id}")
 
 
-@patch_once
 def _patch_finished_streams() -> None:
     """Check separate video and audio streams that finished in an earlier run.
 
