@@ -137,21 +137,6 @@ class ResolverRegistry:
             self._resolvers = [r for r in self._resolvers if r.name != name]
             return len(self._resolvers) < orig_len
 
-    def get(self, name: str) -> StreamResolver | None:
-        with self._lock:
-            for r in self._resolvers:
-                if r.name == name:
-                    return r
-        return None
-
-    def find_resolver(self, url: str) -> StreamResolver | None:
-        with self._lock:
-            resolvers = list(self._resolvers)
-        for r in resolvers:
-            if r.can_resolve(url):
-                return r
-        return None
-
     def resolve(
         self, url: str, custom_headers: dict[str, str] | None = None
     ) -> ResolvedStream | None:
@@ -167,10 +152,6 @@ class ResolverRegistry:
                 except Exception as e:  # noqa: BLE001 - third-party resolver plugins may raise arbitrary exceptions during resolution
                     logger.warning("Resolver '%s' error resolving %s: %s", r.name, redact_url(url), e)
         return None
-
-    def clear(self) -> None:
-        with self._lock:
-            self._resolvers.clear()
 
     def reset(self) -> None:
         """Back to the built-in resolvers the registry was created with."""
