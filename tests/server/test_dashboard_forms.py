@@ -6,7 +6,7 @@ from playwright.sync_api import expect
 
 from server.config import load_settings, save_settings
 from tests.contrast import CONTRAST_JS
-from tests.server.test_dom_reconciliation import BASE_TEST_URL, CSS_PATH, open_rendered_dashboard, saved_settings
+from tests.dashboard import BASE_TEST_URL, CSS_PATH, open_rendered_dashboard, saved_settings
 
 TASK = {"id": "t", "title": "T", "url": "https://example.com/v.mp4", "page_url": "https://example.com/watch",
         "status": "queued", "provider_id": "example.com", "provider": "example.com", "size_checked": True}

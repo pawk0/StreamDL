@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import ClassVar, get_args
 
 import pytest
+from playwright.sync_api import expect
 from yt_dlp.utils import DownloadError
 
 from server import diskspace, engine
@@ -31,7 +32,7 @@ from server.diskspace import (
 from server.engine import execute_download
 from server.task import DownloadTask
 from server.utils import staging_dir
-from tests.queue_events import QUEUE_EVENTS_JS
+from tests.dashboard import BASE_TEST_URL, open_rendered_dashboard
 from tests.ydl_fakes import ReplaysExtraction
 
 MIB = 1024 * 1024
@@ -479,21 +480,9 @@ def test_disk_full_os_error_gets_readable_message(sized_ydl, monkeypatch, tmp_pa
     ids=["plenty", "low", "unknown"],
 )
 def test_dashboard_shows_free_space(browser, disk, value, note, low):
-    from playwright.sync_api import expect
-
-    root = Path(__file__).resolve().parents[2] / "server"
-    base = "http://localhost:17921"
-    page = browser.new_page()
-    page.add_init_script(QUEUE_EVENTS_JS)
-    page.route("**/*", lambda route: route.abort())
-    page.route(f"{base}/", lambda route: route.fulfill(
-        content_type="text/html", body=(root / "templates" / "index.html").read_text(encoding="utf-8")))
-    page.route(f"{base}/static/js/*.js", lambda route: route.fulfill(
-        content_type="application/javascript",
-        body=(root / "static" / "js" / route.request.url.rsplit("/", 1)[-1]).read_text(encoding="utf-8")))
-    page.route(f"{base}/api/queue", lambda route: route.fulfill(json={"tasks": [], "providers": [], "disk": disk}))
+    page = open_rendered_dashboard(browser, [], queue={"disk": disk})
     try:
-        page.goto(f"{base}/")
+        page.goto(f"{BASE_TEST_URL}/")
         expect(page.locator("#stat-disk-free")).to_have_text(value)
         expect(page.locator("#stat-disk-note")).to_have_text(note)
         card = page.locator("#stat-disk-card")

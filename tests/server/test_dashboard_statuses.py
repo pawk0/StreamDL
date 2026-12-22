@@ -8,16 +8,14 @@ The badge class the dashboard builds from a status (`badge-<status>`) must be st
 """
 
 import re
-from pathlib import Path
 from typing import get_args
 
 import pytest
 
 from server import task as task_module
 from server.task import TaskStatus
+from tests.dashboard import CSS_PATH, JS_DIR
 
-JS_DIR = Path(__file__).resolve().parent.parent.parent / "server" / "static" / "js"
-CSS_PATH = JS_DIR.parent / "css" / "style.css"
 EVERY_STATUS = set(get_args(TaskStatus))
 
 # A task's status: the dashboard names a task `task`, or `t` in callbacks.

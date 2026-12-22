@@ -1,16 +1,9 @@
-import json
-from pathlib import Path
-
 import pytest
 
 from server.engine import apply_info_metadata
 from server.streams import stream_type_from_info, stream_type_from_url
 from server.task import DownloadTask
-from tests.queue_events import QUEUE_EVENTS_JS
-
-INDEX_HTML_PATH = Path(__file__).resolve().parent.parent.parent / "server" / "templates" / "index.html"
-JS_DIR = Path(__file__).resolve().parent.parent.parent / "server" / "static" / "js"
-BASE_TEST_URL = "http://localhost:17921"
+from tests.dashboard import BASE_TEST_URL, open_rendered_dashboard
 
 
 @pytest.mark.parametrize(
@@ -101,29 +94,7 @@ def test_dashboard_shows_stream_type_badge(browser):
         _task("t-proto", "constructor"),
         _task("t-xss", '"><img src=x onerror="window.__xss_stream = true">'),
     ]
-    page = browser.new_page()
-    page.route("https://**/*", lambda route: route.abort())
-    page.add_init_script(QUEUE_EVENTS_JS)
-    page.route(
-        f"{BASE_TEST_URL}/",
-        lambda route: route.fulfill(
-            status=200, content_type="text/html", body=INDEX_HTML_PATH.read_text(encoding="utf-8"),
-        ),
-    )
-    page.route(
-        f"{BASE_TEST_URL}/static/js/*.js",
-        lambda route: route.fulfill(
-            status=200, content_type="application/javascript",
-            body=(JS_DIR / route.request.url.rsplit("/", 1)[-1]).read_text(encoding="utf-8"),
-        ),
-    )
-    page.route(
-        f"{BASE_TEST_URL}/api/queue",
-        lambda route: route.fulfill(
-            status=200, content_type="application/json",
-            body=json.dumps({"tasks": tasks, "providers": [], "max_concurrent": 3}),
-        ),
-    )
+    page = open_rendered_dashboard(browser, tasks)
     page.goto(f"{BASE_TEST_URL}/")
     page.wait_for_selector(".task-item", timeout=5000)
     page.wait_for_function("document.querySelectorAll('.task-item').length === 6", timeout=5000)
