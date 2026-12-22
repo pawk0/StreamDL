@@ -558,7 +558,7 @@ export function createTasksView() {
       // Thumbnail / icon
       const safeThumb = sanitizeMediaUrl(task.thumbnail);
       const thumbHtml = safeThumb
-        ? `<img src="${safeThumb}" alt="Thumbnail">`
+        ? `<img loading="lazy" referrerpolicy="no-referrer" src="${safeThumb}" alt="Thumbnail">`
         : THUMB_FALLBACK;
 
       // Progress bar fill class
