@@ -944,7 +944,8 @@ def test_phone_width_has_no_sideways_scroll_or_split_readings(browser_context, w
     try:
         page.goto(f"{BASE_TEST_URL}/")
         page.wait_for_selector(".task-size-estimate")
-        assert page.evaluate("document.documentElement.scrollWidth") == width
+        # Compared with the body, as the reserved scrollbar gutter takes part of the viewport.
+        assert page.evaluate("document.documentElement.scrollWidth - document.body.getBoundingClientRect().width") == 0
         # The header actions share one line under the brand.
         centers = page.evaluate("""[...document.querySelectorAll('.nav-actions > *')]
             .map(e => { const r = e.getBoundingClientRect(); return (r.top + r.bottom) / 2; })""")
@@ -958,6 +959,50 @@ def test_phone_width_has_no_sideways_scroll_or_split_readings(browser_context, w
             .filter(e => e.textContent.trim().length < 20)
             .every(e => e.getBoundingClientRect().height < 1.5 * parseFloat(getComputedStyle(e).lineHeight))""")
         assert single_line
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize(
+    ("open_button", "dialog", "close_button"),
+    [
+        ("#btn-open-settings", "#modal-settings", "#btn-close-settings"),
+        (".btn-map-provider", "#modal-map-provider", "#btn-close-map-provider"),
+    ],
+    ids=["settings", "map-provider"],
+)
+def test_open_dialog_keeps_the_dashboard_from_scrolling(browser_context, open_button, dialog, close_button):
+    from playwright.sync_api import expect
+
+    tasks = [{"id": f"t{i}", "title": f"T{i}", "url": "https://example.com/v.mp4", "status": "queued",
+              "provider_id": "example.com", "provider": "example.com"} for i in range(20)]
+    page = open_rendered_dashboard(browser_context, tasks)
+    page.route(f"{BASE_TEST_URL}/static/css/*.css", lambda route: route.fulfill(
+        content_type="text/css", body=CSS_PATH.read_text(encoding="utf-8")))
+    page.set_viewport_size({"width": 1000, "height": 500})
+
+    def wheel_down():
+        page.mouse.wheel(0, 300)
+        page.wait_for_timeout(200)  # Wheel scrolling is asynchronous and fires nothing when it is blocked.
+        return page.evaluate("window.scrollY")
+
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.locator(open_button).first.click()
+        expect(page.locator(dialog)).to_be_visible()
+        before = page.evaluate("window.scrollY")
+        body = page.locator(f"{dialog} .modal-body")
+        body.evaluate("e => { e.scrollTop = e.scrollHeight; }")
+        for target in (body, page.locator(f"{dialog} .modal-header")):
+            target.hover()
+            assert wheel_down() == before
+        page.mouse.move(5, 250)  # The backdrop beside the dialog.
+        assert wheel_down() == before
+
+        page.locator(close_button).click()
+        expect(page.locator(dialog)).to_be_hidden()
+        page.mouse.move(500, 250)
+        assert wheel_down() > before
     finally:
         page.close()
 
