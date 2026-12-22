@@ -11,7 +11,9 @@ const ICONS = {
   hourglass: icon('<path d="M5 2h14M5 22h14M7 2v4a5 5 0 0 0 10 0V2M7 22v-4a5 5 0 0 1 10 0v4"></path>'),
   clock: icon('<circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline>'),
   check: icon('<polyline points="20 6 9 17 4 12"></polyline>'),
-  disk: icon('<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline>'),
+  // The hard drive of the "Free Space" card in index.html.
+  drive: icon('<path d="M22 12H2M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11zM6 16h.01M10 16h.01"></path>'),
+  film: icon('<rect x="2" y="3" width="20" height="18" rx="2"></rect><path d="M7 3v18M17 3v18M2 12h20M2 7.5h5M2 16.5h5M17 7.5h5M17 16.5h5"></path>'),
   warning: icon('<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path><path d="M12 9v4M12 17h.01"></path>'),
   globe: icon('<circle cx="12" cy="12" r="10"></circle><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"></path>'),
 };
@@ -308,7 +310,7 @@ function downloadingMetricsHtml(task) {
 // cancelled tasks have none. `busy` comes from slotUsage().
 function metricsHtml(task, busy) {
   if (task.status === 'downloading') return downloadingMetricsHtml(task);
-  if (task.status === 'processing') return `<span>${ICONS.bolt}Finalizing & muxing audio/video...</span>`;
+  if (task.status === 'processing') return `<span>${ICONS.film}Finalizing & muxing audio/video...</span>`;
   if (task.status === 'pausing') return '<span>Stopping download safely...</span>';
   if (task.status === 'resuming') return '<span>Returning to the queue once the previous worker stops...</span>';
   if (task.status === 'paused') {
@@ -322,7 +324,7 @@ function metricsHtml(task, busy) {
   }
   if (task.status === 'completed') {
     const size = task.file_size_str
-      ? `<span class="task-file-size" title="File size on disk">${ICONS.disk}${escapeHtml(task.file_size_str)}</span>`
+      ? `<span class="task-file-size" title="File size on disk">${ICONS.drive}${escapeHtml(task.file_size_str)}</span>`
       : '';
     return `<span>${ICONS.check}${escapeHtml(task.filename || 'Downloaded successfully')}</span>${size}`;
   }
