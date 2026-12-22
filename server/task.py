@@ -181,6 +181,9 @@ class DownloadTask:
         self.resume_requested = False
         self.output_template: str | None = None
         self.tracked_files: set[str] = set()
+        # Separate video and audio streams already downloaded, for later runs to check
+        # (see server/stream_guard.py).
+        self.finished_streams: dict[str, Any] = {}
 
     def offer_estimate(self, size: int | float | None, kind: EstimateKind) -> bool:
         """Adopt a size estimate unless the current one ranks better; True if it was adopted.

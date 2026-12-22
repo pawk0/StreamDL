@@ -174,6 +174,26 @@ def test_broken_thumbnail_shows_the_play_icon(browser_context):
         page.close()
 
 
+def test_thumbnails_load_lazily_and_send_no_referrer(browser_context):
+    tasks = [{**TASK, "id": f"t{i}", "thumbnail": f"https://example.com/{i}.jpg"} for i in range(100)]
+    page = open_rendered_dashboard(browser_context, tasks)
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
+    requested = []
+    page.on("request", lambda request: requested.append(request.url))
+    page.route("https://example.com/*.jpg", lambda route: route.fulfill(content_type="image/svg+xml", body=svg))
+    try:
+        with page.expect_request("https://example.com/0.jpg") as first:
+            page.goto(f"{BASE_TEST_URL}/")
+        assert "referer" not in first.value.all_headers()
+        # Give eager loading time to show up, or this would pass without lazy loading.
+        page.wait_for_timeout(500)
+        assert "https://example.com/99.jpg" not in requested
+        with page.expect_request("https://example.com/99.jpg"):
+            page.locator(".task-item").last.scroll_into_view_if_needed()
+    finally:
+        page.close()
+
+
 def test_small_text_contrast_and_target_sizes(browser_context):
     tasks = [{**TASK, "id": s, "status": s, "error_message": "Broke"} for s in ("queued", "processing", "failed")]
     page = open_rendered_dashboard(browser_context, tasks)

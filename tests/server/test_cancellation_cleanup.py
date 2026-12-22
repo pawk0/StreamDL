@@ -326,7 +326,7 @@ def test_real_ytdlp_hls_cancellation_cleans_up_and_unlocks(manager, tmp_path):
     m3u8 = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:5\n#EXT-X-MEDIA-SEQUENCE:0\n"
     for i in range(1, 6):
         m3u8 += f"#EXTINF:5.0,\nseg{i}.ts\n"
-        Path(server_dir / f"seg{i}.ts").write_bytes(b"0" * 400000)
+        Path(server_dir / f"seg{i}.ts").write_bytes(bytes(400000))
     m3u8 += "#EXT-X-ENDLIST\n"
 
     with Path(server_dir / "stream.m3u8").open("w", encoding="utf-8") as mf:

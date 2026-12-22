@@ -58,6 +58,7 @@ from server.ratelimit import REQUEST_GATE_PARAM, RequestGate, group_held
 from server.recent_lookup import RecentLookup
 from server.resolvers import UrlResolver
 from server.response_memo import response_memo
+from server.stream_guard import FINISHED_STREAMS_PARAM, quote_text_response
 from server.streams import stream_type_from_info
 from server.task import DownloadTask, WorkerStatus, apply_worker_status
 from server.utils import (
@@ -146,21 +147,16 @@ def is_permanent_extraction_error(err: BaseException) -> bool:
     return isinstance(cause, HTTPError) and cause.status in PERMANENT_HTTP_ERRORS
 
 
-class TextResponseError(DownloadError):
-    """The server answered with text instead of the video, as many do for an expired link."""
-
-
-_PERMANENT_HTTP_ERROR_TEXT = re.compile(
+# By text: a fragment that gives up reports what the server answered only in the message.
+_EXPIRED_LINK_TEXT = re.compile(
     rf"HTTP Error (?:{'|'.join(str(status) for status in sorted(PERMANENT_HTTP_ERRORS))})\b"
+    r"|text response instead of the video"
 )
 
 
 def may_be_expired_link(err: BaseException) -> bool:
     """True when a download failed the way it does once its stream link has expired."""
-    if isinstance(err, TextResponseError):
-        return True
-    # By text: a fragment that gives up reports its HTTP error only in the message.
-    return isinstance(err, DownloadError) and _PERMANENT_HTTP_ERROR_TEXT.search(str(err)) is not None
+    return isinstance(err, DownloadError) and _EXPIRED_LINK_TEXT.search(str(err)) is not None
 
 
 def scope_cookie_header(cookiejar: http.cookiejar.CookieJar, cookie_header: str | None, url: str) -> int:
@@ -615,11 +611,6 @@ def _saved_size(part: str, final: str | None) -> int:
     return 0
 
 
-def _has_saved_data(task: DownloadTask) -> bool:
-    """Whether any file the task wrote holds data."""
-    return any(_saved_size(path, None) > 0 for path in task.tracked_files)
-
-
 def _is_staged(path: str, staging: str) -> bool:
     """True when path is directly inside the (absolute) staging folder."""
     # Path equality follows the platform's case rules, as os.path.normcase did.
@@ -675,10 +666,6 @@ def _settle_output(task: DownloadTask, info: Mapping[str, Any], staging: str) ->
             )
 
 
-# How much of a text response a failure message quotes.
-TEXT_RESPONSE_QUOTE_CHARS = 120
-
-
 def _reject_text_output(task: DownloadTask) -> None:
     """Fail a run whose finished file is a server's text reply instead of media, and delete it.
 
@@ -699,10 +686,8 @@ def _reject_text_output(task: DownloadTask) -> None:
     size = path.stat().st_size
     path.unlink()
     task.filepath = None
-    quote = " ".join(text.split())[:TEXT_RESPONSE_QUOTE_CHARS]
-    detail = f": {redact_message(quote)!r}" if quote else ""
-    raise TextResponseError(
-        f"The server sent a {format_bytes(size)} text response instead of the video{detail}. "
+    raise DownloadError(
+        f"The server sent a {format_bytes(size)} text response instead of the video{quote_text_response(text)}. "
         "The stream link has probably expired; retry the download to fetch a fresh one."
     )
 
@@ -772,7 +757,8 @@ class _DownloadJob:
     def run_resuming(self, opts: dict[str, Any]) -> None:
         """Re-run yt-dlp after retry exhaustion as long as the previous run made progress.
 
-        Each run resumes from the .part file (continuedl), so a flaky server only fails
+        Each run resumes from the .part file (continuedl), or restarts it if the fresh
+        extraction leads to a different stream (server/stream_guard.py), so a flaky server only fails
         the task once a whole run of retries passes without saving any new data: new bytes
         for a single file, a whole new fragment for HLS and DASH (see saved_new_data).
         """
@@ -977,6 +963,7 @@ def _task_ydl_options(
         on_cooldown=on_cooldown,
         group=task.provider_id,
     )
+    opts[FINISHED_STREAMS_PARAM] = task.finished_streams
     return opts
 
 
@@ -1189,9 +1176,9 @@ def execute_download(
         try:
             attempt(lookup)
         except Exception as err:
-            # Once data is saved, a fresh link must not continue it unasked: it can lead to
-            # another encode of the video, and the joined file would still read as completed.
-            if lookup is None or not may_be_expired_link(err) or _has_saved_data(task):
+            # Data already saved is kept: server/stream_guard.py continues it only if the
+            # fresh link leads to the same stream.
+            if lookup is None or not may_be_expired_link(err):
                 raise
             raise_if_interrupted(task)
             release_file_handles(task.tracked_files)

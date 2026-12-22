@@ -225,36 +225,46 @@ def _hls_page(host: MediaHost, name: str, segments: int, available: int) -> byte
     return b"".join(host.responses[f"/{name}{index}.ts"][1] for index in range(available))
 
 
-def test_dead_lookup_link_starts_over_only_without_saved_data(isolated_env, host, monkeypatch):
-    """A resolver's fresh link can lead to another encode, so it never continues a partial file."""
+@pytest.mark.parametrize("dies_midway", [False, True])
+def test_dead_lookup_link_gives_way_to_the_resolvers_fresh_one(isolated_env, host, monkeypatch, dies_midway):
     monkeypatch.setattr("server.engine.retry_backoff", lambda n: 0.0)
     links = {"now": "/old.mp4"}
 
     def resolver(url: str, headers: dict[str, str] | None) -> tuple[str, dict[str, str]]:
         return host.base + links["now"], {}
 
-    for task_id, drops_midway in (("refused", False), ("dropped", True)):
-        host.responses["/old.mp4"] = ("video/mp4", VIDEO)
-        links["now"] = "/old.mp4"
-        task = DownloadTask(task_id, f"{host.base}/embed/{task_id}")
-        probe_download_size(task, resolver)
+    host.responses["/old.mp4"] = ("video/mp4", VIDEO)
+    task = DownloadTask("dead-link", f"{host.base}/embed/abc")
+    probe_download_size(task, resolver)
 
-        links["now"] = "/new.mp4"
-        host.responses["/new.mp4"] = ("video/mp4", VIDEO[:20] + b"\1" * 5000)
-        if drops_midway:
-            host.dies_midway.add("/old.mp4")
-        else:
-            del host.responses["/old.mp4"]
-        host.requests.clear()
-        execute_download(task, str(isolated_env["download_dir"]), resolver)
+    links["now"] = "/new.mp4"
+    other_encode = VIDEO[:20] + b"\1" * 5000
+    host.responses["/new.mp4"] = ("video/mp4", other_encode)
+    if dies_midway:
+        host.dies_midway.add("/old.mp4")
+    else:
+        del host.responses["/old.mp4"]
+    execute_download(task, str(isolated_env["download_dir"]), resolver)
 
-        if drops_midway:
-            assert task.status == "failed"
-            assert "GET /new.mp4" not in host.requests
-        else:
-            assert (task.status, task.error_message) == ("completed", None)
-            assert task.filepath is not None
-            assert Path(task.filepath).read_bytes() == host.responses["/new.mp4"][1]
+    assert (task.status, task.error_message) == ("completed", None)
+    assert task.filepath is not None
+    # Never the start of the old file joined to the rest of the new one.
+    assert Path(task.filepath).read_bytes() == other_encode
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+@pytest.mark.parametrize("saved", [0, 2])
+def test_dead_lookup_playlist_never_mixes_streams(isolated_env, host, looked_up, monkeypatch, saved, threads):
+    monkeypatch.setattr("server.engine.retry_backoff", lambda n: 0.0)
+    save_settings({"concurrent_fragment_downloads": threads})
+    _hls_page(host, "old", segments=4, available=saved)
+    task = looked_up("/page")
+    fresh = _hls_page(host, "new", segments=4, available=4)
+    execute_download(task, str(isolated_env["download_dir"]))
+
+    assert (task.status, task.error_message) == ("completed", None)
+    assert task.filepath is not None
+    assert Path(task.filepath).read_bytes() == fresh
 
 
 @pytest.mark.parametrize("threads", [1, 4])

@@ -333,21 +333,32 @@ MEDIA_SNIFF_BYTES = 4096
 _TEXT_CONTROL_BYTES = frozenset(b"\t\n\x0b\x0c\r")
 
 
-def read_text_payload(path: str | Path) -> str | None:
-    """The start of a file that holds text rather than media, or None for a binary (media) file.
+# How an HTML or XML page in a legacy (non-UTF-8) encoding still starts.
+_MARKUP_STARTS = (b"<!doctype", b"<html", b"<head", b"<?xml")
+
+
+def text_payload(head: bytes) -> str | None:
+    """`head`, the start of a file or response, as text, or None if it is binary (media).
 
     Every audio and video container starts with binary headers within its first bytes, while
     the error pages and messages servers send instead of a stream ("File not found", HTML,
-    JSON) are plain text. An empty file counts as text and returns "".
+    JSON) are plain text. Empty data counts as text and returns "".
     """
-    with Path(path).open("rb") as f:
-        head = f.read(MEDIA_SNIFF_BYTES)
+    head = head[:MEDIA_SNIFF_BYTES]
     if any(b < 0x20 and b not in _TEXT_CONTROL_BYTES for b in head):
         return None
     try:
         return head.decode("utf-8")
     except UnicodeDecodeError as err:
-        # Only a multi-byte character cut off by the read limit still counts as text.
-        if err.start < len(head) - 3:
-            return None
-        return head[:err.start].decode("utf-8")
+        # A multi-byte character cut off by the read limit still counts as text.
+        if err.start >= len(head) - 3:
+            return head[:err.start].decode("utf-8")
+    if head.lstrip().lower().startswith(_MARKUP_STARTS):
+        return head.decode("latin-1")
+    return None
+
+
+def read_text_payload(path: str | Path) -> str | None:
+    """The start of a file that holds text rather than media, or None (see text_payload)."""
+    with Path(path).open("rb") as f:
+        return text_payload(f.read(MEDIA_SNIFF_BYTES))

@@ -217,7 +217,7 @@ def _serve_hls(segments, delay):
 
 def test_parallel_fragment_progress_never_moves_backwards(isolated_env, monkeypatch):
     # Uneven segment sizes and finish times make yt-dlp's running size estimate swing.
-    segments = [bytes([index]) * 188 * (150 if index % 3 else 900) for index in range(40)]
+    segments = [bytes([0, index]) * 94 * (150 if index % 3 else 900) for index in range(40)]
     save_settings({"concurrent_fragment_downloads": 4})
     directory = isolated_env["download_dir"]
     server, peak = _serve_hls(segments, delay=lambda index: 0.005 * (index % 5))
@@ -309,7 +309,7 @@ def test_progress_floor_is_per_stream(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("threads", [1, 4])
 def test_native_hls_fetches_fragments_in_parallel(isolated_env, threads):
-    segments = [bytes([index]) * 188 * 20 for index in range(12)]
+    segments = [bytes([0, index]) * 94 * 20 for index in range(12)]
     save_settings({"concurrent_fragment_downloads": threads})
     directory = isolated_env["download_dir"]
     server, peak = _serve_hls(segments, delay=lambda index: 0.05)
@@ -331,7 +331,7 @@ def test_native_hls_fetches_fragments_in_parallel(isolated_env, threads):
 
 @pytest.mark.parametrize(("global_threads", "provider_threads"), [(1, 4), (4, 1)])
 def test_provider_fragment_limit_overrides_global_setting(isolated_env, global_threads, provider_threads):
-    segments = [bytes([index]) * 188 * 20 for index in range(12)]
+    segments = [bytes([0, index]) * 94 * 20 for index in range(12)]
     save_settings({
         "concurrent_fragment_downloads": global_threads,
         "providers": [{"name": "Loopback", "patterns": ["127.0.0.1"], "max_fragments": provider_threads}],

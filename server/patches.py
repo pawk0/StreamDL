@@ -21,6 +21,7 @@ from yt_dlp.networking.exceptions import HTTPError
 from server.diagnostics import redact_url, summarize_cookies, summarize_headers
 from server.ratelimit import REQUEST_GATE_PARAM, RequestGate
 from server.response_memo import response_memo
+from server.stream_guard import apply_stream_guard
 
 logger = logging.getLogger("video_dl.patches")
 
@@ -66,12 +67,17 @@ def apply_ytdlp_patches() -> None:
     6. HLS livestream warning:
        yt-dlp's "Live HLS streams are not supported" warning is dropped for playlists that
        are marked as complete (see _patch_hls_live_warning).
+
+    7. Stream guard:
+       A partial file is only continued from the stream it came from, and a text reply to a
+       fragment request is retried instead of saved as media (see server/stream_guard.py).
     """
     _patch_http_headers()
     _patch_request_gate()
     _patch_fragment_resume_point()
     _patch_fragment_output()
     _patch_hls_live_warning()
+    apply_stream_guard()
     orig_determine_ext: Any = getattr(yt_dlp.utils, "_orig_determine_ext", None)
     if orig_determine_ext is None:
         orig_determine_ext = yt_dlp.utils.determine_ext
