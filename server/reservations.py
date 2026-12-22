@@ -13,11 +13,11 @@ class NameReservations:
     Not thread-safe: DownloadManager calls it under its lock and applies these rules:
       - reserve: a task added with a usable title, a failed task that is retried, and
         a worker settling its planned output name (claim);
-      - keep: while the task is listed and not cancelled. A completed task's finished
+      - keep: while the task is listed and not cancelled, and until its files are deleted. A completed task's finished
         file has that name. A failed task's retry writes to it again, and its cleanup
         deletes the files under it when it is cleared, so no other task may take it;
-      - release: when the task is cancelled (its files are deleted) and when it is
-        removed from the list.
+      - release: once a cancelled or cleared failed task's files are deleted, and when a
+        completed task is removed from the list.
     """
 
     def __init__(self) -> None:

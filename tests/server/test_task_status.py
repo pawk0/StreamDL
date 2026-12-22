@@ -10,7 +10,6 @@ from server.task import (
     FINAL_STATUSES,
     LIVE_STATUSES,
     PAUSABLE_STATUSES,
-    UNSUCCESSFUL_STATUSES,
     WORKER_STATUSES,
     DownloadTask,
     TaskStatus,
@@ -121,7 +120,6 @@ def test_status_sets_partition_every_status():
     # Each status is either final or live, never both.
     assert every == FINAL_STATUSES | LIVE_STATUSES
     assert FINAL_STATUSES.isdisjoint(LIVE_STATUSES)
-    assert UNSUCCESSFUL_STATUSES.issubset(FINAL_STATUSES)
     assert CLEARABLE_STATUSES.issubset(FINAL_STATUSES)
     assert ACTIVE_STATUSES.issubset(LIVE_STATUSES)
     assert PAUSABLE_STATUSES.issubset(LIVE_STATUSES)
