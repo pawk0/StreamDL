@@ -2,8 +2,9 @@
 
 While extracting, yt-dlp requests the same HLS playlist up to three times (to recognise it,
 to list its formats and to check whether it is live) and once more to download it. Hosts that
-rate-limit count each of those. A memo belongs to a single YoutubeDL, so it lives for one run:
-a retry, a resumed run or a later download always asks the host for fresh data.
+rate-limit count each of those. A memo lives for one run: a retry, a resumed run or a later
+download asks the host for fresh data. The one exception is a download that starts from a
+recent size lookup (server/recent_lookup.py), which adopts the memo of that lookup.
 """
 
 import io
@@ -131,3 +132,8 @@ def response_memo(ydl: Any) -> ResponseMemo:
     if memo is None:
         memo = ydl._streamdl_response_memo = ResponseMemo()
     return memo
+
+
+def adopt_memo(ydl: Any, memo: ResponseMemo) -> None:
+    """Let `ydl` start from what another YoutubeDL received."""
+    ydl._streamdl_response_memo = memo

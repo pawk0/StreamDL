@@ -55,6 +55,7 @@ from server.log_privacy import remember_title
 from server.patches import apply_ytdlp_patches
 from server.providers import resolve_url
 from server.ratelimit import REQUEST_GATE_PARAM, RequestGate, group_held
+from server.recent_lookup import RecentLookup
 from server.resolvers import UrlResolver
 from server.response_memo import response_memo
 from server.streams import stream_type_from_info
@@ -143,6 +144,23 @@ def is_permanent_extraction_error(err: BaseException) -> bool:
         return True
     cause = getattr(inner, "cause", None) or inner
     return isinstance(cause, HTTPError) and cause.status in PERMANENT_HTTP_ERRORS
+
+
+class TextResponseError(DownloadError):
+    """The server answered with text instead of the video, as many do for an expired link."""
+
+
+_PERMANENT_HTTP_ERROR_TEXT = re.compile(
+    rf"HTTP Error (?:{'|'.join(str(status) for status in sorted(PERMANENT_HTTP_ERRORS))})\b"
+)
+
+
+def may_be_expired_link(err: BaseException) -> bool:
+    """True when a download failed the way it does once its stream link has expired."""
+    if isinstance(err, TextResponseError):
+        return True
+    # By text: a fragment that gives up reports its HTTP error only in the message.
+    return isinstance(err, DownloadError) and _PERMANENT_HTTP_ERROR_TEXT.search(str(err)) is not None
 
 
 def scope_cookie_header(cookiejar: http.cookiejar.CookieJar, cookie_header: str | None, url: str) -> int:
@@ -678,7 +696,7 @@ def _reject_text_output(task: DownloadTask) -> None:
     task.filepath = None
     quote = " ".join(text.split())[:TEXT_RESPONSE_QUOTE_CHARS]
     detail = f": {redact_message(quote)!r}" if quote else ""
-    raise DownloadError(
+    raise TextResponseError(
         f"The server sent a {format_bytes(size)} text response instead of the video{detail}. "
         "The stream link has probably expired; retry the download to fetch a fresh one."
     )
@@ -696,6 +714,7 @@ class _DownloadJob:
         settings: Settings,
         claim_name: NameClaimer,
         tracker: ProgressTracker,
+        lookup: RecentLookup | None = None,
     ) -> None:
         self.task = task
         self.download_dir = download_dir
@@ -706,6 +725,8 @@ class _DownloadJob:
         self.min_free_bytes = min_free_space_bytes(settings)
         self.claim_name = claim_name
         self.tracker = tracker
+        # Replaces the extraction of the first run only; later runs need fresh links.
+        self.lookup = lookup
         self.staging = str(Path(staging_dir(download_dir)).absolute())
         # Kept from an earlier run when a later pre-extraction yields no estimate.
         self.space_estimate: SpaceEstimate | None = None
@@ -782,7 +803,10 @@ class _DownloadJob:
         # A run repeated after a failure extracts and downloads again.
         task.post_processing = False
         with open_ydl(opts, self.url, self.headers) as ydl:
-            extracted = self._prepare(ydl)
+            lookup, self.lookup = self.lookup, None
+            if lookup is not None:
+                lookup.restore(ydl)
+            extracted = self._prepare(ydl, lookup)
             raise_if_interrupted(task)
 
             # Keep the same naming policy even if metadata pre-extraction failed.
@@ -815,15 +839,17 @@ class _DownloadJob:
                 logger.info("Task %s: yt-dlp asked to extract again: %s", self.task.id, redact_message(str(err)))
         return ydl.extract_info(self.url, download=True)
 
-    def _prepare(self, ydl: Any) -> dict[str, Any] | None:
+    def _prepare(self, ydl: Any, lookup: RecentLookup | None = None) -> dict[str, Any] | None:
         """Extract metadata without downloading: title, thumbnail, space estimate and name.
+
+        A recent size lookup, when given, stands in for the extraction.
 
         Returns the extraction result for the download to reuse, or None when it failed in a
         way another try may fix. A permanent failure is raised, so it is not requested twice.
         """
         task = self.task
         try:
-            info = ydl.extract_info(self.url, download=False)
+            info = lookup.info if lookup is not None else ydl.extract_info(self.url, download=False)
             if info:
                 apply_info_metadata(task, info)
                 # Only yt-dlp's own estimate counts towards the disk-space check.
@@ -993,13 +1019,15 @@ def _length_estimate(ydl: Any, info: Mapping[str, Any]) -> SpaceEstimate | None:
 
 
 def _probe_once(
-    task: DownloadTask, opts: dict[str, Any], url: str, headers: Mapping[str, str],
+    task: DownloadTask, opts: dict[str, Any], url: str, headers: dict[str, str], tls_mode: str,
 ) -> SpaceEstimate | None:
     with open_ydl(opts, url, headers) as ydl:
         info = ydl.extract_info(url, download=False)
         if not info:
             return None
         task.stream_type = stream_type_from_info(info) or task.stream_type
+        if info.get("_type", "video") == "video":
+            task.recent_lookup = RecentLookup.capture(ydl, url, headers, tls_mode, info)
         estimate = estimate_task_space(task, info)
         if estimate is not None and estimate.kind == "exact":
             return estimate
@@ -1026,8 +1054,9 @@ def probe_download_size(task: DownloadTask, resolver: UrlResolver | None = None)
     (its `download` and `kind`), None when the size cannot be told, and raises when
     extraction fails. Raises SizeProbeDeferred, before or between its requests, while the
     task's provider is held after a 429: the lookup is optional, and the host is sensitive.
-    The only change to the task is its stream type, which is display only; the caller owns
-    the task and offers the estimate to it.
+    The only changes to the task are its stream type, which is display only, and its
+    recent_lookup, which a download starting soon reuses; the caller owns the task and offers
+    the estimate to it.
     """
     # Before the resolver too: its requests do not pass the request gate.
     _probe_check(task)
@@ -1038,12 +1067,12 @@ def probe_download_size(task: DownloadTask, resolver: UrlResolver | None = None)
         check=lambda: _probe_check(task),
     )
     try:
-        return _probe_once(task, opts, url, headers)
+        return _probe_once(task, opts, url, headers, settings["tls_mode"])
     except Exception as err:
         # A lookup that already ran without certificate checks has nothing to fall back to.
         if opts.get("nocheckcertificate") or tls_fallback_provider(err, url, settings["tls_mode"], settings) is None:
             raise
-        return _probe_once(task, {**opts, "nocheckcertificate": True}, url, headers)
+        return _probe_once(task, {**opts, "nocheckcertificate": True}, url, headers, settings["tls_mode"])
 
 
 def _report_completed(task: DownloadTask, report_status: StatusReporter) -> None:
@@ -1134,19 +1163,41 @@ def execute_download(
     logger.info("Starting download for task %s: %s", task.id, redact_url(task.url))
     logger.debug("Task %s captured headers: %s", task.id, summarize_headers(task.headers))
 
-    download_url, download_headers = _resolve_stream(task, resolver or resolve_url)
-    tracker = ProgressTracker(
-        task, report_status, DiskReserveCheck(download_dir, min_free_space_bytes(settings)),
-    )
-    ydl_opts = _task_ydl_options(
-        task, settings, download_dir, download_headers, tracker.on_progress, tracker.on_postprocess,
-        on_cooldown=lambda remaining: _show_cooldown(task, remaining),
-    )
-    job = _DownloadJob(task, download_dir, download_url, download_headers, settings, claim_name, tracker)
-
-    try:
+    def attempt(lookup: RecentLookup | None) -> None:
+        if lookup is not None:
+            url, headers = lookup.url, lookup.headers
+        else:
+            url, headers = _resolve_stream(task, resolver or resolve_url)
+        tracker = ProgressTracker(
+            task, report_status, DiskReserveCheck(download_dir, min_free_space_bytes(settings)),
+        )
+        ydl_opts = _task_ydl_options(
+            task, settings, download_dir, headers, tracker.on_progress, tracker.on_postprocess,
+            on_cooldown=lambda remaining: _show_cooldown(task, remaining),
+        )
+        job = _DownloadJob(task, download_dir, url, headers, settings, claim_name, tracker, lookup)
         raise_if_interrupted(task)
         job.run_with_tls_fallback(ydl_opts)
+
+    try:
+        lookup = task.take_recent_lookup(settings["tls_mode"])
+        try:
+            attempt(lookup)
+        except Exception as err:
+            if lookup is None or not may_be_expired_link(err):
+                raise
+            raise_if_interrupted(task)
+            release_file_handles(task.tracked_files)
+            logger.info(
+                "Task %s: the link from its size lookup was refused; looking it up again: %s",
+                task.id, redact_message(str(err)),
+            )
+            refused = True
+        else:
+            refused = False
+        if refused:
+            # Outside the handler, so the failed attempt's traceback holds no files open.
+            attempt(None)
         _report_completed(task, report_status)
     except Exception as e:  # noqa: BLE001 - top-level thread boundary catches all errors to prevent hung tasks
         _report_error(task, e, download_dir, report_status)

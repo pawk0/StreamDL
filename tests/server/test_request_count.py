@@ -7,7 +7,7 @@ from typing import cast, override
 
 import pytest
 
-from server.config import load_settings
+from server.config import load_settings, save_settings
 from server.engine import _ignore_hook, _task_ydl_options, execute_download, open_ydl, probe_download_size
 from server.task import DownloadTask
 
@@ -37,6 +37,8 @@ class MediaHost(http.server.ThreadingHTTPServer):
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
         self.requests: list[str] = []
+        self.cookies: list[str | None] = []
+        self.responses = dict(RESPONSES)
 
     @property
     def base(self) -> str:
@@ -49,20 +51,23 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self) -> None:
-        cast(MediaHost, self.server).requests.append(f"{self.command} {self.path}")
+        host = cast(MediaHost, self.server)
+        host.cookies.append(self.headers.get("Cookie"))
+        host.requests.append(f"{self.command} {self.path}")
         if self.path in REDIRECTS:
             self.send_response(302)
             self.send_header("Location", REDIRECTS[self.path])
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        if self.path not in RESPONSES:
+        if self.path not in host.responses:
             self.send_error(404)
             return
-        content_type, body = RESPONSES[self.path]
+        content_type, body = host.responses[self.path]
         self.send_response(200)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Set-Cookie", "seen=1; Path=/")
         self.end_headers()
         if self.command == "GET":
             self.wfile.write(body)
@@ -115,7 +120,7 @@ def test_size_lookup_requests(isolated_env, host, path, expected):
 )
 def test_download_requests(isolated_env, host, monkeypatch, path, expected):
     # The served segment is no real video, so skip ffmpeg's container fix-up.
-    monkeypatch.setattr("yt_dlp.YoutubeDL.post_process", lambda self, filename, info, files_to_move=None: info)
+    monkeypatch.setattr("yt_dlp.postprocessor.ffmpeg.FFmpegFixupM3u8PP.run", lambda self, info: ([], info))
     execute_download(DownloadTask("download", host.base + path), str(isolated_env["download_dir"]))
 
     assert host.requests == expected
@@ -144,3 +149,85 @@ def test_permanent_failure_is_requested_once(isolated_env, host, path):
 
     assert task.status == "failed"
     assert host.requests == [f"GET {path}"]
+
+
+@pytest.fixture
+def looked_up(isolated_env, host, monkeypatch):
+    """Look a path up as a queued task's size probe does; the host's request log starts empty after it."""
+    monkeypatch.setattr("yt_dlp.postprocessor.ffmpeg.FFmpegFixupM3u8PP.run", lambda self, info: ([], info))
+
+    def look_up(path: str) -> DownloadTask:
+        task = DownloadTask("queued", host.base + path)
+        probe_download_size(task)
+        assert task.recent_lookup is not None
+        host.requests.clear()
+        host.cookies.clear()
+        return task
+
+    return look_up
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("/video.mp4", ["GET /video.mp4"]),
+        ("/page", ["GET /video.mp4"]),
+        ("/master.m3u8", ["GET /s0.ts"]),
+        ("/live.m3u8", ["GET /live.m3u8", "GET /s0.ts"]),
+    ],
+)
+def test_download_starts_from_a_recent_lookup(isolated_env, host, looked_up, path, expected):
+    task = looked_up(path)
+    if path == "/live.m3u8":
+        # Only the first request matters here: yt-dlp hands live streams to ffmpeg.
+        expected = expected[:1]
+    execute_download(task, str(isolated_env["download_dir"]))
+
+    assert host.requests[:len(expected)] == expected
+    if path != "/live.m3u8":
+        assert (task.status, task.error_message) == ("completed", None)
+        assert host.requests == expected
+        # The session the lookup opened carries over.
+        assert host.cookies[0] == "seen=1"
+    assert task.recent_lookup is None
+
+
+@pytest.mark.parametrize("reply", [None, ("text/plain", b"link expired")])
+def test_refused_lookup_link_is_looked_up_again(isolated_env, host, looked_up, reply):
+    task = looked_up("/page")
+    del host.responses["/video.mp4"]
+    if reply:
+        host.responses["/video.mp4"] = reply
+    host.responses["/new.mp4"] = ("video/mp4", VIDEO)
+    host.responses["/page"] = ("text/html", b'<html><title>Clip</title><video src="/new.mp4"></video></html>')
+    execute_download(task, str(isolated_env["download_dir"]))
+
+    assert (task.status, task.error_message) == ("completed", None)
+    assert host.requests == ["GET /video.mp4", "GET /page", "GET /new.mp4"]
+
+
+@pytest.mark.parametrize("change", ["expired", "tls_mode", "retry"])
+def test_unusable_lookup_is_not_reused(isolated_env, host, looked_up, monkeypatch, change):
+    task = looked_up("/page")
+    if change == "expired":
+        monkeypatch.setattr("server.recent_lookup.MAX_AGE_SECONDS", -1.0)
+    elif change == "tls_mode":
+        save_settings({"tls_mode": "strict"})
+    else:
+        task.reset_for_retry()
+    execute_download(task, str(isolated_env["download_dir"]))
+
+    assert task.status == "completed"
+    assert host.requests == ["GET /page", "GET /video.mp4"]
+
+
+@pytest.mark.manual_dispatch
+def test_dispatcher_frees_expired_lookups(manager, looked_up, monkeypatch):
+    task = looked_up("/video.mp4")
+    manager.tasks[task.id] = task
+    manager._drop_expired_lookups_locked()
+    assert task.recent_lookup is not None
+
+    monkeypatch.setattr("server.recent_lookup.MAX_AGE_SECONDS", -1.0)
+    manager._drop_expired_lookups_locked()
+    assert task.recent_lookup is None

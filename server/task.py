@@ -8,6 +8,7 @@ from typing import Any, Literal, get_args
 from server.config import match_provider
 from server.diskspace import EstimateKind, replaces_estimate
 from server.log_privacy import remember_file, remember_task
+from server.recent_lookup import RecentLookup
 from server.streams import StreamType, stream_type_from_url
 from server.utils import format_bytes, get_header
 
@@ -167,6 +168,8 @@ class DownloadTask:
         # True once a size lookup has finished, whether or not it found a size.
         self.size_checked = False
         self.thumbnail: str | None = None
+        # The size lookup's extraction, for a download that starts soon after it.
+        self.recent_lookup: RecentLookup | None = None
 
         remember_task(self, url, title, self.provider_name)
 
@@ -195,6 +198,13 @@ class DownloadTask:
             self.estimate_kind = kind
             return True
 
+    def take_recent_lookup(self, tls_mode: str) -> RecentLookup | None:
+        """The size lookup's result if it is still usable; it is handed out only once."""
+        lookup, self.recent_lookup = self.recent_lookup, None
+        if lookup is None or lookup.expired() or lookup.tls_mode != tls_mode:
+            return None
+        return lookup
+
     def reset_transfer_stats(self) -> None:
         """Clear the live speed and ETA readings once no worker is transferring data."""
         self.speed = "0 B/s"
@@ -216,6 +226,8 @@ class DownloadTask:
         """
         self.clear_pause_requests()
         self.cancel_requested = False
+        # A retry asks the host for fresh links.
+        self.recent_lookup = None
         self.error_message = None
         self.progress = 0.0
         self.reset_transfer_stats()

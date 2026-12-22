@@ -465,6 +465,7 @@ class DownloadManager:
                 if self._stop_dispatcher:
                     break
                 self._dispatch_locked(settings, max_concurrent)
+                self._drop_expired_lookups_locked()
                 # After dispatching, so tasks that just started are not looked up twice.
                 self._start_size_probes_locked()
 
@@ -508,6 +509,13 @@ class DownloadManager:
                     slots_available -= 1
                     if slots_available <= 0:
                         break
+
+    def _drop_expired_lookups_locked(self) -> None:
+        """Free size lookup results that no download can start from any more."""
+        for task in self.tasks.values():
+            lookup = task.recent_lookup
+            if lookup is not None and lookup.expired():
+                task.recent_lookup = None
 
     def _start_size_probes_locked(self) -> None:
         """Look up the download size of queued tasks, in queue order, within SIZE_PROBE_LIMIT.
