@@ -50,6 +50,7 @@ from server.patches import apply_ytdlp_patches
 from server.providers import resolve_url
 from server.ratelimit import REQUEST_GATE_PARAM, RequestGate, group_held
 from server.resolvers import UrlResolver
+from server.stream_guard import FINISHED_STREAMS_PARAM, quote_text_response
 from server.streams import stream_type_from_info
 from server.task import DownloadTask, WorkerStatus, apply_worker_status
 from server.utils import (
@@ -629,10 +630,6 @@ def _settle_output(task: DownloadTask, info: Mapping[str, Any], staging: str) ->
             )
 
 
-# How much of a text response a failure message quotes.
-TEXT_RESPONSE_QUOTE_CHARS = 120
-
-
 def _reject_text_output(task: DownloadTask) -> None:
     """Fail a run whose finished file is a server's text reply instead of media, and delete it.
 
@@ -653,10 +650,8 @@ def _reject_text_output(task: DownloadTask) -> None:
     size = path.stat().st_size
     path.unlink()
     task.filepath = None
-    quote = " ".join(text.split())[:TEXT_RESPONSE_QUOTE_CHARS]
-    detail = f": {redact_message(quote)!r}" if quote else ""
     raise DownloadError(
-        f"The server sent a {format_bytes(size)} text response instead of the video{detail}. "
+        f"The server sent a {format_bytes(size)} text response instead of the video{quote_text_response(text)}. "
         "The stream link has probably expired; retry the download to fetch a fresh one."
     )
 
@@ -723,7 +718,8 @@ class _DownloadJob:
     def run_resuming(self, opts: dict[str, Any]) -> None:
         """Re-run yt-dlp after retry exhaustion as long as the previous run made progress.
 
-        Each run resumes from the .part file (continuedl), so a flaky server only fails
+        Each run resumes from the .part file (continuedl), or restarts it if the fresh
+        extraction leads to a different stream (server/stream_guard.py), so a flaky server only fails
         the task once a whole run of retries passes without saving any new data: new bytes
         for a single file, a whole new fragment for HLS and DASH (see saved_new_data).
         """
@@ -920,6 +916,7 @@ def _task_ydl_options(
         on_cooldown=on_cooldown,
         group=task.provider_id,
     )
+    opts[FINISHED_STREAMS_PARAM] = task.finished_streams
     return opts
 
 
