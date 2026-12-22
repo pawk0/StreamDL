@@ -5,7 +5,7 @@ import sys
 import threading
 import time
 import urllib.parse
-from collections.abc import Iterator, Mapping, MutableMapping
+from collections.abc import Callable, Iterator, Mapping, MutableMapping
 from functools import wraps
 from pathlib import Path
 from typing import Any, cast
@@ -19,6 +19,7 @@ from yt_dlp.networking.common import Request, RequestHandler, Response
 from yt_dlp.networking.exceptions import HTTPError
 
 from server.diagnostics import redact_url, summarize_cookies, summarize_headers
+from server.patching import patch_once
 from server.ratelimit import REQUEST_GATE_PARAM, RequestGate
 from server.stream_guard import apply_stream_guard
 
@@ -28,6 +29,9 @@ UNSAFE_SCRIPT_EXTS = frozenset([
     "php", "asp", "aspx", "jsp", "cgi", "cfm", "pl", "py",
     "html", "htm", "shtml", "action", "do", "js", "css"
 ])
+
+# Query parameters that commonly hold a media file name, in the order they are checked.
+_MEDIA_QUERY_PARAMS = ("file", "filename", "video", "url", "f", "src", "path", "media", "stream")
 
 
 def apply_ytdlp_patches() -> None:
@@ -71,18 +75,45 @@ def apply_ytdlp_patches() -> None:
        A partial file is only continued from the stream it came from, and a text reply to a
        fragment request is retried instead of saved as media (see server/stream_guard.py).
     """
+    _patch_determine_ext()
     _patch_http_headers()
     _patch_request_gate()
     _patch_fragment_resume_point()
     _patch_fragment_output()
     _patch_hls_live_warning()
+    # After the other fragment patches: these wrap them.
     apply_stream_guard()
-    orig_determine_ext: Any = getattr(yt_dlp.utils, "_orig_determine_ext", None)
-    if orig_determine_ext is None:
-        orig_determine_ext = yt_dlp.utils.determine_ext
-        yt_dlp.utils._orig_determine_ext = orig_determine_ext  # pyrefly: ignore [missing-attribute] - stashing backup of original function on module
 
-    allowed_exts = getattr(yt_dlp.utils._utils._UnsafeExtensionError, "ALLOWED_EXTENSIONS", None)
+
+def _media_ext_from_query(url: str, determine_ext: Callable[..., str | None]) -> str | None:
+    """The media extension a script URL's query parameters name (get.php?file=clip.mp4), or None."""
+    try:
+        params = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+        # Parameters that usually hold the media file first, then any other.
+        values = [value for name in _MEDIA_QUERY_PARAMS for value in params.get(name, [])]
+        values += [value for group in params.values() for value in group]
+        for value in values:
+            ext = determine_ext(value, default_ext=None)
+            if ext and ext.lower() in yt_dlp.utils.KNOWN_EXTENSIONS:
+                return ext
+    except (ValueError, TypeError, AttributeError) as e:
+        logger.debug("Failed to inspect query parameters for extension: %s", e)
+    return None
+
+
+def _patch_determine_ext() -> None:
+    """Take a script URL's media extension from its query instead of rejecting it as unsafe.
+
+    Not a patch_once: each call also rebinds modules loaded since the last one. It always
+    builds on yt-dlp's own function, which the first call keeps as _orig_determine_ext.
+    """
+    # Private names and the replaced function's type are missing from the third-party type stubs.
+    utils = cast(Any, yt_dlp.utils)
+    original = getattr(utils, "_orig_determine_ext", None)
+    if original is None:
+        original = utils._orig_determine_ext = utils.determine_ext
+
+    allowed_exts = getattr(utils._utils._UnsafeExtensionError, "ALLOWED_EXTENSIONS", None)
     if not allowed_exts:
         # Without the allowlist every extension would look unsafe and plain .mp4/.m3u8
         # URLs would lose their extension. Stock determine_ext is the safer fallback.
@@ -96,49 +127,22 @@ def apply_ytdlp_patches() -> None:
     def smart_determine_ext(url: str | None, default_ext: str | None = "unknown_video") -> str | None:
         if not url:
             return default_ext
-
-        ext = orig_determine_ext(url, default_ext=None)
-
-        # If extension is a safe, allowed media extension, use it directly
+        ext = original(url, default_ext=None)
         if ext and ext.lower() in allowed_exts and ext.lower() not in UNSAFE_SCRIPT_EXTS:
             return ext
-
-        # If extension is a script or unsafe, inspect query parameters for valid media filenames
-        try:
-            parsed = urllib.parse.urlparse(url)
-            if parsed.query:
-                qs = urllib.parse.parse_qs(parsed.query)
-                # Check common media query parameters first
-                for param_name in ("file", "filename", "video", "url", "f", "src", "path", "media", "stream"):
-                    if param_name in qs:
-                        for val in qs[param_name]:
-                            val_ext = orig_determine_ext(val, default_ext=None)
-                            if val_ext and val_ext.lower() in yt_dlp.utils.KNOWN_EXTENSIONS:
-                                return val_ext
-
-                # Check any parameter value ending with a known media extension
-                for val_list in qs.values():
-                    for val in val_list:
-                        val_ext = orig_determine_ext(val, default_ext=None)
-                        if val_ext and val_ext.lower() in yt_dlp.utils.KNOWN_EXTENSIONS:
-                            return val_ext
-        except (ValueError, TypeError, AttributeError) as e:
-            logger.debug("Failed to inspect query parameters for extension: %s", e)
-
-        # Return default_ext (e.g. None so GenericIE falls back to urlhandle_detect_ext / Content-Type)
-        return default_ext
+        # default_ext (e.g. None) lets GenericIE fall back to urlhandle_detect_ext / Content-Type.
+        return _media_ext_from_query(url, original) or default_ext
 
     cast(Any, smart_determine_ext)._video_dl_patched = True
-    yt_dlp.utils.determine_ext = smart_determine_ext  # pyrefly: ignore [bad-assignment] - patched function returns str | None
-    yt_dlp.utils._utils.determine_ext = smart_determine_ext  # pyrefly: ignore [bad-assignment] - dynamic patch
+    utils.determine_ext = utils._utils.determine_ext = smart_determine_ext
 
     # Rebind modules that imported yt-dlp's determine_ext (or an earlier patched copy);
     # unrelated functions that merely share the name are left alone.
     for mod in list(sys.modules.values()):
         current = getattr(mod, "determine_ext", None) if mod else None
-        if current is orig_determine_ext or getattr(current, "_video_dl_patched", False):
+        if current is original or getattr(current, "_video_dl_patched", False):
             try:
-                mod.determine_ext = smart_determine_ext  # pyrefly: ignore [missing-attribute] - dynamically patching already-loaded modules
+                cast(Any, mod).determine_ext = smart_determine_ext
             except (AttributeError, TypeError) as mod_err:
                 logger.debug("Could not patch determine_ext on module %s: %s", getattr(mod, "__name__", mod), mod_err)
 
@@ -151,12 +155,11 @@ def _request_url(req: object) -> str | None:
     return url if isinstance(url, str) else None
 
 
+@patch_once
 def _patch_request_gate() -> None:
     """Route YoutubeDL.urlopen through the RequestGate stored in the instance's params."""
     ydl_type = cast(Any, yt_dlp.YoutubeDL)
     original = ydl_type.urlopen
-    if getattr(original, "_video_dl_patched", False):
-        return
 
     @wraps(original)
     def urlopen(self: Any, req: Any) -> Any:
@@ -175,17 +178,15 @@ def _patch_request_gate() -> None:
         gate.after(url, response.status, response_url=response.url, sent_at=sent_at)
         return response
 
-    cast(Any, urlopen)._video_dl_patched = True
     ydl_type.urlopen = urlopen
 
 
+@patch_once
 def _patch_http_headers() -> None:
     """Omit empty language headers after yt-dlp merges all request defaults."""
     # Private transport methods are missing from the third-party type stubs.
     handler_type = cast(Any, RequestHandler)
     original = handler_type._get_headers
-    if getattr(original, "_video_dl_patched", False):
-        return
     original_send = handler_type.send
 
     # self is Any: _get_cookiejar is private and absent from the stubs.
@@ -238,7 +239,6 @@ def _patch_http_headers() -> None:
             self._logger.info(f"[http] HTTP {response.status} {redact_url(response.url)} via {self.RH_NAME}")  # noqa: G004 - see above
         return response
 
-    cast(Any, get_headers)._video_dl_patched = True
     handler_type._get_headers = get_headers
     handler_type.send = send
 
@@ -282,13 +282,12 @@ class _ResumePointGuard(MutableMapping[str, Any]):
         return len(self._ctx)
 
 
+@patch_once
 def _patch_fragment_resume_point() -> None:
     """Keep parallel fragment workers from moving the saved resume point (see _ResumePointGuard)."""
     # Private downloader methods are missing from the third-party type stubs.
     fragment_type = cast(Any, FragmentFD)
     original_start = fragment_type._start_frag_download
-    if getattr(original_start, "_video_dl_patched", False):
-        return
     original_download = fragment_type._download_fragment
 
     @wraps(original_start)
@@ -305,7 +304,6 @@ def _patch_fragment_resume_point() -> None:
         finally:
             _fragment_download.ctx = outer
 
-    cast(Any, start_frag_download)._video_dl_patched = True
     fragment_type._start_frag_download = start_frag_download
     fragment_type._download_fragment = download_fragment
 
@@ -409,13 +407,12 @@ def _trim_partial_fragment_file(downloader: Any, ctx: Mapping[str, Any]) -> None
         logger.warning("%s holds %d of the %d bytes its resume point saved; restarting it", part, size, saved)
 
 
+@patch_once
 def _patch_fragment_output() -> None:
     """Share a fragment download's output file safely between its threads (see _FragmentOutput)."""
     # Private downloader methods are missing from the third-party type stubs.
     fragment_type = cast(Any, FragmentFD)
     original_prepare = fragment_type._prepare_frag_download
-    if getattr(original_prepare, "_video_dl_patched", False):
-        return
     original_append_all = fragment_type.download_and_append_fragments
     original_write_ytdl = fragment_type._write_ytdl_file
 
@@ -455,7 +452,6 @@ def _patch_fragment_output() -> None:
                 ctx.get("extra_state", {}).pop(PART_SIZE_STATE_KEY, None)
         return original_write_ytdl(self, ctx)
 
-    cast(Any, prepare_frag_download)._video_dl_patched = True
     fragment_type._prepare_frag_download = prepare_frag_download
     fragment_type.download_and_append_fragments = download_and_append_fragments
     fragment_type._write_ytdl_file = write_ytdl_file
@@ -464,6 +460,7 @@ def _patch_fragment_output() -> None:
 _HLS_LIVE_WARNING = "Live HLS streams are not supported by the native downloader"
 
 
+@patch_once
 def _patch_hls_live_warning() -> None:
     """Drop yt-dlp's livestream warning for HLS playlists that cannot be live.
 
@@ -474,8 +471,6 @@ def _patch_hls_live_warning() -> None:
     """
     hls_type = cast(Any, HlsFD)
     original_download = hls_type.real_download
-    if getattr(original_download, "_video_dl_patched", False):
-        return
 
     @wraps(original_download)
     def real_download(self: Any, filename: str, info_dict: Any) -> Any:
@@ -502,5 +497,4 @@ def _patch_hls_live_warning() -> None:
             self.can_download = original_can_download
             self.report_warning = original_warning
 
-    cast(Any, real_download)._video_dl_patched = True
     hls_type.real_download = real_download

@@ -22,7 +22,6 @@ from server.engine import (
     execute_download,
     scope_cookie_header,
 )
-from server.patches import apply_ytdlp_patches
 from server.task import DownloadTask
 from server.utils import get_header
 
@@ -278,14 +277,6 @@ def test_logged_messages_are_single_line(caplog, method):
     with caplog.at_level(logging.DEBUG, logger="video_dl"):
         getattr(YtdlpLogger("line"), method)("ERROR: \r[download] partial\nfailure")
     assert caplog.records[0].getMessage() == "Task line yt-dlp: ERROR: [download] partial failure"
-
-
-def test_transport_patch_is_idempotent():
-    from yt_dlp.networking.common import RequestHandler
-
-    patched = cast(Any, RequestHandler)._get_headers
-    apply_ytdlp_patches()
-    assert cast(Any, RequestHandler)._get_headers is patched
 
 
 def _cookie(name: str, expires: float | None, domain: str = "127.0.0.1", value: str = "cookie-secret") -> Cookie:
