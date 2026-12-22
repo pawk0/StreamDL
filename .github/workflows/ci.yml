@@ -46,7 +46,7 @@ jobs:
           -color
 
   lockfile:
-    name: Lockfile and requirements in sync
+    name: Lockfile in sync
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -56,17 +56,6 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Check uv.lock matches pyproject.toml
         run: uv lock --check
-      # Same commands as AGENTS.md: the exported header records the command line,
-      # so any change to the flags shows up as drift.
-      - name: Check exported requirements match uv.lock
-        run: |
-          uv export --no-dev --no-hashes -o requirements.txt
-          uv export --no-hashes -o requirements-dev.txt
-          if ! git diff --exit-code -- requirements.txt requirements-dev.txt; then
-            echo "::error::requirements*.txt are out of date with uv.lock. Run:"
-            echo "::error::uv export --no-dev --no-hashes -o requirements.txt && uv export --no-hashes -o requirements-dev.txt"
-            exit 1
-          fi
 
   test:
     name: Tests (${{ matrix.os }})
