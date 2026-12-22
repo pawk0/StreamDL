@@ -1,38 +1,7 @@
-import json
-from pathlib import Path
-
-import pytest
-from playwright.sync_api import sync_playwright
-
-INDEX_HTML_PATH = Path(__file__).resolve().parent.parent.parent / "server" / "templates" / "index.html"
-APP_JS_PATH = Path(__file__).resolve().parent.parent.parent / "server" / "static" / "js" / "app.js"
-BASE_TEST_URL = "http://localhost:17921"
+from tests.dashboard import BASE_TEST_URL, open_rendered_dashboard
 
 
-@pytest.fixture(scope="module")
-def browser_context():
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        yield browser
-        browser.close()
-
-
-def test_dashboard_xss_sanitization(browser_context):
-    page = browser_context.new_page()
-    page.route("https://**/*", lambda route: route.abort())
-    page.add_init_script("""
-        window.__eventSources = [];
-        window.EventSource = class {
-            constructor(url) { this.url = url; this.closed = false; window.__eventSources.push(this); }
-            addEventListener(name, callback) {
-                if (name === 'queue') fetch('/api/queue').then(r => r.json()).then(data => callback({ data: JSON.stringify({ providers: [], ...data }) }));
-            }
-            close() { this.closed = true; }
-        };
-    """)
-
-    html_content = INDEX_HTML_PATH.read_text(encoding="utf-8")
-
+def test_dashboard_xss_sanitization(browser):
     # Set up mock queue response containing malicious XSS payloads across all user/remote-controlled fields
     malicious_tasks = [
         {
@@ -80,27 +49,7 @@ def test_dashboard_xss_sanitization(browser_context):
         },
     ]
 
-    # Intercept index page, JS assets, and queue API with proper content-types
-    page.route(
-        f"{BASE_TEST_URL}/",
-        lambda route: route.fulfill(status=200, content_type="text/html", body=html_content),
-    )
-    page.route(
-        f"{BASE_TEST_URL}/static/js/*.js",
-        lambda route: route.fulfill(status=200, content_type="application/javascript", body=(APP_JS_PATH.parent / route.request.url.rsplit("/", 1)[-1]).read_text(encoding="utf-8")),
-    )
-    page.route(
-        f"{BASE_TEST_URL}/api/queue",
-        lambda route: route.fulfill(
-            status=200,
-            content_type="application/json",
-            body=json.dumps({
-                "tasks": malicious_tasks,
-                "providers": [],
-                "max_concurrent": 3,
-            }),
-        ),
-    )
+    page = open_rendered_dashboard(browser, malicious_tasks)
 
     page.goto(f"{BASE_TEST_URL}/")
 

@@ -2,7 +2,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from playwright.sync_api import sync_playwright
 
 from server.config import DEFAULT_PROVIDERS, DOODSTREAM_DOMAINS, match_provider
 from server.utils import format_bytes, url_origin
@@ -18,63 +17,61 @@ UTILS_JS = (EXTENSION_DIR / "utils.js").read_text(encoding="utf-8")
 
 
 @pytest.fixture(scope="module")
-def browser_page():
-    """Launches headless Chromium, collects V8 JS coverage, and injects mock Chrome storage."""
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        page = browser.new_page()
+def browser_page(browser):
+    """A page with mock Chrome storage and utils.js loaded; reports its V8 JS coverage at the end."""
+    page = browser.new_page()
 
-        # Start V8 JavaScript coverage via Chrome DevTools Protocol
-        cdp = page.context.new_cdp_session(page)
-        cdp.send("Profiler.enable")
-        cdp.send("Profiler.startPreciseCoverage", {"callCount": True, "detailed": True})
+    # Start V8 JavaScript coverage via Chrome DevTools Protocol
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Profiler.enable")
+    cdp.send("Profiler.startPreciseCoverage", {"callCount": True, "detailed": True})
 
-        # Inject Chrome mock storage environment
-        page.evaluate("""
-            window.__mockStorage = {};
-            window.chrome = {
-                runtime: {},
-                storage: {
-                    local: {
-                        get: (keys, cb) => {
-                            const result = {};
-                            for (const k of keys) {
-                                if (window.__mockStorage[k] !== undefined) {
-                                    result[k] = window.__mockStorage[k];
-                                }
+    # Inject Chrome mock storage environment
+    page.evaluate("""
+        window.__mockStorage = {};
+        window.chrome = {
+            runtime: {},
+            storage: {
+                local: {
+                    get: (keys, cb) => {
+                        const result = {};
+                        for (const k of keys) {
+                            if (window.__mockStorage[k] !== undefined) {
+                                result[k] = window.__mockStorage[k];
                             }
-                            if (cb) cb(result);
-                            return Promise.resolve(result);
-                        },
-                        set: (obj, cb) => {
-                            Object.assign(window.__mockStorage, obj);
-                            if (cb) cb();
-                            return Promise.resolve();
                         }
+                        if (cb) cb(result);
+                        return Promise.resolve(result);
+                    },
+                    set: (obj, cb) => {
+                        Object.assign(window.__mockStorage, obj);
+                        if (cb) cb();
+                        return Promise.resolve();
                     }
                 }
-            };
-        """)
+            }
+        };
+    """)
 
-        # Evaluate utils.js
-        page.evaluate(UTILS_JS)
-        yield page
+    # Evaluate utils.js
+    page.evaluate(UTILS_JS)
+    yield page
 
-        # Collect and report V8 coverage
-        cov_data = cdp.send("Profiler.takePreciseCoverage")
-        cdp.send("Profiler.stopPreciseCoverage")
-        cdp.send("Profiler.disable")
+    # Collect and report V8 coverage
+    cov_data = cdp.send("Profiler.takePreciseCoverage")
+    cdp.send("Profiler.stopPreciseCoverage")
+    cdp.send("Profiler.disable")
 
-        for entry in cov_data.get("result", []):
-            funcs = [f for f in entry.get("functions", []) if f.get("functionName")]
-            if any(f["functionName"] == "analyzeStreamUrl" for f in funcs):
-                total = len(funcs)
-                covered = sum(1 for f in funcs if any(r["count"] > 0 for r in f["ranges"]))
-                pct = (covered / total) * 100 if total else 0
-                print(f"\n[Extension JS Coverage] utils.js functions: {covered}/{total} ({pct:.1f}%)")
-                break
+    for entry in cov_data.get("result", []):
+        funcs = [f for f in entry.get("functions", []) if f.get("functionName")]
+        if any(f["functionName"] == "analyzeStreamUrl" for f in funcs):
+            total = len(funcs)
+            covered = sum(1 for f in funcs if any(r["count"] > 0 for r in f["ranges"]))
+            pct = (covered / total) * 100 if total else 0
+            print(f"\n[Extension JS Coverage] utils.js functions: {covered}/{total} ({pct:.1f}%)")
+            break
 
-        browser.close()
+    page.close()
 
 
 @pytest.mark.parametrize(

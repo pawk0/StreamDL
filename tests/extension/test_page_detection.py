@@ -2,9 +2,6 @@
 
 from pathlib import Path
 
-import pytest
-from playwright.sync_api import sync_playwright
-
 EXTENSION_DIR = Path(__file__).resolve().parent.parent.parent / "extension"
 UTILS_JS = (EXTENSION_DIR / "utils.js").read_text(encoding="utf-8")
 CONTENT_JS = (EXTENSION_DIR / "content.js").read_text(encoding="utf-8")
@@ -65,14 +62,6 @@ EMBED_PAGE_HTML = f"""<!DOCTYPE html><html><head><title>Clip</title></head><body
   }}, 50);
 </script>
 </body></html>"""
-
-
-@pytest.fixture(scope="module")
-def browser():
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        yield browser
-        browser.close()
 
 
 def open_page(browser, pages, init_scripts):

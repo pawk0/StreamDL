@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import expect
 
 from tests.contrast import CONTRAST_JS
 
@@ -64,19 +64,6 @@ MOCK_CHROME_JS = """
     };
 })();
 """
-
-
-@pytest.fixture(scope="module")
-def playwright():
-    with sync_playwright() as p:
-        yield p
-
-
-@pytest.fixture(scope="module")
-def browser(playwright):
-    browser = playwright.chromium.launch(headless=True)
-    yield browser
-    browser.close()
 
 
 def open_popup(browser, providers, settings=None, streams=STREAMS, paused_clock=False, status=None, **config_overrides):

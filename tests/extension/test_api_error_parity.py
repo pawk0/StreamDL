@@ -4,7 +4,6 @@
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 UTILS_JS = (ROOT / "extension" / "utils.js").read_text(encoding="utf-8")
@@ -14,27 +13,25 @@ FALLBACK = "Something failed"
 
 
 @pytest.fixture(scope="module")
-def formatters():
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        page = browser.new_page()
-        page.route(f"{ORIGIN}/", lambda route: route.fulfill(content_type="text/html", body="<!doctype html>"))
-        page.route(f"{ORIGIN}/ui.js", lambda route: route.fulfill(content_type="application/javascript", body=UI_JS))
-        page.goto(f"{ORIGIN}/")
-        page.evaluate(UTILS_JS)
-        page.evaluate("async () => { window.__ui = await import('/ui.js'); }")
+def formatters(browser):
+    page = browser.new_page()
+    page.route(f"{ORIGIN}/", lambda route: route.fulfill(content_type="text/html", body="<!doctype html>"))
+    page.route(f"{ORIGIN}/ui.js", lambda route: route.fulfill(content_type="application/javascript", body=UI_JS))
+    page.goto(f"{ORIGIN}/")
+    page.evaluate(UTILS_JS)
+    page.evaluate("async () => { window.__ui = await import('/ui.js'); }")
 
-        def run(body):
-            return page.evaluate(
-                """([body, fallback]) => ({
-                    dashboard: window.__ui.apiError(body, fallback),
-                    extension: StreamDLUtils.apiErrorMessage(body, fallback),
-                })""",
-                [body, FALLBACK],
-            )
+    def run(body):
+        return page.evaluate(
+            """([body, fallback]) => ({
+                dashboard: window.__ui.apiError(body, fallback),
+                extension: StreamDLUtils.apiErrorMessage(body, fallback),
+            })""",
+            [body, FALLBACK],
+        )
 
-        yield run
-        browser.close()
+    yield run
+    page.close()
 
 
 @pytest.mark.parametrize(

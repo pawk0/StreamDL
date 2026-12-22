@@ -3,10 +3,10 @@
 import http.cookiejar
 import io
 import threading
-from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
+from playwright.sync_api import expect
 from yt_dlp.networking import Response
 from yt_dlp.networking.exceptions import HTTPError, RequestError
 from yt_dlp.utils import DownloadError
@@ -18,6 +18,7 @@ from server.engine import SizeProbeDeferred, execute_download, probe_download_si
 from server.models import MAX_SIZE_HINT_BYTES
 from server.ratelimit import GROUP_HOLD_MARGIN_SECONDS, REQUEST_GATE_PARAM, HostThrottle, group_held
 from server.task import DownloadTask, remaining_bytes
+from tests.dashboard import BASE_TEST_URL, open_rendered_dashboard
 from tests.waiting import run_dispatch_pass, wait_until
 
 GIB = 1024 ** 3
@@ -470,16 +471,6 @@ def test_manager_that_was_never_started_does_not_probe(manager, monkeypatch):
     assert (calls, task.size_checked) == ([], False)
 
 
-@pytest.fixture(scope="module")
-def browser():
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        yield browser
-        browser.close()
-
-
 def queued_task(task_id: str, **size: Any) -> dict[str, Any]:
     return {
         "id": task_id, "title": task_id, "url": f"https://example.com/{task_id}.mp4", "quality": "best",
@@ -522,30 +513,9 @@ def queued_task(task_id: str, **size: Any) -> dict[str, Any]:
     ids=["mixed", "all-known", "none-known", "earlier-run"],
 )
 def test_dashboard_shows_queued_sizes(browser, tasks, card_sizes):
-    from playwright.sync_api import expect
-
-    root = Path(__file__).resolve().parents[2] / "server"
-    base = "http://localhost:17921"
-    page = browser.new_page()
-    page.add_init_script("""
-        window.EventSource = class {
-            addEventListener(name, callback) {
-                if (name === 'queue') fetch('/api/queue').then(r => r.json()).then(data => callback({ data: JSON.stringify(data) }));
-            }
-            close() {}
-        };
-    """)
-    page.route("**/*", lambda route: route.abort())
-    page.route(f"{base}/", lambda route: route.fulfill(
-        content_type="text/html", body=(root / "templates" / "index.html").read_text(encoding="utf-8")))
-    page.route(f"{base}/static/js/*.js", lambda route: route.fulfill(
-        content_type="application/javascript",
-        body=(root / "static" / "js" / route.request.url.rsplit("/", 1)[-1]).read_text(encoding="utf-8")))
-    page.route(f"{base}/api/queue", lambda route: route.fulfill(json={
-        "tasks": tasks, "providers": [], "queued_count": len(tasks),
-    }))
+    page = open_rendered_dashboard(browser, tasks, queue={"queued_count": len(tasks)})
     try:
-        page.goto(f"{base}/")
+        page.goto(f"{BASE_TEST_URL}/")
         expect(page.locator("#stat-queued")).to_have_text(str(len(tasks)))
         for task_id, size in card_sizes.items():
             estimate = page.locator(f'.task-item[data-id="{task_id}"] .task-size-estimate')
@@ -578,36 +548,15 @@ def test_dashboard_shows_queued_sizes(browser, tasks, card_sizes):
     ids=["known", "mixed", "unknown-only", "does-not-fit", "nothing-left"],
 )
 def test_dashboard_shows_remaining_download_size(browser, queue, note, short):
-    from playwright.sync_api import expect
-
     free_bytes = queue.pop("free_bytes", 100 * GIB)
     disk = {
         "path": "D:/Videos", "free_bytes": free_bytes, "total_bytes": 200 * GIB, "free_str": "free",
         "total_str": "200.0 GB", "used_percent": 50.0, "min_free_bytes": 500 * 1024 ** 2,
         "min_free_str": "500.0 MB", "low": False,
     }
-    root = Path(__file__).resolve().parents[2] / "server"
-    base = "http://localhost:17921"
-    page = browser.new_page()
-    page.add_init_script("""
-        window.EventSource = class {
-            addEventListener(name, callback) {
-                if (name === 'queue') fetch('/api/queue').then(r => r.json()).then(data => callback({ data: JSON.stringify(data) }));
-            }
-            close() {}
-        };
-    """)
-    page.route("**/*", lambda route: route.abort())
-    page.route(f"{base}/", lambda route: route.fulfill(
-        content_type="text/html", body=(root / "templates" / "index.html").read_text(encoding="utf-8")))
-    page.route(f"{base}/static/js/*.js", lambda route: route.fulfill(
-        content_type="application/javascript",
-        body=(root / "static" / "js" / route.request.url.rsplit("/", 1)[-1]).read_text(encoding="utf-8")))
-    page.route(f"{base}/api/queue", lambda route: route.fulfill(json={
-        "tasks": [], "providers": [], "disk": disk, **queue,
-    }))
+    page = open_rendered_dashboard(browser, [], queue={"disk": disk, **queue})
     try:
-        page.goto(f"{base}/")
+        page.goto(f"{BASE_TEST_URL}/")
         expect(page.locator("#stat-disk-note")).to_have_text("of 200.0 GB · 50% used")
         pending = page.locator("#stat-disk-pending")
         if note is None:

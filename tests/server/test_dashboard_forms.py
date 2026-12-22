@@ -2,22 +2,14 @@
 import re
 
 import pytest
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import expect
 
 from server.config import load_settings, save_settings
 from tests.contrast import CONTRAST_JS
-from tests.server.test_dom_reconciliation import BASE_TEST_URL, CSS_PATH, open_rendered_dashboard, saved_settings
+from tests.dashboard import BASE_TEST_URL, CSS_PATH, open_rendered_dashboard, saved_settings
 
 TASK = {"id": "t", "title": "T", "url": "https://example.com/v.mp4", "page_url": "https://example.com/watch",
         "status": "queued", "provider_id": "example.com", "provider": "example.com", "size_checked": True}
-
-
-@pytest.fixture(scope="module")
-def browser_context():
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        yield browser
-        browser.close()
 
 
 def open_settings(page):
@@ -45,9 +37,9 @@ def open_settings_with_cards(page, cards):
     ],
     ids=["blank-name", "same-name", "same-id"],
 )
-def test_settings_refuse_providers_that_would_be_lost(browser_context, cards, error):
+def test_settings_refuse_providers_that_would_be_lost(browser, cards, error):
     settings = saved_settings()
-    page = open_rendered_dashboard(browser_context, [], settings)
+    page = open_rendered_dashboard(browser, [], settings)
     try:
         open_settings_with_cards(page, cards)
         page.locator('#form-settings button[type="submit"]').click()
@@ -59,9 +51,9 @@ def test_settings_refuse_providers_that_would_be_lost(browser_context, cards, er
         page.close()
 
 
-def test_settings_save_names_in_any_script_and_skip_blank_cards(browser_context):
+def test_settings_save_names_in_any_script_and_skip_blank_cards(browser):
     settings = saved_settings()
-    page = open_rendered_dashboard(browser_context, [], settings)
+    page = open_rendered_dashboard(browser, [], settings)
     names = ["日本 1", "中文 1", "🎬"]
     try:
         open_settings_with_cards(page, [(name, "*a.com*") for name in names] + [("", "")])
@@ -78,10 +70,10 @@ def test_settings_save_names_in_any_script_and_skip_blank_cards(browser_context)
     assert [p["id"] for p in load_settings()["providers"]] == [p["id"] for p in saved]
 
 
-def test_mapping_dialog_says_what_it_did(browser_context):
+def test_mapping_dialog_says_what_it_did(browser):
     settings = saved_settings(providers=[
         {"id": "site", "name": "Site", "patterns": ["*example.com*"], "max_concurrent": None}])
-    page = open_rendered_dashboard(browser_context, [TASK], settings)
+    page = open_rendered_dashboard(browser, [TASK], settings)
     toasts = page.locator("#toast-container .toast.success")
     try:
         page.goto(f"{BASE_TEST_URL}/")
@@ -108,9 +100,9 @@ def test_mapping_dialog_says_what_it_did(browser_context):
     ],
     ids=["download", "settings", "add-domain", "new-provider"],
 )
-def test_submit_buttons_ignore_a_second_click_while_saving(browser_context, opener, button, api):
+def test_submit_buttons_ignore_a_second_click_while_saving(browser, opener, button, api):
     settings = saved_settings(providers=[{"id": "site", "name": "Site", "patterns": [], "max_concurrent": None}])
-    page = open_rendered_dashboard(browser_context, [TASK], settings)
+    page = open_rendered_dashboard(browser, [TASK], settings)
     held = []
 
     def hold_posts(route):
@@ -140,10 +132,10 @@ def test_submit_buttons_ignore_a_second_click_while_saving(browser_context, open
         page.close()
 
 
-def test_reopened_mapping_dialog_stays_locked_while_saving(browser_context):
+def test_reopened_mapping_dialog_stays_locked_while_saving(browser):
     """Each save rewrites the whole provider list, so a second one started early would drop the first."""
     settings = saved_settings(providers=[{"id": "site", "name": "Site", "patterns": [], "max_concurrent": None}])
-    page = open_rendered_dashboard(browser_context, [TASK], settings)
+    page = open_rendered_dashboard(browser, [TASK], settings)
     held = []
     page.route(f"{BASE_TEST_URL}/api/settings",
                lambda route: held.append(route) if route.request.method == "POST" else route.fallback())
@@ -164,8 +156,8 @@ def test_reopened_mapping_dialog_stays_locked_while_saving(browser_context):
         page.close()
 
 
-def test_broken_thumbnail_shows_the_play_icon(browser_context):
-    page = open_rendered_dashboard(browser_context, [{**TASK, "thumbnail": "https://example.com/gone.jpg"}])
+def test_broken_thumbnail_shows_the_play_icon(browser):
+    page = open_rendered_dashboard(browser, [{**TASK, "thumbnail": "https://example.com/gone.jpg"}])
     try:
         page.goto(f"{BASE_TEST_URL}/")
         expect(page.locator(".task-thumb svg")).to_be_visible()
@@ -174,9 +166,9 @@ def test_broken_thumbnail_shows_the_play_icon(browser_context):
         page.close()
 
 
-def test_thumbnails_load_lazily_and_send_no_referrer(browser_context):
+def test_thumbnails_load_lazily_and_send_no_referrer(browser):
     tasks = [{**TASK, "id": f"t{i}", "thumbnail": f"https://example.com/{i}.jpg"} for i in range(100)]
-    page = open_rendered_dashboard(browser_context, tasks)
+    page = open_rendered_dashboard(browser, tasks)
     svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'
     requested = []
     page.on("request", lambda request: requested.append(request.url))
@@ -194,9 +186,9 @@ def test_thumbnails_load_lazily_and_send_no_referrer(browser_context):
         page.close()
 
 
-def test_small_text_contrast_and_target_sizes(browser_context):
+def test_small_text_contrast_and_target_sizes(browser):
     tasks = [{**TASK, "id": s, "status": s, "error_message": "Broke"} for s in ("queued", "processing", "failed")]
-    page = open_rendered_dashboard(browser_context, tasks)
+    page = open_rendered_dashboard(browser, tasks)
     try:
         page.goto(f"{BASE_TEST_URL}/")
         page.add_style_tag(path=str(CSS_PATH))
@@ -219,8 +211,8 @@ def test_small_text_contrast_and_target_sizes(browser_context):
 
 
 @pytest.mark.parametrize("width", [360, 390, 1280])
-def test_provider_card_controls_share_one_line(browser_context, width):
-    page = open_rendered_dashboard(browser_context, [])
+def test_provider_card_controls_share_one_line(browser, width):
+    page = open_rendered_dashboard(browser, [])
     page.set_viewport_size({"width": width, "height": 844})
     try:
         page.goto(f"{BASE_TEST_URL}/")
@@ -249,9 +241,9 @@ def test_dashboard_loads_nothing_from_third_parties(client):
         assert response.content.startswith(b"wOF2"), font
 
 
-def test_card_text_keeps_domain_case_whole_words_and_icons(browser_context):
+def test_card_text_keeps_domain_case_whole_words_and_icons(browser):
     task = {**TASK, "status": "failed", "error_message": "First problem"}
-    page = open_rendered_dashboard(browser_context, [task])
+    page = open_rendered_dashboard(browser, [task])
     try:
         page.goto(f"{BASE_TEST_URL}/")
         page.add_style_tag(path=str(CSS_PATH))
@@ -271,8 +263,8 @@ def test_card_text_keeps_domain_case_whole_words_and_icons(browser_context):
 
 
 @pytest.mark.parametrize("width", [360, 768])
-def test_quality_and_format_share_a_row(browser_context, width):
-    page = open_rendered_dashboard(browser_context, [TASK])
+def test_quality_and_format_share_a_row(browser, width):
+    page = open_rendered_dashboard(browser, [TASK])
     page.set_viewport_size({"width": width, "height": 844})
     try:
         page.goto(f"{BASE_TEST_URL}/")
@@ -294,8 +286,8 @@ def test_quality_and_format_share_a_row(browser_context, width):
         page.close()
 
 
-def test_reduced_motion_stops_entrances_and_transitions(browser_context):
-    page = open_rendered_dashboard(browser_context, [TASK])
+def test_reduced_motion_stops_entrances_and_transitions(browser):
+    page = open_rendered_dashboard(browser, [TASK])
     page.emulate_media(reduced_motion="reduce")
     try:
         page.goto(f"{BASE_TEST_URL}/")
@@ -310,9 +302,9 @@ def test_reduced_motion_stops_entrances_and_transitions(browser_context):
 
 
 @pytest.mark.parametrize(("width", "digits"), [(390, "normal"), (1280, "tabular-nums")])
-def test_tab_counts_use_narrow_digits_only_on_phones(browser_context, width, digits):
+def test_tab_counts_use_narrow_digits_only_on_phones(browser, width, digits):
     """Equal-width digits stop the tabs shifting, but at phone width they cost an extra line."""
-    page = open_rendered_dashboard(browser_context, [TASK])
+    page = open_rendered_dashboard(browser, [TASK])
     page.set_viewport_size({"width": width, "height": 844})
     try:
         page.goto(f"{BASE_TEST_URL}/")
@@ -325,10 +317,10 @@ def test_tab_counts_use_narrow_digits_only_on_phones(browser_context, width, dig
 CONFLICT = {"success": False, "error": "The providers were changed elsewhere"}
 
 
-def test_settings_save_sends_only_what_changed(browser_context):
+def test_settings_save_sends_only_what_changed(browser):
     provider = {"id": "old-id", "name": "Site", "patterns": ["*site.com*"], "max_concurrent": 2,
                 "max_fragments": None, "request_delay_ms": None}
-    page = open_rendered_dashboard(browser_context, [], saved_settings(providers=[provider]))
+    page = open_rendered_dashboard(browser, [], saved_settings(providers=[provider]))
     posted = []
     page.on("request", lambda r: posted.append(r.post_data_json) if r.method == "POST" else None)
     save, dialog = page.locator('#form-settings button[type="submit"]'), page.locator("#modal-settings")
@@ -351,8 +343,8 @@ def test_settings_save_sends_only_what_changed(browser_context):
         page.close()
 
 
-def test_settings_dialog_stays_open_when_providers_changed_elsewhere(browser_context):
-    page = open_rendered_dashboard(browser_context, [], saved_settings())
+def test_settings_dialog_stays_open_when_providers_changed_elsewhere(browser):
+    page = open_rendered_dashboard(browser, [], saved_settings())
     page.route(f"{BASE_TEST_URL}/api/settings", lambda route: route.fulfill(status=409, json=CONFLICT)
                if route.request.method == "POST" else route.fallback())
     try:
@@ -366,11 +358,11 @@ def test_settings_dialog_stays_open_when_providers_changed_elsewhere(browser_con
 
 
 @pytest.mark.parametrize("conflicts", [1, 3], ids=["once", "every-time"])
-def test_mapping_starts_over_when_providers_changed_elsewhere(browser_context, conflicts):
+def test_mapping_starts_over_when_providers_changed_elsewhere(browser, conflicts):
     site = {"id": "site", "name": "Site", "patterns": [], "max_concurrent": None}
     other = {"id": "other", "name": "Other", "patterns": ["*other.com*"], "max_concurrent": None}
     settings = saved_settings(providers=[site])
-    page = open_rendered_dashboard(browser_context, [TASK], settings)
+    page = open_rendered_dashboard(browser, [TASK], settings)
     posts = []
 
     def conflict(route):
@@ -399,9 +391,9 @@ def test_mapping_starts_over_when_providers_changed_elsewhere(browser_context, c
         page.close()
 
 
-def test_redact_logs_toggle_loads_and_saves(browser_context):
+def test_redact_logs_toggle_loads_and_saves(browser):
     settings = saved_settings(redact_logs=True)
-    page = open_rendered_dashboard(browser_context, [], settings)
+    page = open_rendered_dashboard(browser, [], settings)
     try:
         page.goto(f"{BASE_TEST_URL}/")
         open_settings(page)
@@ -423,8 +415,8 @@ def test_redact_logs_toggle_loads_and_saves(browser_context):
     ],
     ids=["copied", "empty", "failed"],
 )
-def test_copy_redacted_log(browser_context, response, toast, text):
-    page = open_rendered_dashboard(browser_context, [], saved_settings())
+def test_copy_redacted_log(browser, response, toast, text):
+    page = open_rendered_dashboard(browser, [], saved_settings())
     page.add_init_script("""
         window.copied = null;
         Object.defineProperty(navigator, 'clipboard', { value: { writeText: async t => { window.copied = t; } } });
