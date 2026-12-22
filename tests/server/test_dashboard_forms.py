@@ -1,4 +1,6 @@
 """Dashboard form feedback, provider naming, and the sizes and contrast of small controls."""
+import re
+
 import pytest
 from playwright.sync_api import expect, sync_playwright
 
@@ -180,5 +182,76 @@ def test_provider_card_controls_share_one_line(browser_context, width):
         assert max(bottoms) - min(bottoms) < 3
         assert page.locator(".provider-card-header .provider-field-label").evaluate_all(
             "els => els.every(e => e.scrollWidth <= e.parentElement.clientWidth)")
+    finally:
+        page.close()
+
+
+def test_dashboard_loads_nothing_from_third_parties(client):
+    html = client.get("/").text
+    assert re.findall(r'(?:href|src)="((?:https?:)?//[^"]+)"', html) == []
+    fonts = re.findall(r"url\(\.\./(fonts/[^)]+)\)", client.get("/static/css/fonts.css").text)
+    assert fonts
+    for font in fonts:
+        response = client.get(f"/static/{font}")
+        assert response.status_code == 200, font
+        assert response.content.startswith(b"wOF2"), font
+
+
+def test_card_text_keeps_domain_case_whole_words_and_icons(browser_context):
+    task = {**TASK, "status": "failed", "error_message": "First problem"}
+    page = open_rendered_dashboard(browser_context, [task])
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.add_style_tag(path=str(CSS_PATH))
+        assert page.locator(".badge-provider > span").inner_text().strip() == "example.com"
+        error = page.locator(".task-error-text")
+        expect(error).to_have_css("word-break", "normal")
+        expect(error).to_have_css("overflow-wrap", "anywhere")
+        expect(error.locator("svg")).to_have_count(1)
+
+        # A changed message updates the element in place and must keep its icon.
+        task["error_message"] = "Second <b>problem</b>"
+        page.evaluate("window.__testFetchQueue()")
+        expect(error).to_have_text("Second <b>problem</b>")
+        expect(error.locator("svg")).to_have_count(1)
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("width", [360, 768])
+def test_quality_and_format_share_a_row(browser_context, width):
+    page = open_rendered_dashboard(browser_context, [TASK])
+    page.set_viewport_size({"width": width, "height": 844})
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.add_style_tag(path=str(CSS_PATH))
+        # Applying the stylesheet late animates the controls into place; measure them at rest.
+        page.add_style_tag(content="* { transition: none !important; }")
+        boxes = [page.locator(s).bounding_box() for s in ("#input-url", "#select-quality", "#select-format", "#btn-submit-download")]
+        url, quality, fmt, button = (box or {} for box in boxes)
+        assert quality["y"] == fmt["y"]
+        assert url["y"] + url["height"] <= quality["y"]
+        assert quality["y"] + quality["height"] <= button["y"]
+        assert url["width"] == button["width"]
+
+        page.locator(".btn-map-provider").click()
+        page.wait_for_function("document.querySelector('#modal-map-provider .modal-card').getAnimations().length === 0")
+        heights = page.locator("#select-existing-provider, #btn-submit-add-domain").evaluate_all("els => els.map(e => e.offsetHeight)")
+        assert heights[0] == heights[1]
+    finally:
+        page.close()
+
+
+def test_reduced_motion_stops_entrances_and_transitions(browser_context):
+    page = open_rendered_dashboard(browser_context, [TASK])
+    page.emulate_media(reduced_motion="reduce")
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        page.add_style_tag(path=str(CSS_PATH))
+        expect(page.locator("#modal-settings .modal-card")).to_have_css("animation-name", "none")
+        for selector in ("#btn-submit-download", ".progress-bar-fill", ".disk-meter-fill"):
+            expect(page.locator(selector)).to_have_css("transition-duration", "0s")
+        page.locator(".task-item").evaluate("card => card.classList.add('task-moved')")
+        expect(page.locator(".task-item")).to_have_css("animation-timing-function", "steps(1)")
     finally:
         page.close()

@@ -190,6 +190,10 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .status-indicator .status-dot { animation: none !important; }
+  .modal-card, .toast { animation: none !important; }
+  /* Still marks the moved card, but without fading. */
+  .task-item.task-moved { animation-timing-function: step-end !important; }
+  *, *::before, *::after { transition: none !important; }
 }
 
 /* Buttons */
@@ -362,6 +366,7 @@ body {
 .stat-footer {
   font-size: 0.78rem;
   color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Cards */
@@ -458,6 +463,7 @@ select option {
   color: var(--text-muted);
   font-weight: 600;
   font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
   padding: 8px 14px;
   border-radius: var(--radius-md);
   cursor: pointer;
@@ -749,6 +755,7 @@ a.task-url-text:focus-visible {
   background: rgba(99, 102, 241, 0.12);
   color: #a5b4fc;
   border: 1px solid rgba(99, 102, 241, 0.3);
+  text-transform: none; /* domains read better as written */
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -870,6 +877,15 @@ a.task-url-text:focus-visible {
   font-family: 'JetBrains Mono', monospace;
 }
 
+/* Line icons in front of a reading; they take its text colour. */
+.inline-icon {
+  width: 1.1em;
+  height: 1.1em;
+  margin-right: 0.4em;
+  vertical-align: -0.17em;
+  flex-shrink: 0;
+}
+
 /* A queued task whose source does not report its size. */
 .task-size-unknown {
   color: var(--text-dim);
@@ -880,7 +896,7 @@ a.task-url-text:focus-visible {
   font-size: 0.78rem;
   margin-top: 6px;
   font-family: 'JetBrains Mono', monospace;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 .task-actions {
@@ -1247,14 +1263,48 @@ a.task-url-text:focus-visible {
 }
 
 .toggle-label input[type="checkbox"] {
-  width: 18px;
-  height: 18px;
+  appearance: none;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  width: 42px;
+  height: 24px;
   margin: 0;
-  accent-color: var(--color-cyan);
+  padding: 3px;
+  border: 1px solid var(--text-dim);
+  border-radius: var(--radius-full);
+  background: transparent;
   cursor: pointer;
+  transition: background-color 0.2s, border-color 0.2s;
+}
+
+.toggle-label input[type="checkbox"]::before {
+  content: '';
+  width: 0;
+  height: 0;
+  /* A 16px dot made of border, not background: forced-colors mode (Windows high contrast) keeps it visible. */
+  border: 8px solid var(--text-dim);
+  border-radius: 50%;
+  transition: transform 0.2s, border-color 0.2s;
+}
+
+.toggle-label input[type="checkbox"]:checked {
+  background: var(--color-cyan);
+  border-color: var(--color-cyan);
+}
+
+.toggle-label input[type="checkbox"]:checked::before {
+  border-color: var(--bg-surface);
+  transform: translateX(18px);
+}
+
+.toggle-label input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
 }
 
 .toggle-label input[type="checkbox"]:disabled {
+  opacity: 0.5;
   cursor: not-allowed;
 }
 
@@ -1371,7 +1421,7 @@ input[type="range"] {
 .input-row-flex {
   display: flex;
   gap: 8px;
-  align-items: center;
+  align-items: stretch;
   margin-top: 4px;
 }
 
@@ -1436,8 +1486,19 @@ input[type="range"] {
   .nav-actions {
     flex-wrap: wrap;
   }
-  .download-form .input-row {
-    flex-direction: column;
+  /* The URL and the button take a line each; quality and format share the one between. */
+  .download-form .input-group {
+    flex: 1 1 0;
+  }
+  .download-form .input-group-quality {
+    flex-grow: 2;
+  }
+  .download-form .flex-grow,
+  .download-form .btn {
+    flex: 1 1 100%;
+  }
+  .download-form .btn {
+    min-height: 44px;
   }
   /* Stretch, so the title block takes the card's width and long URLs are cut short. */
   .task-top {

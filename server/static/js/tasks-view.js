@@ -1,5 +1,21 @@
 import { escapeHtml, httpUrl, sanitizeMediaUrl } from './ui.js';
 
+// Line icon in the text's colour; decorative, since the words beside it say the same.
+function icon(shapes) {
+  return `<svg class="inline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes}</svg>`;
+}
+
+const ICONS = {
+  bolt: icon('<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>'),
+  layers: icon('<polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline>'),
+  hourglass: icon('<path d="M5 2h14M5 22h14M7 2v4a5 5 0 0 0 10 0V2M7 22v-4a5 5 0 0 1 10 0v4"></path>'),
+  clock: icon('<circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline>'),
+  check: icon('<polyline points="20 6 9 17 4 12"></polyline>'),
+  disk: icon('<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline>'),
+  warning: icon('<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path><path d="M12 9v4M12 17h.01"></path>'),
+  globe: icon('<circle cx="12" cy="12" r="10"></circle><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"></path>'),
+};
+
 // Every *_STATUSES list mirrors the set of the same name in server/task.py
 // (tests/server/test_dashboard_statuses.py checks them).
 const ACTIVE_STATUSES = ['downloading', 'processing', 'pausing', 'resuming'];
@@ -84,7 +100,7 @@ function fragmentsHtml(task) {
   const n = task.active_fragments;
   if (!Number.isInteger(n) || n < 1) return '';
   const label = `${n} parallel fragment${n === 1 ? '' : 's'}`;
-  return `<span class="task-fragments" title="Fragment requests in flight right now">🧩 ${label}</span>`;
+  return `<span class="task-fragments" title="Fragment requests in flight right now">${ICONS.layers}${label}</span>`;
 }
 
 // How a download is delivered (stream_type in server/streams.py); unknown types show no badge.
@@ -461,7 +477,8 @@ export function createTasksView() {
     const error = card.querySelector('.task-error-text');
     const nextError = template.content.querySelector('.task-error-text');
     if (nextError && error) {
-      if (error.textContent !== nextError.textContent) error.textContent = nextError.textContent;
+      // innerHTML, not textContent: the message starts with an icon.
+      if (error.textContent !== nextError.textContent) error.innerHTML = nextError.innerHTML;
     } else if (nextError) {
       card.appendChild(nextError);
     } else if (error) {
@@ -595,11 +612,11 @@ export function createTasksView() {
       if (task.status === 'downloading') {
         metricsHtml = `
           <span>${escapeHtml(task.downloaded_str)} / ${escapeHtml(task.total_str)}</span>
-          <span>⚡ ${escapeHtml(task.speed)}</span>
+          <span>${ICONS.bolt}${escapeHtml(task.speed)}</span>
           ${fragmentsHtml(task)}
           ${task.rate_limited === true
-            ? `<span class="task-retry" title="The site asked for a pause (HTTP 429); requests resume when this reaches zero">⏳ Retrying in ${escapeHtml(task.eta)}</span>`
-            : `<span>⏱️ ETA: ${escapeHtml(task.eta)}</span>`}
+            ? `<span class="task-retry" title="The site asked for a pause (HTTP 429); requests resume when this reaches zero">${ICONS.hourglass}Retrying in ${escapeHtml(task.eta)}</span>`
+            : `<span>${ICONS.clock}ETA: ${escapeHtml(task.eta)}</span>`}
           ${indeterminate ? '' : `<span>${typeof task.progress === 'number' ? task.progress.toFixed(1) : '0.0'}%</span>`}
         `;
       } else if (task.status === 'paused') {
@@ -614,16 +631,16 @@ export function createTasksView() {
       } else if (task.status === 'queued') {
         metricsHtml = `<span class="task-wait">${escapeHtml(queueWaitText(task, busy))}</span>` + sizeEstimateHtml(task);
       } else if (task.status === 'completed') {
-        metricsHtml = `<span>✅ ${escapeHtml(task.filename || 'Downloaded successfully')}</span>`;
+        metricsHtml = `<span>${ICONS.check}${escapeHtml(task.filename || 'Downloaded successfully')}</span>`;
         if (task.file_size_str) {
-          metricsHtml += `<span class="task-file-size" title="File size on disk">💾 ${escapeHtml(task.file_size_str)}</span>`;
+          metricsHtml += `<span class="task-file-size" title="File size on disk">${ICONS.disk}${escapeHtml(task.file_size_str)}</span>`;
         }
       } else if (task.status === 'processing') {
-        metricsHtml = `<span>⚡ Finalizing & muxing audio/video...</span>`;
+        metricsHtml = `<span>${ICONS.bolt}Finalizing & muxing audio/video...</span>`;
       }
 
       const errorHtml = (task.status === 'failed' && task.error_message)
-        ? `<div class="task-error-text">⚠️ ${escapeHtml(task.error_message)}</div>`
+        ? `<div class="task-error-text">${ICONS.warning}${escapeHtml(task.error_message)}</div>`
         : '';
 
       // Provider config status & map button
@@ -651,7 +668,7 @@ export function createTasksView() {
             </div>
           </div>
           <div class="task-badges">
-            <span class="badge badge-provider" title="Streaming Provider / Host"><span>🌐 ${escapeHtml(task.provider || 'Direct')}</span>${mapBtnHtml}</span>
+            <span class="badge badge-provider" title="Streaming Provider / Host"><span>${ICONS.globe}${escapeHtml(task.provider || 'Direct')}</span>${mapBtnHtml}</span>
             ${streamTypeHtml(task)}
             <span class="badge badge-quality">${escapeHtml((task.quality || '').toUpperCase())} • ${escapeHtml((task.format || '').toUpperCase())}</span>
             <span class="badge ${escapeHtml(statusBadgeClass)}">${escapeHtml(statusLabel)}</span>

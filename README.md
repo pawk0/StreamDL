@@ -320,7 +320,7 @@ For complete details, see the full [Privacy Policy](PRIVACY.md).
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
+This project is licensed under the [MIT License](LICENSE). The bundled dashboard fonts (`server/static/fonts`) are licensed under the SIL Open Font License.
 
 
 

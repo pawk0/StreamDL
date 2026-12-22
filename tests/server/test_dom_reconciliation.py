@@ -235,7 +235,7 @@ def test_dom_reconciliation_task_lifecycle_and_delegation(browser_context):
         page.locator('.task-item[data-id="task-running"] .btn-cancel').click()
     assert any("task-running" in url for url in cancel_called)
 
-    assert page.locator('.task-item[data-id="task-done"] .task-file-size').inner_text() == "💾 50.0 MB"
+    assert page.locator('.task-item[data-id="task-done"] .task-file-size').inner_text() == "50.0 MB"
     assert page.locator('.task-item[data-id="task-running"] .task-file-size').count() == 0
 
     # Click play on task-done
@@ -1385,7 +1385,7 @@ def test_queued_card_says_why_it_waits(browser_context, running, max_concurrent,
 
 @pytest.mark.parametrize(
     ("rate_limited", "shown", "hidden"),
-    [(True, "⏳ Retrying in 00:05", "ETA"), (False, "⏱️ ETA: 00:05", "Retrying")],
+    [(True, "Retrying in 00:05", "ETA"), (False, "ETA: 00:05", "Retrying")],
     ids=["rate-limited", "downloading"],
 )
 def test_rate_limited_card_counts_down_to_the_retry(browser_context, rate_limited, shown, hidden):
