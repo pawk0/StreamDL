@@ -448,7 +448,7 @@ class DownloadManager:
             for task in self.tasks.values():
                 match = match_provider(task.url, get_header(task.headers, "Referer"), settings)
                 task.provider_id, task.provider_name, task.provider_limit = match
-                remember_provider(task.provider_name)
+                remember_provider(task, task.provider_name)
         logger.info("Rematched tasks against updated provider configuration.")
 
     def _dispatcher_loop(self):

@@ -3,6 +3,7 @@ import logging
 import time
 from collections import OrderedDict
 from pathlib import Path
+from weakref import WeakKeyDictionary
 
 import pytest
 from fastapi.testclient import TestClient
@@ -51,6 +52,7 @@ def isolated_env(tmp_path, monkeypatch, request):
     monkeypatch.setattr(log_privacy, "_enabled", False)
     monkeypatch.setattr(log_privacy, "_names", OrderedDict())
     monkeypatch.setattr(log_privacy, "_paths", {})
+    monkeypatch.setattr(log_privacy, "_task_names", WeakKeyDictionary())
     video_dl_logger = logging.getLogger("video_dl")
     video_dl_level = video_dl_logger.level
 

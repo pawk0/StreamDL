@@ -1,5 +1,6 @@
 """The optional redaction of console logs (server/log_privacy.py)."""
 
+import gc
 import logging
 import re
 import sys
@@ -7,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from server import log_privacy
 from server.config import load_settings
 from server.log_privacy import (
     PrivateLogFormatter,
@@ -74,6 +76,26 @@ def test_names_and_folders_are_redacted(task, line):
     redacted = redact_line(line).lower()
     for secret in ("hostnick", "streamhost", "cdn77", "qwerty", "holiday", "secret", str(Path.home()).lower()):
         assert secret not in redacted, redacted
+
+
+def test_listed_tasks_names_outlive_the_limit(task, monkeypatch):
+    monkeypatch.setattr(log_privacy, "_MAX_NAMES", 5)
+    for i in range(10):
+        redact_line(f"https://cdn.other{i}.example/")
+    assert len(log_privacy._names) == 5
+    redacted = redact_line(f"[HostNick] '{TITLE}' My Holiday Part 1 (1).mp4 qwerty6uiop_h on cdn77.streamhost.org")
+    for secret in ("HostNick", "Holiday", "qwerty", "streamhost", "cdn77"):
+        assert secret not in redacted, redacted
+
+
+def test_removed_tasks_names_are_released(isolated_env):
+    removed = DownloadTask("t3", MASTER, title=TITLE)
+    assert len(log_privacy._task_names) == 1
+    del removed
+    gc.collect()
+    assert len(log_privacy._task_names) == 0
+    # Lines about its cleanup can still follow.
+    assert TITLE not in redact_line(TITLE)
 
 
 def test_ordinary_lines_are_unchanged(isolated_env):

@@ -168,7 +168,7 @@ class DownloadTask:
         self.size_checked = False
         self.thumbnail: str | None = None
 
-        remember_task(url, title, self.provider_name)
+        remember_task(self, url, title, self.provider_name)
 
         self.created_at = time.time()
         self.started_at: float | None = None
@@ -231,7 +231,7 @@ class DownloadTask:
         """Record the file the task's download produces."""
         self.filepath = str(Path(path).absolute())
         self.filename = Path(path).name
-        remember_file(path)
+        remember_file(self, path)
 
     def record_file_size(self) -> None:
         """Store the size of the finished output file, or None when it cannot be read."""

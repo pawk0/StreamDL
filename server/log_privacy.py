@@ -18,6 +18,7 @@ import urllib.parse
 from collections import OrderedDict
 from pathlib import Path
 from typing import override
+from weakref import WeakKeyDictionary
 
 from server.utils import is_generic_title, registrable_domain, site_label
 
@@ -25,7 +26,7 @@ logger = logging.getLogger("video_dl.log_privacy")
 
 # Aliases are keyed with a value that is never logged, so they cannot be reversed by guessing.
 _KEY = secrets.token_bytes(16)
-# How many remembered names are looked for in each line; the least recently seen are dropped.
+# How many names no listed task owns are looked for in each line; the least recently seen are dropped.
 _MAX_NAMES = 500
 _MIN_NAME_LENGTH = 3
 # Site names and IDs are taken from addresses rather than given by anyone, so short ones,
@@ -59,6 +60,8 @@ _lock = threading.Lock()
 _enabled = False
 # Lowercase text to replace -> what replaces it.
 _names: OrderedDict[str, str] = OrderedDict()
+# The names each task can still be logged by, kept for as long as the task itself exists.
+_task_names: WeakKeyDictionary[object, dict[str, str]] = WeakKeyDictionary()
 _paths: dict[str, str] = {}
 
 
@@ -84,25 +87,28 @@ def _alias(kind: str, value: str) -> str:
     return f"{kind}-{hmac.new(_KEY, value.lower().encode(errors='replace'), hashlib.sha256).hexdigest()[:6]}"
 
 
-def _remember(text: str, alias: str) -> None:
+def _remember(text: str, alias: str, task: object = None) -> None:
     text = text.lower()
     if text in _LOG_WORDS:
         return
     with _lock:
+        if task is not None:
+            _task_names.setdefault(task, {})[text] = alias
+        # Also kept here, for lines logged after the task was removed from the list.
         _names[text] = alias
         _names.move_to_end(text)
         while len(_names) > _MAX_NAMES:
             _names.popitem(last=False)
 
 
-def _remember_name(kind: str, name: str | None) -> None:
+def _remember_name(kind: str, name: str | None, task: object) -> None:
     # The log collapses whitespace.
     name = " ".join((name or "").split())
     if len(name) >= _MIN_NAME_LENGTH and not is_generic_title(name):
-        _remember(name, _alias(kind, name))
+        _remember(name, _alias(kind, name), task)
 
 
-def _host_alias(host: str) -> str:
+def _host_alias(host: str, task: object = None) -> str:
     """The alias of a URL's host, which is remembered for lines that name it without a URL."""
     host = host.lower().rstrip(".")
     if host in _LOCAL_HOSTS:
@@ -111,11 +117,11 @@ def _host_alias(host: str) -> str:
     label = site_label(host)
     alias = _alias("site" if label else "ip", domain)
     if len(label) >= _MIN_SITE_LENGTH:
-        _remember(label, alias)
-    _remember(domain, alias)
+        _remember(label, alias, task)
+    _remember(domain, alias, task)
     if host != domain:
         alias = f"{_alias('sub', host.removesuffix(domain))}.{alias}"
-        _remember(host, alias)
+        _remember(host, alias, task)
     return alias
 
 
@@ -152,14 +158,15 @@ def _redact_url(match: re.Match[str]) -> str:
 def _redact_names(text: str) -> str:
     lowered = text.lower()
     with _lock:
-        found = {name: alias for name, alias in (*_names.items(), *_paths.items()) if name in lowered}
+        known = (*_task_names.values(), _names, _paths)
+        found = {name: alias for names in known for name, alias in names.items() if name in lowered}
     if not found:
         return text
     # Longest first: a file name before the title it starts with, a folder before its parent.
-    names = "|".join(re.escape(name) for name in sorted(found, key=len, reverse=True))
+    pattern = "|".join(re.escape(name) for name in sorted(found, key=len, reverse=True))
     # A character whose lowercase form differs from what re matched has no entry of its own.
     return re.sub(
-        rf"(?<!\w)(?:{names})(?!\w)", lambda m: found.get(m.group().lower(), "<redacted>"), text, flags=re.IGNORECASE,
+        rf"(?<!\w)(?:{pattern})(?!\w)", lambda m: found.get(m.group().lower(), "<redacted>"), text, flags=re.IGNORECASE,
     )
 
 
@@ -175,20 +182,20 @@ def redact_line(text: str) -> str:
     return "".join([*result, _redact_names(text[position:])])
 
 
-def remember_title(title: str | None) -> None:
-    _remember_name("title", title)
+def remember_title(task: object, title: str | None) -> None:
+    _remember_name("title", title, task)
 
 
-def remember_provider(name: str | None) -> None:
-    _remember_name("provider", name)
+def remember_provider(task: object, name: str | None) -> None:
+    _remember_name("provider", name, task)
 
 
-def remember_file(path: str) -> None:
+def remember_file(task: object, path: str) -> None:
     """Remember a download's file name; its partial and temporary files start with the same one."""
-    _remember_name("file", Path(path).stem)
+    _remember_name("file", Path(path).stem, task)
 
 
-def remember_task(url: str, title: str | None, provider: str | None) -> None:
+def remember_task(task: object, url: str, title: str | None, provider: str | None) -> None:
     """Remember what a task's log lines can name: its title, provider, host and the IDs in its URL."""
     host: str | None = None
     values: list[str] = []
@@ -202,12 +209,12 @@ def remember_task(url: str, title: str | None, provider: str | None) -> None:
     for value in values:
         # yt-dlp logs a video's ID on its own. Short numbers are more likely sizes or counts.
         if len(value) >= _MIN_ID_LENGTH + value.isdigit() and not _PLAIN_SEGMENT.fullmatch(value):
-            _remember(value, _alias("id", value))
+            _remember(value, _alias("id", value), task)
     # Later entries win: a provider or title that equals the site's name keeps its own alias.
     if host:
-        _host_alias(host)
-    remember_provider(provider)
-    remember_title(title)
+        _host_alias(host, task)
+    remember_provider(task, provider)
+    remember_title(task, title)
 
 
 class PrivateLogFormatter(logging.Formatter):

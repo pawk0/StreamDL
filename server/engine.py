@@ -285,7 +285,7 @@ def apply_info_metadata(task: DownloadTask, info: Mapping[str, Any]) -> None:
     """Adopt the title (only over a placeholder), thumbnail and stream type yt-dlp extracted."""
     extracted = info.get("title")
     if isinstance(extracted, str):
-        remember_title(extracted)
+        remember_title(task, extracted)
     if extracted and not is_generic_title(extracted) and is_generic_title(task.title):
         task.title = extracted
     task.thumbnail = info.get("thumbnail") or task.thumbnail
