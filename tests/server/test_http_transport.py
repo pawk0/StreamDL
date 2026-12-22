@@ -131,11 +131,12 @@ def test_failed_download_diagnostics(media_server, tmp_path, caplog):
     assert "effective headers" in caplog.text
     assert "Accept-Language=present" in caplog.text
     assert "via requests" in caplog.text or "via urllib" in caplog.text
-    assert "metadata pre-extraction failed" in caplog.text
+    # A 403 is permanent: it is reported at once instead of being requested again.
+    assert "metadata pre-extraction failed" not in caplog.text
     assert "Deprecated Feature" not in caplog.text
     for secret in ("stream-secret", "cookie-secret", "referer-secret", "header-secret"):
         assert secret not in caplog.text
-    assert received
+    assert len(received) == 1
     for _, actual in received:
         assert actual["Cookie"] == "session=cookie-secret"
         assert actual["Referer"] == base + "/player?session=referer-secret"

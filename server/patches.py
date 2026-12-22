@@ -20,6 +20,7 @@ from yt_dlp.networking.exceptions import HTTPError
 
 from server.diagnostics import redact_url, summarize_cookies, summarize_headers
 from server.ratelimit import REQUEST_GATE_PARAM, RequestGate
+from server.response_memo import response_memo
 
 logger = logging.getLogger("video_dl.patches")
 
@@ -146,7 +147,11 @@ def _request_url(req: object) -> str | None:
 
 
 def _patch_request_gate() -> None:
-    """Route YoutubeDL.urlopen through the RequestGate stored in the instance's params."""
+    """Route YoutubeDL.urlopen through the RequestGate stored in the instance's params.
+
+    A gated instance also keeps a ResponseMemo, which answers repeated requests for the same
+    static HLS playlist without passing the gate, as nothing is sent.
+    """
     ydl_type = cast(Any, yt_dlp.YoutubeDL)
     original = ydl_type.urlopen
     if getattr(original, "_video_dl_patched", False):
@@ -158,6 +163,10 @@ def _patch_request_gate() -> None:
         url = _request_url(req)
         if not isinstance(gate, RequestGate) or url is None:
             return original(self, req)
+        memo = response_memo(self)
+        recalled = memo.recall(req)
+        if recalled is not None:
+            return recalled
         sent_at = gate.before(url)
         try:
             response = original(self, req)
@@ -167,7 +176,7 @@ def _patch_request_gate() -> None:
             )
             raise
         gate.after(url, response.status, response_url=response.url, sent_at=sent_at)
-        return response
+        return memo.record(req, response)
 
     cast(Any, urlopen)._video_dl_patched = True
     ydl_type.urlopen = urlopen

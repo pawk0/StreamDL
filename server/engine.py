@@ -14,8 +14,14 @@ from typing import Any, cast
 import yt_dlp
 from yt_dlp.cookies import LenientSimpleCookie
 from yt_dlp.networking import HEADRequest
-from yt_dlp.networking.exceptions import RequestError, SSLError, TransportError
-from yt_dlp.utils import ContentTooShortError, DownloadError, ReExtractInfo, replace_extension
+from yt_dlp.networking.exceptions import HTTPError, RequestError, SSLError, TransportError
+from yt_dlp.utils import (
+    ContentTooShortError,
+    DownloadError,
+    ReExtractInfo,
+    UnsupportedError,
+    replace_extension,
+)
 
 from server.cleanup import release_file_handles
 from server.config import (
@@ -50,6 +56,7 @@ from server.patches import apply_ytdlp_patches
 from server.providers import resolve_url
 from server.ratelimit import REQUEST_GATE_PARAM, RequestGate, group_held
 from server.resolvers import UrlResolver
+from server.response_memo import response_memo
 from server.streams import stream_type_from_info
 from server.task import DownloadTask, WorkerStatus, apply_worker_status
 from server.utils import (
@@ -120,6 +127,22 @@ def is_resumable_transfer_error(err: BaseException) -> bool:
     if isinstance(cause, (ContentTooShortError, TransportError)):
         return True
     return "giving up after" in str(err).lower()
+
+
+# Refusals that asking again at once does not change. 429 and 5xx are left out: those pass.
+PERMANENT_HTTP_ERRORS = frozenset({401, 403, 404, 410, 451})
+
+
+def is_permanent_extraction_error(err: BaseException) -> bool:
+    """True when extracting the same URL again right away would only repeat the failure."""
+    if not isinstance(err, DownloadError):
+        return False
+    # yt-dlp wraps the extractor's error, which in turn names the HTTP error as its cause.
+    inner = err.exc_info[1] if err.exc_info else None
+    if isinstance(inner, UnsupportedError):
+        return True
+    cause = getattr(inner, "cause", None) or inner
+    return isinstance(cause, HTTPError) and cause.status in PERMANENT_HTTP_ERRORS
 
 
 def scope_cookie_header(cookiejar: http.cookiejar.CookieJar, cookie_header: str | None, url: str) -> int:
@@ -795,7 +818,8 @@ class _DownloadJob:
     def _prepare(self, ydl: Any) -> dict[str, Any] | None:
         """Extract metadata without downloading: title, thumbnail, space estimate and name.
 
-        Returns the extraction result for the download to reuse, or None when it failed.
+        Returns the extraction result for the download to reuse, or None when it failed in a
+        way another try may fix. A permanent failure is raised, so it is not requested twice.
         """
         task = self.task
         try:
@@ -815,7 +839,9 @@ class _DownloadJob:
         except (DownloadCancelledError, DownloadPausedError):
             # A cancel or pause while a request waited for a host's cooldown.
             raise
-        except Exception as extract_err:  # noqa: BLE001 - non-fatal pre-extraction failure should not abort download
+        except Exception as extract_err:
+            if is_permanent_extraction_error(extract_err):
+                raise
             logger.warning("Task %s metadata pre-extraction failed; retrying download: %s", task.id, redact_message(str(extract_err)))
             return None
 
@@ -939,15 +965,19 @@ def _ignore_hook(_d: Mapping[str, Any]) -> None:
     """Progress and post-processing hook for runs that download nothing."""
 
 
-def _head_estimate(ydl: Any, info: Mapping[str, Any]) -> SpaceEstimate | None:
-    """The Content-Length of a single plain-HTTP format, read with a HEAD request.
+def _length_estimate(ydl: Any, info: Mapping[str, Any]) -> SpaceEstimate | None:
+    """The Content-Length of a single plain-HTTP format.
 
+    Taken from the response extraction already got for that URL, else read with a HEAD request.
     Direct media links carry no size in yt-dlp's metadata. None when the format is not
     one plain-HTTP file or the server does not answer with a usable length.
     """
     url = _single_http_format_url(info)
     if url is None:
         return None
+    known = response_memo(ydl).length(url)
+    if known is not None:
+        return SpaceEstimate(download=known, kind="measured")
     try:
         response = ydl.urlopen(HEADRequest(url, headers=dict(info.get("http_headers") or {})))
         try:
@@ -974,7 +1004,7 @@ def _probe_once(
         if estimate is not None and estimate.kind == "exact":
             return estimate
         # A response length beats an approximation; the hint saves the HEAD request.
-        return best_estimate(estimate, hinted_estimate(task, info) or _head_estimate(ydl, info))
+        return best_estimate(estimate, hinted_estimate(task, info) or _length_estimate(ydl, info))
 
 
 class SizeProbeDeferred(Exception):  # noqa: N818 - a deferral the caller retries, not an error

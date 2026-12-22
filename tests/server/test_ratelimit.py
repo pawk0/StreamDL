@@ -462,10 +462,6 @@ def test_download_reuses_its_pre_extraction(isolated_env):
     server, log = _serve_hls(segments, limited=None)
     url = f"http://127.0.0.1:{server.server_port}/index.m3u8"
     try:
-        with YoutubeDL({"quiet": True, "no_warnings": True, "proxy": ""}) as ydl:
-            ydl.extract_info(url, download=False)
-        one_extraction = len(log)
-        log.clear()
         task = DownloadTask("extract-once", url, title="Once HLS")
         execute_download(task, str(isolated_env["download_dir"]), resolver=lambda *_: None)
     finally:
@@ -475,8 +471,8 @@ def test_download_reuses_its_pre_extraction(isolated_env):
     assert task.status == "completed", task.error_message
     assert (isolated_env["download_dir"] / "Once HLS.mp4").read_bytes() == b"".join(segments)
     playlist_requests = [path for _, path, _ in log if path.endswith(".m3u8")]
-    # One extraction, plus the HLS downloader's own read of the playlist it was handed.
-    assert len(playlist_requests) == one_extraction + 1
+    # Extraction and the HLS downloader share one copy of the finished playlist.
+    assert playlist_requests == ["/index.m3u8"]
     assert sorted(path for _, path, _ in log if path.endswith(".ts")) == ["/0.ts", "/1.ts", "/2.ts"]
 
 
