@@ -59,6 +59,16 @@
   padding: 0;
 }
 
+html {
+  /* Keeps the layout from shifting when an open dialog hides the page scrollbar. */
+  scrollbar-gutter: stable;
+}
+
+/* The page behind an open dialog must not scroll. */
+html:has(.modal-backdrop.open) {
+  overflow: hidden;
+}
+
 body {
   background-color: var(--bg-base);
   color: var(--text-main);
