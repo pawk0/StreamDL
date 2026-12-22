@@ -219,6 +219,27 @@ def test_api_download_headers_propagation(client, manager):
     assert task.provider_name == "LuluStream"
 
 
+@pytest.mark.parametrize(
+    ("captured", "expected"),
+    [
+        ({"User-Agent": "Browser/1.0"}, "pl-PL,pl;q=0.9"),
+        ({"user-agent": "Browser/1.0", "accept-language": "de-DE"}, None),
+        ({}, None),
+    ],
+    ids=["unplayed-stream", "keeps-captured", "not-from-a-browser-capture"],
+)
+def test_api_download_fills_language_from_browser_request(client, manager, captured, expected):
+    """A stream queued before it was played gets the language the extension's own request carries."""
+    res = client.post(
+        "/api/download",
+        json={"url": "https://cdn.example.com/hls/master.m3u8", "title": "Unplayed", "headers": captured},
+        headers={"Accept-Language": "pl-PL,pl;q=0.9"},
+    )
+    assert res.status_code == 200
+    task = manager.tasks.get(res.json()["task"]["id"])
+    assert task.headers == captured | ({"Accept-Language": expected} if expected else {})
+
+
 def test_api_download_referer_fallback(client, manager):
     save_settings(LULUSTREAM_SETTINGS)
     payload = {

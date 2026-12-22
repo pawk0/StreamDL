@@ -504,18 +504,30 @@ function deriveOriginFromReferer(referer) {
 }
 
 /**
+ * The Referer a browser sends when `pageUrl` requests `url`, under its default policy
+ * (strict-origin-when-cross-origin): the whole page address on the same origin, only
+ * "https://host/" on another. "" for a page that is not http(s), which sends none.
+ */
+function refererForRequest(pageUrl, url) {
+  if (!isHttpUrl(pageUrl)) return "";
+  const page = new URL(pageUrl);
+  if (!isHttpUrl(url) || new URL(url).origin !== page.origin) return `${page.origin}/`;
+  return `${page.origin}${page.pathname}${page.search}`;
+}
+
+/**
  * Headers for a download request: the captured ones, plus Referer, an Origin derived from
  * the Referer, and User-Agent wherever the capture lacks them (in any letter case).
- * A Referer is only added when it is http(s): a tab or frame on file:, data:, about: or
- * chrome: gets none, as the browser itself sends none from such pages.
+ * `referer` is the page the stream was found on. A stream found before it was played has no
+ * captured request, and a CDN may refuse a Referer the browser would not have sent for `url`.
  */
-function fillRequestHeaders(captured, { referer = "", userAgent = "" } = {}) {
+function fillRequestHeaders(captured, { url = "", referer = "", userAgent = "" } = {}) {
   const headers = { ...(captured || {}) };
   const keyOf = (name) => Object.keys(headers).find((key) => key.toLowerCase() === name.toLowerCase());
   const fill = (name, value) => {
     if (value && !keyOf(name)) headers[name] = value;
   };
-  fill("Referer", isHttpUrl(referer) ? referer : "");
+  fill("Referer", refererForRequest(referer, url));
   const refererKey = keyOf("Referer");
   fill("Origin", refererKey ? deriveOriginFromReferer(headers[refererKey]) : "");
   fill("User-Agent", userAgent);

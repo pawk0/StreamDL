@@ -21,7 +21,7 @@ The StreamDL browser companion extension requests only the minimum necessary per
 
 | Permission | Purpose |
 | :--- | :--- |
-| `webRequest` | Detects media manifests (`.m3u8`, `.mpd`) and video streams (`.mp4`, `.webm`) loaded by web players on pages you visit, and reads necessary session headers (`Referer`, `Origin`, `User-Agent`) so your local server can download streams without HTTP 403 Forbidden errors. |
+| `webRequest` | Detects media manifests (`.m3u8`, `.mpd`) and video streams (`.mp4`, `.webm`) loaded by web players on pages you visit, and reads necessary session headers (`Referer`, `Origin`, `User-Agent`, `Accept-Language`) so your local server can download streams without HTTP 403 Forbidden errors. |
 | `storage` | Stores your local extension preferences (e.g., custom local server port, cached provider definitions). Data is stored exclusively in `chrome.storage.local` on your device. |
 | `activeTab` & `tabs` | Reads the title and URL of the active tab when you click the extension popup to display stream context and let you queue downloads with one click. |
 | `contextMenus` | Provides the convenient right-click context menu option ("Download with yt-dlp") to queue a video link directly to your local server. |
