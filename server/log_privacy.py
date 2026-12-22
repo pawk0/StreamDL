@@ -140,7 +140,8 @@ def _segment_alias(segment: str) -> str:
 def _redact_url(match: re.Match[str]) -> str:
     text = match.group()
     if _PUBLIC_URL.match(text):
-        return text
+        # Readable, but a query or fragment can still hold something private.
+        return re.sub(r"[?#].*", "?<redacted>", text)
     end = _URL_END.search(text)
     tail = end.group() if end else ""
     try:

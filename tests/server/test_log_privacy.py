@@ -40,7 +40,9 @@ def task(isolated_env):
         ("https://streamhost.org/video-123456/my-clip.mp4", r"https://site-\w{6}/id-\w{6}/id-\w{6}\.mp4"),
         ("https://user:pw@203.0.113.7/", r"https://ip-\w{6}/"),
         ("http://localhost:7921/api", r"http://localhost:7921/api"),
-        ("https://github.com/yt-dlp/yt-dlp/issues?q=", r"https://github\.com/yt-dlp/yt-dlp/issues\?q="),
+        ("https://github.com/yt-dlp/yt-dlp/issues.", r"https://github\.com/yt-dlp/yt-dlp/issues\."),
+        ("https://github.com/yt-dlp/yt-dlp/issues?q=tok", r"https://github\.com/yt-dlp/yt-dlp/issues\?<redacted>"),
+        ("https://github.com/yt-dlp/yt-dlp#tok", r"https://github\.com/yt-dlp/yt-dlp\?<redacted>"),
         ("https://[bad/x", r"<invalid URL>"),
     ],
 )
