@@ -63,7 +63,8 @@ _PLAIN_SEGMENT = re.compile(
     re.IGNORECASE,
 )
 
-_lock = threading.Lock()
+# Reentrant: a line is redacted and stored in one step (see PrivateLogFormatter).
+_lock = threading.RLock()
 _enabled = False
 # Lowercase text to replace -> what replaces it.
 _names: OrderedDict[str, str] = OrderedDict()
@@ -265,8 +266,9 @@ class PrivateLogFormatter(logging.Formatter):
     @override
     def format(self, record: logging.LogRecord) -> str:
         text = self.inner.format(record)
-        redacted = redact_line(text)
+        # In one step, so no name can be learned and dropped again before the line is stored.
         with _lock:
+            redacted = redact_line(text)
             # uvicorn colors its lines on a terminal.
             _recent.append(strip_terminal_codes(redacted))
         return redacted if _enabled else text

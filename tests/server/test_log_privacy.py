@@ -4,6 +4,7 @@ import gc
 import logging
 import re
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -198,6 +199,30 @@ def test_recent_log_covers_names_dropped_while_it_is_exported(isolated_env, monk
 
     monkeypatch.setattr(log_privacy, "_replace_names", replace_then_drop)
     assert re.fullmatch(r"First (title-\w{6})\nSecond \1\n", log_privacy.recent_log())
+
+
+def test_recent_log_covers_names_dropped_before_a_line_is_stored(isolated_env, monkeypatch):
+    monkeypatch.setattr(log_privacy, "_MAX_NAMES", 1)
+    redact = log_privacy.redact_line
+
+    def learn_and_drop():
+        for name in ("Later Title", "Another Title"):
+            log_privacy._remember(name.lower(), "title-alias")
+
+    other = threading.Thread(target=learn_and_drop)
+
+    def redact_then_churn(text):
+        result = redact(text)
+        other.start()
+        # Finishes here unless names have to wait until the line is stored.
+        other.join(0.2)
+        return result
+
+    monkeypatch.setattr(log_privacy, "redact_line", redact_then_churn)
+    log_line("Found Later Title")
+    other.join()
+    assert "later title" not in log_privacy._names
+    assert log_privacy.recent_log() == "Found title-alias\n"
 
 
 def test_recent_log_keeps_only_the_latest_lines(isolated_env):
