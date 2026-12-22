@@ -188,8 +188,8 @@ def cleanup_task_files(task: DownloadTask, download_dir: str | None = None) -> l
         all_tracked.add(_absolute(task.filepath))
     elif target_filename:
         all_tracked.add(_absolute(download_path / target_filename))
-    elif clean_title:
-        all_tracked.add(_absolute(download_path / clean_title))
+    # A title alone is not a target: as a filename it would match every "<title>.*" file, such
+    # as "Show.S01E01.mp4" for "Show". The title fallback below matches only partial files.
 
     # The same names may sit in the staging folder (unfinished) or the download folder
     # (finished, or left there by versions without a staging folder).

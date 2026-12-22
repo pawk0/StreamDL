@@ -658,6 +658,98 @@ def test_clear_during_worker_unwind_defers_cleanup_to_worker(manager, monkeypatc
     assert cleaned == [task.id]
 
 
+@pytest.mark.parametrize("stop", ["cancel", "clear_failed"])
+@pytest.mark.manual_dispatch
+def test_name_stays_reserved_until_stopped_worker_is_cleaned_up(manager, isolated_env, monkeypatch, stop):
+    # A task re-added meanwhile must not share the name whose files are about to be deleted.
+    monkeypatch.setattr("server.downloader.CANCEL_WAIT_SECONDS", 0.05)
+    started, release = threading.Event(), threading.Event()
+
+    def engine(task, report_status, claim_name=None):
+        report_status(task, "downloading", None)
+        if stop == "clear_failed":
+            report_status(task, "failed", "boom")
+        started.set()
+        assert release.wait(5)
+
+    monkeypatch.setattr("server.downloader.execute_download", engine)
+    url = "https://example.com/again.mp4"
+    old = manager.add_task(url, title="Again")
+    assert manager.start_task(old.id) is True
+    worker = manager._active_threads[old.id]
+    try:
+        assert started.wait(5)
+        assert (manager.cancel_task if stop == "cancel" else manager.clear_task)(old.id) is True
+        if stop == "cancel":
+            # Clearing the entry early must not free the name either.
+            assert manager.clear_task(old.id) is True
+
+        new = manager.add_task(url, title="Again")
+        assert new.title == "Again (1)"
+        partial = isolated_env["download_dir"] / f"{new.title}.mp4.part"
+        partial.write_bytes(b"new download")
+    finally:
+        release.set()
+    worker.join(5)
+    assert not worker.is_alive()
+    assert partial.read_bytes() == b"new download"
+    assert old.id not in manager._reservations
+
+
+@pytest.mark.parametrize("clear", ["one", "all"])
+@pytest.mark.manual_dispatch
+def test_clearing_cancelled_task_keeps_a_later_download_of_the_same_name(manager, isolated_env, clear):
+    url = "https://example.com/again.mp4"
+    old = manager.add_task(url, title="Again")
+    # As after a run that had started: its output path is known.
+    output = isolated_env["download_dir"] / "Again.mp4"
+    old.started_at = time.time()
+    old.set_output(str(output))
+    old.track(str(output))
+    assert manager.cancel_task(old.id) is True
+
+    new = manager.add_task(url, title="Again")
+    assert new.title == "Again"
+    output.write_bytes(b"finished video")
+
+    if clear == "one":
+        assert manager.clear_task(old.id) is True
+    else:
+        manager.clear_finished()
+    assert old.id not in manager.tasks
+    assert output.read_bytes() == b"finished video"
+    assert new.id in manager._reservations
+
+
+@pytest.mark.manual_dispatch
+def test_cancelling_a_task_that_never_started_keeps_files_sharing_its_title_prefix(manager, isolated_env):
+    download_dir = isolated_env["download_dir"]
+    names = ["Show.S01E01.mp4", "Show.S01E02.mp4.part", "Show.notes.txt"]
+    for name in names:
+        (download_dir / name).write_bytes(b"unrelated")
+
+    task = manager.add_task("https://example.com/show.mp4", title="Show")
+    assert task.title == "Show"
+    assert manager.cancel_task(task.id) is True
+    assert sorted(_names(download_dir)) == names
+
+
+@pytest.mark.manual_dispatch
+def test_worker_that_reports_cancelled_itself_is_cleaned_up(manager, monkeypatch):
+    # Nothing cleans a cancelled task later, so its worker must even without a user's request.
+    cleaned = []
+    monkeypatch.setattr("server.downloader.cleanup_task_files", lambda task: cleaned.append(task.id))
+    monkeypatch.setattr(
+        "server.downloader.execute_download",
+        lambda task, report_status, claim_name=None: report_status(task, "cancelled", None),
+    )
+    task = manager.add_task("https://example.com/stopped.mp4", title="Stopped")
+    manager._execute_download(task)
+    assert task.status == "cancelled"
+    assert cleaned == [task.id]
+    assert task.id not in manager._reservations
+
+
 def test_cleanup_removes_a_tracked_symlink_not_its_target(tmp_path):
     """A tracked path that is a symlink is removed itself; the file it points to stays."""
     user_file = tmp_path / "Holiday.mp4"

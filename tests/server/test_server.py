@@ -124,7 +124,9 @@ def test_clear_finished_keeps_failed_tasks(client, manager, monkeypatch):
         for task in tasks.values():
             manager.tasks[task.id] = task
             manager.task_order.append(task.id)
-            manager._reservations.reserve(task.id, task.id)
+            # A cancelled task gave up its name when its files were cleaned up.
+            if task.status != "cancelled":
+                manager._reservations.reserve(task.id, task.id)
 
     res = client.post("/api/clear")
 
@@ -134,8 +136,9 @@ def test_clear_finished_keeps_failed_tasks(client, manager, monkeypatch):
     assert {t.id for t in tasks.values() if t.id in manager._reservations} == {
         tasks[s].id for s in ("failed", "queued", "paused")
     }
-    # Failed tasks keep their partial files so a retry can resume.
-    assert cleaned == [tasks["cancelled"].id]
+    # Failed tasks keep their partial files so a retry can resume; a cancelled task was
+    # cleaned up when it stopped.
+    assert cleaned == []
 
 
 @pytest.mark.parametrize("status", ["completed", "failed", "cancelled"])
@@ -152,7 +155,8 @@ def test_clear_one_finished_task(client, manager, tmp_path, monkeypatch, status)
     with manager._lock:
         manager.tasks.update({task.id: task, other.id: other})
         manager.task_order.extend([task.id, other.id])
-        manager._reservations.reserve(task.id, "target")
+        if status != "cancelled":
+            manager._reservations.reserve(task.id, "target")
         manager._reservations.reserve(other.id, "other")
 
     response = client.post(f"/api/clear/{task.id}")
@@ -164,8 +168,8 @@ def test_clear_one_finished_task(client, manager, tmp_path, monkeypatch, status)
     assert task.id not in manager._reservations
     assert manager._reservations.get(other.id) == "other"
     assert output.read_bytes() == b"downloaded video"
-    # A cleared failed task can no longer resume, so it is cleaned up like a cancelled one.
-    assert cleaned == ([] if status == "completed" else [task.id])
+    # A cleared failed task can no longer resume; a cancelled one was cleaned up when it stopped.
+    assert cleaned == ([task.id] if status == "failed" else [])
 
 
 @pytest.mark.parametrize("status", ["queued", "downloading", "processing", "pausing", "paused", "resuming", None])
@@ -186,9 +190,7 @@ def test_clear_task_rejects_unfinished_or_missing(client, manager, monkeypatch, 
 @pytest.mark.parametrize(("action", "initial_status"), [
     ("cancel", "queued"),
     ("cancel", "paused"),
-    ("clear_task", "cancelled"),
     ("clear_task", "failed"),
-    ("clear_finished", "cancelled"),
 ])
 @pytest.mark.manual_dispatch
 def test_file_cleanup_runs_outside_manager_lock(manager, monkeypatch, action, initial_status):
@@ -209,11 +211,8 @@ def test_file_cleanup_runs_outside_manager_lock(manager, monkeypatch, action, in
         assert manager.cancel_task(task.id) is True
         assert task.status == "cancelled"
         assert task.completed_at is not None
-    elif action == "clear_task":
-        assert manager.clear_task(task.id) is True
-        assert task.id not in manager.tasks
     else:
-        manager.clear_finished()
+        assert manager.clear_task(task.id) is True
         assert task.id not in manager.tasks
 
     assert lock_held == [False]

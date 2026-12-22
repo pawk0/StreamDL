@@ -18,7 +18,6 @@ from server.task import (
     FINAL_STATUSES,
     LIVE_STATUSES,
     PAUSABLE_STATUSES,
-    UNSUCCESSFUL_STATUSES,
     DownloadTask,
     WorkerStatus,
     apply_worker_status,
@@ -65,6 +64,8 @@ class DownloadManager:
         docstring lists when a task reserves, keeps and releases one.
       - A task's files are deleted only while no worker runs it. A task cancelled or
         cleared mid-run is cleaned up by its own worker thread once the engine returns.
+        Each task is cleaned up once, and keeps its reserved name until that is done
+        (_clean_up_task), so cleanup never deletes files of a later task with that name.
       - Size probes only read metadata: they never change a task's status or files, and
         hand their result to DownloadTask.offer_estimate, which ranks every source. The
         dispatcher starts them, so a manager that was never started makes no requests.
@@ -332,7 +333,6 @@ class DownloadManager:
 
             task.cancel_requested = True
             task.status = "cancelled"
-            self._reservations.release(task_id)
             worker = self._active_threads.get(task_id)
             if worker is None:
                 task.completed_at = time.time()
@@ -348,13 +348,17 @@ class DownloadManager:
             return True
 
         # File deletion retries on locked files (Windows), so it never runs under the manager lock.
-        cleanup_task_files(task)
-        self._prune_staging()
+        self._clean_up_task(task)
         return True
 
-    def _prune_staging(self) -> None:
-        with self._lock:
-            self._prune_staging_locked()
+    def _clean_up_task(self, task: DownloadTask) -> None:
+        """Delete a stopped task's files, then give up its name (call without the lock)."""
+        try:
+            cleanup_task_files(task)
+        finally:
+            with self._lock:
+                self._reservations.release(task.id)
+                self._prune_staging_locked()
 
     def _prune_staging_locked(self) -> None:
         """Remove the staging folder once it is empty and no worker can be writing into it.
@@ -374,12 +378,16 @@ class DownloadManager:
         Failed tasks keep their files while listed so a retry can resume. Once cleared
         nothing can resume them, so they are cleaned up exactly like cancelled tasks.
         A task whose worker is still unwinding is left for that worker to clean up.
+        Cancelled tasks were cleaned up when they stopped, or are about to be; their name may
+        belong to a newer download since, so they are never cleaned up again here.
         """
         task = self.tasks.pop(task_id)
-        self._reservations.release(task_id)
         if task_id in self.task_order:
             self.task_order.remove(task_id)
-        if task.status not in UNSUCCESSFUL_STATUSES:
+        if task.status == "completed":
+            self._reservations.release(task_id)
+            return None
+        if task.status == "cancelled":
             return None
         if task_id in self._active_threads:
             self._cleanup_on_exit.add(task_id)
@@ -394,19 +402,17 @@ class DownloadManager:
                 return False
             to_clean = self._remove_finished_task_locked(task_id)
         if to_clean:
-            cleanup_task_files(to_clean)
-            self._prune_staging()
+            self._clean_up_task(to_clean)
         return True
 
     def clear_finished(self):
         """Remove completed and cancelled tasks; failed tasks stay listed so they can be retried."""
         with self._lock:
             to_remove = [tid for tid, t in self.tasks.items() if t.status in CLEARABLE_STATUSES]
-            removed = [self._remove_finished_task_locked(tid) for tid in to_remove]
-        for task in removed:
-            if task:
-                cleanup_task_files(task)
-        self._prune_staging()
+            for tid in to_remove:
+                # Neither status leaves files to clean up here.
+                self._remove_finished_task_locked(tid)
+            self._prune_staging_locked()
         logger.info("Cleared %s finished tasks.", len(to_remove))
 
     def get_all_tasks(self) -> list[dict[str, Any]]:
@@ -567,7 +573,7 @@ class DownloadManager:
         self._active_threads.pop(task.id, None)
         needs_cleanup = task.id in self._cleanup_on_exit
         self._cleanup_on_exit.discard(task.id)
-        if task.cancel_requested:
+        if task.cancel_requested or task.status == "cancelled":
             task.status = "cancelled"
             task.completed_at = task.completed_at or time.time()
             needs_cleanup = True
@@ -581,10 +587,6 @@ class DownloadManager:
             task.status = "failed"
             task.error_message = task.error_message or "Download worker exited unexpectedly."
             task.completed_at = time.time()
-        # A failed task keeps its name while listed: its retry reuses it, and so does the
-        # cleanup that runs when it is cleared.
-        if task.status == "cancelled":
-            self._reservations.release(task.id)
         return needs_cleanup
 
     def _execute_download(self, task: DownloadTask):
@@ -605,7 +607,6 @@ class DownloadManager:
                     self._prune_staging_locked()
             if needs_cleanup:
                 # The engine has returned, so no file of this task is being written any more.
-                cleanup_task_files(task)
-                self._prune_staging()
+                self._clean_up_task(task)
             # A worker slot was freed; let the dispatcher start the next queued task now.
             self._wake.set()
