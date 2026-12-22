@@ -263,8 +263,10 @@ def recent_log() -> str:
     """The latest log lines, redacted whatever the redact_logs setting says."""
     with _lock:
         lines = list(_recent)
+        # Copied together with the lines, as names can be dropped while these are redacted.
+        known = [dict(names) for names in (*_task_names.values(), _names, _paths)]
     # Again, for names that were only learned after the line was logged.
-    return "".join(f"{_redact_names(line)}\n" for line in lines)
+    return "".join(f"{_replace_names(line, *known)}\n" for line in lines)
 
 
 def redact_handlers(*names: str) -> None:

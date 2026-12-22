@@ -170,6 +170,24 @@ def test_recent_log_covers_names_dropped_after_being_learned_late(isolated_env, 
     assert re.fullmatch(r"Found title-(\w{6}) and title-\1 2", log_privacy.recent_log().splitlines()[0])
 
 
+def test_recent_log_covers_names_dropped_while_it_is_exported(isolated_env, monkeypatch):
+    log_line("First Later Title")
+    log_line("Second Later Title")
+    removed = DownloadTask("t7", "https://late.example/", title="Later Title")
+    del removed
+    gc.collect()
+    replace_names = log_privacy._replace_names
+
+    def replace_then_drop(text, *known):
+        result = replace_names(text, *known)
+        # As other threads' log lines can do between two lines of the export.
+        log_privacy._names.clear()
+        return result
+
+    monkeypatch.setattr(log_privacy, "_replace_names", replace_then_drop)
+    assert re.fullmatch(r"First (title-\w{6})\nSecond \1\n", log_privacy.recent_log())
+
+
 def test_recent_log_keeps_only_the_latest_lines(isolated_env):
     for i in range(log_privacy._MAX_RECENT + 2):
         log_line(f"line {i}")
