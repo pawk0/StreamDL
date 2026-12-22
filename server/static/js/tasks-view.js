@@ -243,9 +243,168 @@ function pendingNoteText(remainingSizeStr, unknownCount) {
     : `${unknownCount} unfinished downloads of unknown size`;
 }
 
-// Owns task rendering, filtering, and DOM reconciliation.
 const THUMB_FALLBACK = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>';
 
+function thumbHtml(task) {
+  const src = sanitizeMediaUrl(task.thumbnail);
+  return src ? `<img loading="lazy" referrerpolicy="no-referrer" src="${src}" alt="Thumbnail">` : THUMB_FALLBACK;
+}
+
+function statusLabel(task, queuePosition) {
+  if (task.status === 'queued') return `Queued #${queuePosition}`;
+  return task.status.charAt(0).toUpperCase() + task.status.slice(1);
+}
+
+// The host badge, with a "+" button when the host belongs to no configured provider.
+function providerBadgeHtml(task, providers) {
+  const id = (task.provider_id || '').toLowerCase();
+  const isConfigured = providers.some(p => (p.id || '').toLowerCase() === id);
+  const isDirect = !id || id === 'direct';
+  const domain = escapeHtml(task.provider_id || task.provider);
+  const mapButton = isConfigured || isDirect
+    ? ''
+    : `<button type="button" class="btn-map-provider" data-domain="${domain}" title="Map ${domain} to a provider" aria-label="Map ${domain} to a provider">+</button>`;
+  return `<span class="badge badge-provider" title="Streaming Provider / Host"><span>${ICONS.globe}${escapeHtml(task.provider || 'Direct')}</span>${mapButton}</span>`;
+}
+
+// The class that styles the progress bar for the task's state; '' for a plain running bar.
+function progressFillClass(task) {
+  if (FINAL_STATUSES.includes(task.status)) return task.status;
+  if (['paused', 'pausing', 'resuming'].includes(task.status)) return 'paused';
+  return isIndeterminate(task) ? 'indeterminate' : '';
+}
+
+function progressHtml(task, label) {
+  const width = task.status === 'completed' ? 100 : (task.progress || 0);
+  const value = Math.round(Math.min(100, Math.max(0, Number(width) || 0)));
+  // Without aria-valuenow a progressbar is indeterminate.
+  const aria = isIndeterminate(task)
+    ? 'aria-valuetext="Size unknown"'
+    : `aria-valuenow="${value}" aria-valuetext="${value}% ${escapeHtml(label.toLowerCase())}"`;
+  return `
+    <div class="progress-bar-wrap" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100" ${aria}>
+      <div class="progress-bar-fill ${progressFillClass(task)}" style="width: ${width}%;"></div>
+    </div>
+  `;
+}
+
+function downloadingMetricsHtml(task) {
+  const eta = task.rate_limited === true
+    ? `<span class="task-retry" title="The site asked for a pause (HTTP 429); requests resume when this reaches zero">${ICONS.hourglass}Retrying in ${escapeHtml(task.eta)}</span>`
+    : `<span>${ICONS.clock}ETA: ${escapeHtml(task.eta)}</span>`;
+  const percent = isIndeterminate(task)
+    ? ''
+    : `<span>${typeof task.progress === 'number' ? task.progress.toFixed(1) : '0.0'}%</span>`;
+  return `
+    <span>${escapeHtml(task.downloaded_str)} / ${escapeHtml(task.total_str)}</span>
+    <span>${ICONS.bolt}${escapeHtml(task.speed)}</span>
+    ${fragmentsHtml(task)}
+    ${eta}
+    ${percent}
+  `;
+}
+
+// The line under the progress bar: what the task is doing, or why it is not. Failed and
+// cancelled tasks have none. `busy` comes from slotUsage().
+function metricsHtml(task, busy) {
+  if (task.status === 'downloading') return downloadingMetricsHtml(task);
+  if (task.status === 'processing') return `<span>${ICONS.bolt}Finalizing & muxing audio/video...</span>`;
+  if (task.status === 'pausing') return '<span>Stopping download safely...</span>';
+  if (task.status === 'resuming') return '<span>Returning to the queue once the previous worker stops...</span>';
+  if (task.status === 'paused') {
+    // A task paused while still queued has nothing on disk, unless an earlier run left a partial file.
+    return task.downloaded_bytes > 0
+      ? '<span>Paused - partial download saved</span>'
+      : '<span>Paused - not started yet</span>';
+  }
+  if (task.status === 'queued') {
+    return `<span class="task-wait">${escapeHtml(queueWaitText(task, busy))}</span>${sizeEstimateHtml(task)}`;
+  }
+  if (task.status === 'completed') {
+    const size = task.file_size_str
+      ? `<span class="task-file-size" title="File size on disk">${ICONS.disk}${escapeHtml(task.file_size_str)}</span>`
+      : '';
+    return `<span>${ICONS.check}${escapeHtml(task.filename || 'Downloaded successfully')}</span>${size}`;
+  }
+  return '';
+}
+
+// The card's buttons, in the order they appear; download-actions.js handles their clicks.
+function actionsHtml(task, queuePosition, queuedCount) {
+  const id = escapeHtml(task.id);
+  const buttons = [];
+  if (task.status === 'queued') {
+    buttons.push(
+      moveButtonsHtml(task.id, queuePosition, queuedCount),
+      `<button class="btn btn-secondary btn-sm btn-start" data-id="${id}" title="Start now, ignoring concurrency limits" aria-label="Start download now">Start now</button>`,
+    );
+  }
+  if (PAUSABLE_STATUSES.includes(task.status)) {
+    buttons.push(`<button class="btn btn-secondary btn-sm btn-pause" data-id="${id}" aria-label="Pause download">Pause</button>`);
+  } else if (['paused', 'pausing'].includes(task.status)) {
+    buttons.push(`<button class="btn btn-secondary btn-sm btn-resume" data-id="${id}" aria-label="Resume download">Resume</button>`);
+  }
+  if (LIVE_STATUSES.includes(task.status)) {
+    buttons.push(`
+      <button class="btn btn-danger btn-sm btn-cancel" data-id="${id}" title="Cancel download" aria-label="Cancel download">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        <span>Cancel</span>
+      </button>
+    `);
+  }
+  if (task.status === 'completed') {
+    buttons.push(`
+      <button class="btn btn-secondary btn-sm btn-open-file" data-id="${id}" title="Open Video File" aria-label="Open Video File">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+        <span>Play</span>
+      </button>
+    `);
+  }
+  if (task.status === 'failed') {
+    buttons.push(`<button class="btn btn-secondary btn-sm btn-retry" data-id="${id}" title="Retry download" aria-label="Retry download">Retry</button>`);
+  }
+  if (FINAL_STATUSES.includes(task.status)) {
+    buttons.push(`<button class="btn btn-ghost btn-sm btn-clear-task" data-id="${id}" title="Clear task from list" aria-label="Clear task">Clear</button>`);
+  }
+  return buttons.join('');
+}
+
+function errorHtml(task) {
+  if (task.status !== 'failed' || !task.error_message) return '';
+  return `<div class="task-error-text">${ICONS.warning}${escapeHtml(task.error_message)}</div>`;
+}
+
+// A task card's markup. `queuePosition` is 1-based and only set for queued tasks; `busy`
+// comes from slotUsage(). updateTaskCard finds the sections it updates by their classes.
+function cardHtml(task, { queuePosition, queuedCount, busy, providers }) {
+  const label = statusLabel(task, queuePosition);
+  const badgeClass = `badge-${escapeHtml(task.status)}`;
+  return `
+    <div class="task-top">
+      <div class="task-info">
+        <div class="task-thumb">${thumbHtml(task)}</div>
+        <div class="task-details">
+          <div class="task-title" title="${escapeHtml(task.title)}">${escapeHtml(task.title)}</div>
+          ${urlRowsHtml(task)}
+        </div>
+      </div>
+      <div class="task-badges">
+        ${providerBadgeHtml(task, providers)}
+        ${streamTypeHtml(task)}
+        <span class="badge badge-quality">${escapeHtml((task.quality || '').toUpperCase())} • ${escapeHtml((task.format || '').toUpperCase())}</span>
+        <span class="badge ${badgeClass}">${escapeHtml(label)}</span>
+      </div>
+    </div>
+    ${progressHtml(task, label)}
+    <div class="task-bottom">
+      <div class="task-metrics">${metricsHtml(task, busy)}</div>
+      <div class="task-actions">${actionsHtml(task, queuePosition, queuedCount)}</div>
+    </div>
+    ${errorHtml(task)}
+  `;
+}
+
+// Owns task rendering, filtering, and DOM reconciliation.
 export function createTasksView() {
   // DOM Elements
   const statActive = document.getElementById('stat-active');
@@ -296,6 +455,11 @@ export function createTasksView() {
   document.addEventListener('pointerdown', event => {
     if (!event.target.closest || !event.target.closest('.task-item button')) blurredSpot = null;
   });
+
+  // The card of a task, or null when it is not shown.
+  function cardFor(taskId) {
+    return tasksContainer.querySelector(`.task-item[data-id="${CSS.escape(String(taskId))}"]`);
+  }
 
   function updateUI(data) {
     currentProviders = data.providers || [];
@@ -377,7 +541,7 @@ export function createTasksView() {
   // a second click moves the same task again instead of the one that slid into its place.
   // Pass null to drop the anchor (the move failed).
   function anchorTask(taskId) {
-    const card = taskId && tasksContainer.querySelector(`.task-item[data-id="${CSS.escape(String(taskId))}"]`);
+    const card = taskId && cardFor(taskId);
     anchor = card
       ? { id: String(taskId), offset: card.getBoundingClientRect().top + window.scrollY, expires: Date.now() + 5000 }
       : null;
@@ -386,7 +550,7 @@ export function createTasksView() {
   // After a render: once the anchored card has moved, scroll by as much and flash it.
   function applyAnchor() {
     if (!anchor) return;
-    const card = tasksContainer.querySelector(`.task-item[data-id="${CSS.escape(anchor.id)}"]`);
+    const card = cardFor(anchor.id);
     if (!card || Date.now() > anchor.expires) {
       anchor = null;
       return;
@@ -493,7 +657,7 @@ export function createTasksView() {
     applyAnchor();
     if (!spot || tasksContainer.contains(document.activeElement)) return;
     if (document.activeElement && document.activeElement !== document.body) return;
-    const card = tasksContainer.querySelector(`.task-item[data-id="${CSS.escape(spot.id)}"]`);
+    const card = cardFor(spot.id);
     if (!card) return;
     // A control still waiting on its request (download-actions.js marks it busy) is refocused
     // by its click handler once re-enabled.
@@ -526,7 +690,7 @@ export function createTasksView() {
       }
     });
 
-    let queuePositionCounter = 1;
+    let nextQueuePosition = 1;
     // Every queued task is shown whenever any is: the Completed and Failed tabs show none.
     const queuedCount = tasks.filter(t => t.status === 'queued').length;
     // From every task, not just the filtered ones: running tasks hold slots on any tab.
@@ -536,158 +700,26 @@ export function createTasksView() {
 
     tasks.forEach(task => {
       const taskId = String(task.id);
-      let card = tasksContainer.querySelector(`.task-item[data-id="${taskId}"]`);
+      let card = cardFor(taskId);
       if (!card) {
         card = document.createElement('div');
         card.className = 'task-item';
         card.dataset.id = taskId;
       }
 
-      // Status badge and styling
-      let statusBadgeClass = `badge-${escapeHtml(task.status)}`;
-      let statusLabel = task.status.charAt(0).toUpperCase() + task.status.slice(1);
-      const queuePosition = task.status === 'queued' ? queuePositionCounter++ : null;
-      if (task.status === 'queued') {
-        statusLabel = `Queued #${queuePosition}`;
-      }
-
-      // Thumbnail / icon
-      const safeThumb = sanitizeMediaUrl(task.thumbnail);
-      const thumbHtml = safeThumb
-        ? `<img loading="lazy" referrerpolicy="no-referrer" src="${safeThumb}" alt="Thumbnail">`
-        : THUMB_FALLBACK;
-
-      // Progress bar fill class
-      let fillClass = '';
-      const indeterminate = isIndeterminate(task);
-      if (task.status === 'completed') fillClass = 'completed';
-      else if (task.status === 'failed') fillClass = 'failed';
-      else if (task.status === 'cancelled') fillClass = 'cancelled';
-      else if (['paused', 'pausing', 'resuming'].includes(task.status)) fillClass = 'paused';
-      else if (indeterminate) fillClass = 'indeterminate';
-
-      // Action buttons
-      let actionButtons = '';
-      if (LIVE_STATUSES.includes(task.status)) {
-        actionButtons = `
-          <button class="btn btn-danger btn-sm btn-cancel" data-id="${escapeHtml(task.id)}" title="Cancel download" aria-label="Cancel download">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-            <span>Cancel</span>
-          </button>
-        `;
-      } else if (task.status === 'completed') {
-        actionButtons = `
-          <button class="btn btn-secondary btn-sm btn-open-file" data-id="${escapeHtml(task.id)}" title="Open Video File" aria-label="Open Video File">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-            <span>Play</span>
-          </button>
-        `;
-      }
-
-      if (PAUSABLE_STATUSES.includes(task.status)) {
-        actionButtons = `<button class="btn btn-secondary btn-sm btn-pause" data-id="${escapeHtml(task.id)}" aria-label="Pause download">Pause</button>` + actionButtons;
-      } else if (['paused', 'pausing'].includes(task.status)) {
-        actionButtons = `<button class="btn btn-secondary btn-sm btn-resume" data-id="${escapeHtml(task.id)}" aria-label="Resume download">Resume</button>` + actionButtons;
-      }
-
-      if (task.status === 'queued') {
-        actionButtons = moveButtonsHtml(task.id, queuePosition, queuedCount)
-          + `<button class="btn btn-secondary btn-sm btn-start" data-id="${escapeHtml(task.id)}" title="Start now, ignoring concurrency limits" aria-label="Start download now">Start now</button>` + actionButtons;
-      }
-
-      if (task.status === 'failed') {
-        actionButtons += `<button class="btn btn-secondary btn-sm btn-retry" data-id="${escapeHtml(task.id)}" title="Retry download" aria-label="Retry download">Retry</button>`;
-      }
-
-      if (FINAL_STATUSES.includes(task.status)) {
-        actionButtons += `<button class="btn btn-ghost btn-sm btn-clear-task" data-id="${escapeHtml(task.id)}" title="Clear task from list" aria-label="Clear task">Clear</button>`;
-      }
-
-      // Metrics display
-      let metricsHtml = '';
-      if (task.status === 'downloading') {
-        metricsHtml = `
-          <span>${escapeHtml(task.downloaded_str)} / ${escapeHtml(task.total_str)}</span>
-          <span>${ICONS.bolt}${escapeHtml(task.speed)}</span>
-          ${fragmentsHtml(task)}
-          ${task.rate_limited === true
-            ? `<span class="task-retry" title="The site asked for a pause (HTTP 429); requests resume when this reaches zero">${ICONS.hourglass}Retrying in ${escapeHtml(task.eta)}</span>`
-            : `<span>${ICONS.clock}ETA: ${escapeHtml(task.eta)}</span>`}
-          ${indeterminate ? '' : `<span>${typeof task.progress === 'number' ? task.progress.toFixed(1) : '0.0'}%</span>`}
-        `;
-      } else if (task.status === 'paused') {
-        // A task paused while still queued has nothing on disk, unless an earlier run left a partial file.
-        metricsHtml = task.downloaded_bytes > 0
-          ? `<span>Paused - partial download saved</span>`
-          : `<span>Paused - not started yet</span>`;
-      } else if (task.status === 'pausing') {
-        metricsHtml = `<span>Stopping download safely...</span>`;
-      } else if (task.status === 'resuming') {
-        metricsHtml = `<span>Returning to the queue once the previous worker stops...</span>`;
-      } else if (task.status === 'queued') {
-        metricsHtml = `<span class="task-wait">${escapeHtml(queueWaitText(task, busy))}</span>` + sizeEstimateHtml(task);
-      } else if (task.status === 'completed') {
-        metricsHtml = `<span>${ICONS.check}${escapeHtml(task.filename || 'Downloaded successfully')}</span>`;
-        if (task.file_size_str) {
-          metricsHtml += `<span class="task-file-size" title="File size on disk">${ICONS.disk}${escapeHtml(task.file_size_str)}</span>`;
-        }
-      } else if (task.status === 'processing') {
-        metricsHtml = `<span>${ICONS.bolt}Finalizing & muxing audio/video...</span>`;
-      }
-
-      const errorHtml = (task.status === 'failed' && task.error_message)
-        ? `<div class="task-error-text">${ICONS.warning}${escapeHtml(task.error_message)}</div>`
-        : '';
-
-      // Provider config status & map button
-      const isConfigured = currentProviders.some(p => (p.id || '').toLowerCase() === (task.provider_id || '').toLowerCase());
-      const isDirect = !task.provider_id || task.provider_id.toLowerCase() === 'direct';
-      const showMapBtn = !isConfigured && !isDirect;
-      const mapBtnHtml = showMapBtn
-        ? `<button type="button" class="btn-map-provider" data-domain="${escapeHtml(task.provider_id || task.provider)}" title="Map ${escapeHtml(task.provider_id || task.provider)} to a provider" aria-label="Map ${escapeHtml(task.provider_id || task.provider)} to a provider">+</button>`
-        : '';
-
-      const progressWidth = task.status === 'completed' ? 100 : (task.progress || 0);
-      const progressValue = Math.round(Math.min(100, Math.max(0, Number(progressWidth) || 0)));
-      // Without aria-valuenow a progressbar is indeterminate.
-      const progressAria = indeterminate
-        ? 'aria-valuetext="Size unknown"'
-        : `aria-valuenow="${progressValue}" aria-valuetext="${progressValue}% ${escapeHtml(statusLabel.toLowerCase())}"`;
-
-      const cardInnerHtml = `
-        <div class="task-top">
-          <div class="task-info">
-            <div class="task-thumb">${thumbHtml}</div>
-            <div class="task-details">
-              <div class="task-title" title="${escapeHtml(task.title)}">${escapeHtml(task.title)}</div>
-              ${urlRowsHtml(task)}
-            </div>
-          </div>
-          <div class="task-badges">
-            <span class="badge badge-provider" title="Streaming Provider / Host"><span>${ICONS.globe}${escapeHtml(task.provider || 'Direct')}</span>${mapBtnHtml}</span>
-            ${streamTypeHtml(task)}
-            <span class="badge badge-quality">${escapeHtml((task.quality || '').toUpperCase())} • ${escapeHtml((task.format || '').toUpperCase())}</span>
-            <span class="badge ${escapeHtml(statusBadgeClass)}">${escapeHtml(statusLabel)}</span>
-          </div>
-        </div>
-
-        <div class="progress-bar-wrap" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100" ${progressAria}>
-          <div class="progress-bar-fill ${fillClass}" style="width: ${progressWidth}%;"></div>
-        </div>
-
-        <div class="task-bottom">
-          <div class="task-metrics">${metricsHtml}</div>
-          <div class="task-actions">${actionButtons}</div>
-        </div>
-        ${errorHtml}
-      `;
+      const html = cardHtml(task, {
+        queuePosition: task.status === 'queued' ? nextQueuePosition++ : null,
+        queuedCount,
+        busy,
+        providers: currentProviders,
+      });
 
       // Keep selected text nodes alive until the user finishes copying.
       const hasSelection = selection && !selection.isCollapsed
         && selection.containsNode(card, true);
-      if (!hasSelection && card._lastHtml !== cardInnerHtml) {
-        updateTaskCard(card, cardInnerHtml);
-        card._lastHtml = cardInnerHtml;
+      if (!hasSelection && card._lastHtml !== html) {
+        updateTaskCard(card, html);
+        card._lastHtml = html;
       }
 
       // Re-inserting even an unchanged card clears the browser's selection.
