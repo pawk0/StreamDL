@@ -26,65 +26,47 @@ export function initProviderMapping({ refresh: fetchQueue }) {
   function openMapModal(domain) {
     if (!domain) return;
     currentMapDomain = domain;
-    if (mapProviderDomainVal) {
-      mapProviderDomainVal.textContent = domain;
-    }
+    mapProviderDomainVal.textContent = domain;
 
     // Option 1: Populate existing providers dropdown
-    if (selectExistingProvider) {
-      selectExistingProvider.innerHTML = '';
-      if (!currentProviders || currentProviders.length === 0) {
+    selectExistingProvider.innerHTML = '';
+    if (!currentProviders || currentProviders.length === 0) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = 'No existing providers configured';
+      selectExistingProvider.appendChild(opt);
+      btnSubmitAddDomain.disabled = true;
+    } else {
+      btnSubmitAddDomain.disabled = saving;
+      currentProviders.forEach(p => {
         const opt = document.createElement('option');
-        opt.value = '';
-        opt.textContent = 'No existing providers configured';
+        opt.value = p.id;
+        const limitLabel = Number.isInteger(p.max_concurrent)
+          ? `limit: ${p.max_concurrent}`
+          : `default limit: ${defaultProviderLimit}`;
+        opt.textContent = `${p.name} (${limitLabel})`;
         selectExistingProvider.appendChild(opt);
-        if (btnSubmitAddDomain) btnSubmitAddDomain.disabled = true;
-      } else {
-        if (btnSubmitAddDomain) btnSubmitAddDomain.disabled = saving;
-        currentProviders.forEach(p => {
-          const opt = document.createElement('option');
-          opt.value = p.id;
-          const limitLabel = Number.isInteger(p.max_concurrent)
-            ? `limit: ${p.max_concurrent}`
-            : `default limit: ${defaultProviderLimit}`;
-          opt.textContent = `${p.name} (${limitLabel})`;
-          selectExistingProvider.appendChild(opt);
-        });
-      }
+      });
     }
 
     // Option 2: Pre-fill new provider inputs
-    if (inputNewProviderName) {
-      const baseName = domain.split('.')[0];
-      inputNewProviderName.value = baseName.charAt(0).toUpperCase() + baseName.slice(1);
-    }
-    if (inputNewProviderPattern) {
-      inputNewProviderPattern.value = `*${domain}*`;
-    }
-    if (inputNewProviderLimit) {
-      inputNewProviderLimit.value = '';
-      inputNewProviderLimit.placeholder = String(defaultProviderLimit);
-    }
+    const baseName = domain.split('.')[0];
+    inputNewProviderName.value = baseName.charAt(0).toUpperCase() + baseName.slice(1);
+    inputNewProviderPattern.value = `*${domain}*`;
+    inputNewProviderLimit.value = '';
+    inputNewProviderLimit.placeholder = String(defaultProviderLimit);
 
-    if (modalMapProvider) {
-      modalMapProvider.classList.add('open');
-    }
+    modalMapProvider.classList.add('open');
   }
 
   function closeMapModal() {
-    if (modalMapProvider) {
-      modalMapProvider.classList.remove('open');
-    }
+    modalMapProvider.classList.remove('open');
   }
 
-  if (btnCloseMapProvider) {
-    btnCloseMapProvider.addEventListener('click', closeMapModal);
-  }
-  if (modalMapProvider) {
-    modalMapProvider.addEventListener('click', (e) => {
-      if (e.target === modalMapProvider) closeMapModal();
-    });
-  }
+  btnCloseMapProvider.addEventListener('click', closeMapModal);
+  modalMapProvider.addEventListener('click', (e) => {
+    if (e.target === modalMapProvider) closeMapModal();
+  });
 
   // Reads the saved providers, lets `mutate` change the list in place and saves only that
   // list back, then toasts the outcome. If the list changed elsewhere in between, it starts
@@ -121,96 +103,88 @@ export function initProviderMapping({ refresh: fetchQueue }) {
   }
 
   // Option 1: Add domain pattern to existing provider
-  if (btnSubmitAddDomain) {
-    btnSubmitAddDomain.addEventListener('click', async () => {
-      const selectedId = selectExistingProvider ? selectExistingProvider.value : '';
-      if (!selectedId) {
-        showToast('Please select an existing provider', 'error');
-        return;
+  btnSubmitAddDomain.addEventListener('click', async () => {
+    const selectedId = selectExistingProvider.value;
+    if (!selectedId) {
+      showToast('Please select an existing provider', 'error');
+      return;
+    }
+    const patternToAdd = `*${currentMapDomain}*`;
+    let providerName = '';
+    let alreadyExists = false;
+
+    await updateProviders(providers => {
+      const prov = providers.find(p => p.id === selectedId);
+      if (!prov) {
+        showToast('Selected provider not found in settings', 'error');
+        return false;
       }
-      const patternToAdd = `*${currentMapDomain}*`;
-      let providerName = '';
-      let alreadyExists = false;
+      providerName = prov.name;
 
-      await updateProviders(providers => {
-        const prov = providers.find(p => p.id === selectedId);
-        if (!prov) {
-          showToast('Selected provider not found in settings', 'error');
-          return false;
-        }
-        providerName = prov.name;
-
-        if (!Array.isArray(prov.patterns)) {
-          prov.patterns = prov.patterns ? [prov.patterns] : [];
-        }
-        alreadyExists = prov.patterns.some(pat => {
-          const clean = pat.replace(/\*/g, '').toLowerCase();
-          return clean === currentMapDomain.toLowerCase();
-        });
-        if (!alreadyExists) {
-          prov.patterns.push(patternToAdd);
-        }
-      }, {
-        ok: () => (alreadyExists
-          ? `${providerName} already includes ${patternToAdd}`
-          : `Added ${patternToAdd} to ${providerName}!`),
-        fail: 'Failed to update provider',
+      if (!Array.isArray(prov.patterns)) {
+        prov.patterns = prov.patterns ? [prov.patterns] : [];
+      }
+      alreadyExists = prov.patterns.some(pat => {
+        const clean = pat.replace(/\*/g, '').toLowerCase();
+        return clean === currentMapDomain.toLowerCase();
       });
+      if (!alreadyExists) {
+        prov.patterns.push(patternToAdd);
+      }
+    }, {
+      ok: () => (alreadyExists
+        ? `${providerName} already includes ${patternToAdd}`
+        : `Added ${patternToAdd} to ${providerName}!`),
+      fail: 'Failed to update provider',
     });
-  }
+  });
 
   // Option 2: Create brand new provider
-  if (btnSubmitNewProvider) {
-    btnSubmitNewProvider.addEventListener('click', async () => {
-      const name = inputNewProviderName ? inputNewProviderName.value.trim() : '';
-      if (!name) {
-        showToast('Please enter a provider name', 'error');
-        if (inputNewProviderName) inputNewProviderName.focus();
-        return;
+  btnSubmitNewProvider.addEventListener('click', async () => {
+    const name = inputNewProviderName.value.trim();
+    if (!name) {
+      showToast('Please enter a provider name', 'error');
+      inputNewProviderName.focus();
+      return;
+    }
+
+    const patternVal = inputNewProviderPattern.value.trim() || `*${currentMapDomain}*`;
+    const patterns = patternVal.split(',').map(s => s.trim()).filter(Boolean);
+    // Blank inherits the global per-provider default.
+    const limit = clampedInt(inputNewProviderLimit);
+    const genId = providerId(name);
+    let existing;
+
+    await updateProviders(providers => {
+      // Stored IDs can predate the current ID rule, so compare the names' IDs too.
+      existing = providers.find(p => p.id === genId || providerId(p.name) === genId);
+      if (existing) {
+        patterns.forEach(pat => {
+          if (!existing.patterns.includes(pat)) existing.patterns.push(pat);
+        });
+        if (limit !== null) existing.max_concurrent = limit;
+      } else {
+        providers.push({
+          id: genId,
+          name: name,
+          patterns: patterns,
+          max_concurrent: limit
+        });
       }
-
-      const patternVal = (inputNewProviderPattern && inputNewProviderPattern.value.trim())
-        ? inputNewProviderPattern.value.trim()
-        : `*${currentMapDomain}*`;
-      const patterns = patternVal.split(',').map(s => s.trim()).filter(Boolean);
-      // Blank inherits the global per-provider default.
-      const limit = inputNewProviderLimit ? clampedInt(inputNewProviderLimit) : null;
-      const genId = providerId(name);
-      let existing;
-
-      await updateProviders(providers => {
-        // Stored IDs can predate the current ID rule, so compare the names' IDs too.
-        existing = providers.find(p => p.id === genId || providerId(p.name) === genId);
-        if (existing) {
-          patterns.forEach(pat => {
-            if (!existing.patterns.includes(pat)) existing.patterns.push(pat);
-          });
-          if (limit !== null) existing.max_concurrent = limit;
-        } else {
-          providers.push({
-            id: genId,
-            name: name,
-            patterns: patterns,
-            max_concurrent: limit
-          });
-        }
-      }, {
-        ok: () => (existing ? `Updated existing provider "${existing.name}"` : `Created provider "${name}"!`),
-        fail: 'Failed to create provider',
-      });
+    }, {
+      ok: () => (existing ? `Updated existing provider "${existing.name}"` : `Created provider "${name}"!`),
+      fail: 'Failed to create provider',
     });
-  }
+  });
 
   // Allow Enter key to submit inside Option 2 inputs
   [inputNewProviderName, inputNewProviderPattern, inputNewProviderLimit].forEach(inp => {
-    if (inp) {
-      inp.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          if (btnSubmitNewProvider) btnSubmitNewProvider.click();
-        }
-      });
-    }
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        btnSubmitNewProvider.click();
+      }
+    });
   });
 
   return {

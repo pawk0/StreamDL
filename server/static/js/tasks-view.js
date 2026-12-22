@@ -549,10 +549,6 @@ export function createTasksView() {
       const queuePosition = task.status === 'queued' ? queuePositionCounter++ : null;
       if (task.status === 'queued') {
         statusLabel = `Queued #${queuePosition}`;
-      } else if (task.status === 'downloading') {
-        statusLabel = 'Downloading';
-      } else if (task.status === 'processing') {
-        statusLabel = 'Processing';
       }
 
       // Thumbnail / icon
