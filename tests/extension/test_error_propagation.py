@@ -2,7 +2,6 @@ import json
 from pathlib import Path
 
 import pytest
-from playwright.sync_api import sync_playwright
 
 EXTENSION_DIR = Path(__file__).resolve().parent.parent.parent / "extension"
 UTILS_JS = (EXTENSION_DIR / "utils.js").read_text(encoding="utf-8")
@@ -93,14 +92,6 @@ def load_background(page, session_seed=None):
     page.evaluate(MOCK_CHROME_JS, session_seed or {})
     page.evaluate(UTILS_JS)
     page.evaluate(BACKGROUND_JS)
-
-
-@pytest.fixture(scope="module")
-def browser():
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        yield browser
-        browser.close()
 
 
 @pytest.fixture(scope="module")

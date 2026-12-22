@@ -31,6 +31,7 @@ from server.diskspace import (
 from server.engine import execute_download
 from server.task import DownloadTask
 from server.utils import staging_dir
+from tests.queue_events import QUEUE_EVENTS_JS
 from tests.ydl_fakes import ReplaysExtraction
 
 MIB = 1024 * 1024
@@ -458,16 +459,6 @@ def test_disk_full_os_error_gets_readable_message(sized_ydl, monkeypatch, tmp_pa
     assert (task.error_message or "").startswith(f"Disk full: no space left in {tmp_path}")
 
 
-@pytest.fixture(scope="module")
-def browser():
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        yield browser
-        browser.close()
-
-
 @pytest.mark.parametrize(
     ("disk", "value", "note", "low"),
     [
@@ -493,14 +484,7 @@ def test_dashboard_shows_free_space(browser, disk, value, note, low):
     root = Path(__file__).resolve().parents[2] / "server"
     base = "http://localhost:17921"
     page = browser.new_page()
-    page.add_init_script("""
-        window.EventSource = class {
-            addEventListener(name, callback) {
-                if (name === 'queue') fetch('/api/queue').then(r => r.json()).then(data => callback({ data: JSON.stringify(data) }));
-            }
-            close() {}
-        };
-    """)
+    page.add_init_script(QUEUE_EVENTS_JS)
     page.route("**/*", lambda route: route.abort())
     page.route(f"{base}/", lambda route: route.fulfill(
         content_type="text/html", body=(root / "templates" / "index.html").read_text(encoding="utf-8")))

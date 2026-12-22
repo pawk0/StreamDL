@@ -7,6 +7,7 @@ from weakref import WeakKeyDictionary
 
 import pytest
 from fastapi.testclient import TestClient
+from playwright.sync_api import sync_playwright
 
 from server import log_privacy
 from server.app import create_app
@@ -82,6 +83,22 @@ def isolated_env(tmp_path, monkeypatch, request):
 
     manager.stop()
     video_dl_logger.setLevel(video_dl_level)
+
+
+# Per module, not per session: while Playwright's sync API runs, other tests on the same
+# worker cannot use asyncio.run().
+@pytest.fixture(scope="module")
+def playwright():
+    with sync_playwright() as p:
+        yield p
+
+
+@pytest.fixture(scope="module")
+def browser(playwright):
+    """A headless Chromium shared by one module's tests; each test opens and closes its own page."""
+    browser = playwright.chromium.launch(headless=True)
+    yield browser
+    browser.close()
 
 
 @pytest.fixture

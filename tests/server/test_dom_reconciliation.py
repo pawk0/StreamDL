@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 from jinja2 import Environment, FileSystemLoader
-from playwright.sync_api import sync_playwright
 
 from server.app import FORM_LIMITS
 from server.config import DEFAULT_SETTINGS
+from tests.queue_events import QUEUE_EVENTS_JS
 
 INDEX_HTML_PATH = Path(__file__).resolve().parent.parent.parent / "server" / "templates" / "index.html"
 APP_JS_PATH = Path(__file__).resolve().parent.parent.parent / "server" / "static" / "js" / "app.js"
@@ -19,28 +19,11 @@ def saved_settings(**overrides):
     return {**copy.deepcopy(DEFAULT_SETTINGS), "providers": [], "download_dir": "d", **overrides}
 
 
-@pytest.fixture(scope="module")
-def browser_context():
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        yield browser
-        browser.close()
-
-
-def test_dom_reconciliation_preserves_card_elements(browser_context):
+def test_dom_reconciliation_preserves_card_elements(browser):
     """Verify that renderTasks updates cards in place rather than destroying and recreating DOM nodes."""
-    page = browser_context.new_page()
+    page = browser.new_page()
     page.route("https://**/*", lambda route: route.abort())
-    page.add_init_script("""
-        window.__eventSources = [];
-        window.EventSource = class {
-            constructor(url) { this.url = url; this.closed = false; window.__eventSources.push(this); }
-            addEventListener(name, callback) {
-                if (name === 'queue') fetch('/api/queue').then(r => r.json()).then(data => callback({ data: JSON.stringify({ providers: [], ...data }) }));
-            }
-            close() { this.closed = true; }
-        };
-    """)
+    page.add_init_script(QUEUE_EVENTS_JS)
 
     html_content = INDEX_HTML_PATH.read_text(encoding="utf-8")
 
@@ -140,20 +123,11 @@ def test_dom_reconciliation_preserves_card_elements(browser_context):
     page.close()
 
 
-def test_dom_reconciliation_task_lifecycle_and_delegation(browser_context):
+def test_dom_reconciliation_task_lifecycle_and_delegation(browser):
     """Verify adding, completing, clearing tasks and delegated button actions."""
-    page = browser_context.new_page()
+    page = browser.new_page()
     page.route("https://**/*", lambda route: route.abort())
-    page.add_init_script("""
-        window.__eventSources = [];
-        window.EventSource = class {
-            constructor(url) { this.url = url; this.closed = false; window.__eventSources.push(this); }
-            addEventListener(name, callback) {
-                if (name === 'queue') fetch('/api/queue').then(r => r.json()).then(data => callback({ data: JSON.stringify({ providers: [], ...data }) }));
-            }
-            close() { this.closed = true; }
-        };
-    """)
+    page.add_init_script(QUEUE_EVENTS_JS)
 
     html_content = INDEX_HTML_PATH.read_text(encoding="utf-8")
 
@@ -247,19 +221,10 @@ def test_dom_reconciliation_task_lifecycle_and_delegation(browser_context):
 
 
 @pytest.mark.parametrize('selector', ['.task-title', '.task-url', '.task-metrics', '.task-error-text'])
-def test_selection_survives_queue_refresh(browser_context, selector):
-    page = browser_context.new_page()
+def test_selection_survives_queue_refresh(browser, selector):
+    page = browser.new_page()
     page.route("https://**/*", lambda route: route.abort())
-    page.add_init_script("""
-        window.__eventSources = [];
-        window.EventSource = class {
-            constructor(url) { this.url = url; this.closed = false; window.__eventSources.push(this); }
-            addEventListener(name, callback) {
-                if (name === 'queue') fetch('/api/queue').then(r => r.json()).then(data => callback({ data: JSON.stringify({ providers: [], ...data }) }));
-            }
-            close() { this.closed = true; }
-        };
-    """)
+    page.add_init_script(QUEUE_EVENTS_JS)
     task = {
         'id': 'selected-task',
         'title': 'A title to copy',
@@ -319,21 +284,12 @@ def test_selection_survives_queue_refresh(browser_context, selector):
 
 
 @pytest.mark.parametrize("status", ["completed", "failed", "cancelled"])
-def test_clear_individual_task(browser_context, status):
+def test_clear_individual_task(browser, status):
     from playwright.sync_api import expect
 
-    page = browser_context.new_page()
+    page = browser.new_page()
     page.route("https://**/*", lambda route: route.abort())
-    page.add_init_script("""
-        window.__eventSources = [];
-        window.EventSource = class {
-            constructor(url) { this.url = url; this.closed = false; window.__eventSources.push(this); }
-            addEventListener(name, callback) {
-                if (name === 'queue') fetch('/api/queue').then(r => r.json()).then(data => callback({ data: JSON.stringify({ providers: [], ...data }) }));
-            }
-            close() { this.closed = true; }
-        };
-    """)
+    page.add_init_script(QUEUE_EVENTS_JS)
     tasks = [
         {"id": "target", "title": "Finished", "status": status, "progress": 100},
         {"id": "other", "title": "Running", "status": "downloading", "progress": 25},
@@ -363,21 +319,12 @@ def test_clear_individual_task(browser_context, status):
         page.close()
 
 
-def test_pause_resume_dashboard_controls(browser_context):
+def test_pause_resume_dashboard_controls(browser):
     from playwright.sync_api import expect
 
-    page = browser_context.new_page()
+    page = browser.new_page()
     page.route("https://**/*", lambda route: route.abort())
-    page.add_init_script("""
-        window.__eventSources = [];
-        window.EventSource = class {
-            constructor(url) { this.url = url; this.closed = false; window.__eventSources.push(this); }
-            addEventListener(name, callback) {
-                if (name === 'queue') fetch('/api/queue').then(r => r.json()).then(data => callback({ data: JSON.stringify({ providers: [], ...data }) }));
-            }
-            close() { this.closed = true; }
-        };
-    """)
+    page.add_init_script(QUEUE_EVENTS_JS)
     task = {
         "id": "pause-test", "title": "Pause Test", "url": "https://example.com/video.mp4",
         "quality": "best", "format": "mp4", "status": "downloading", "progress": 25,
@@ -420,21 +367,12 @@ def test_pause_resume_dashboard_controls(browser_context):
 
 
 @pytest.mark.parametrize("interaction", ["pointer", "keyboard", "pending-request"])
-def test_pause_control_survives_progress_refresh(browser_context, interaction):
+def test_pause_control_survives_progress_refresh(browser, interaction):
     from playwright.sync_api import expect
 
-    page = browser_context.new_page()
+    page = browser.new_page()
     page.route("https://**/*", lambda route: route.abort())
-    page.add_init_script("""
-        window.__eventSources = [];
-        window.EventSource = class {
-            constructor(url) { this.url = url; this.closed = false; window.__eventSources.push(this); }
-            addEventListener(name, callback) {
-                if (name === 'queue') fetch('/api/queue').then(r => r.json()).then(data => callback({ data: JSON.stringify({ providers: [], ...data }) }));
-            }
-            close() { this.closed = true; }
-        };
-    """)
+    page.add_init_script(QUEUE_EVENTS_JS)
     task = {
         "id": "stable-button", "title": "Running download", "url": "https://example.com/video.mp4",
         "status": "downloading", "progress": 10, "downloaded_str": "10MB", "total_str": "100MB",
@@ -487,22 +425,13 @@ def test_pause_control_survives_progress_refresh(browser_context, interaction):
         page.close()
 
 
-def test_dashboard_settings_mapping_and_download_workflow(browser_context):
+def test_dashboard_settings_mapping_and_download_workflow(browser):
     """Exercise the module boundaries with the real module loader and mocked API."""
     from playwright.sync_api import expect
 
-    page = browser_context.new_page()
+    page = browser.new_page()
     page.route("https://**/*", lambda route: route.abort())
-    page.add_init_script("""
-        window.__eventSources = [];
-        window.EventSource = class {
-            constructor(url) { this.url = url; this.closed = false; window.__eventSources.push(this); }
-            addEventListener(name, callback) {
-                if (name === 'queue') fetch('/api/queue').then(r => r.json()).then(data => callback({ data: JSON.stringify({ providers: [], ...data }) }));
-            }
-            close() { this.closed = true; }
-        };
-    """)
+    page.add_init_script(QUEUE_EVENTS_JS)
     settings = saved_settings(download_dir="test-downloads")
     downloads = []
     task = {
@@ -568,10 +497,10 @@ def test_dashboard_settings_mapping_and_download_workflow(browser_context):
         page.close()
 
 
-def test_dashboard_download_form_uses_saved_default_quality_and_format(browser_context):
+def test_dashboard_download_form_uses_saved_default_quality_and_format(browser):
     from playwright.sync_api import expect
 
-    page = browser_context.new_page()
+    page = browser.new_page()
     page.add_init_script("""
         window.EventSource = class { constructor() {} addEventListener() {} close() {} };
         window.setInterval = () => 0;
@@ -624,8 +553,8 @@ def test_dashboard_download_form_uses_saved_default_quality_and_format(browser_c
         page.close()
 
 
-def test_sse_status_reconnect_lifecycle_and_stale_refresh(browser_context):
-    page = browser_context.new_page()
+def test_sse_status_reconnect_lifecycle_and_stale_refresh(browser):
+    page = browser.new_page()
     page.route('**/*', lambda route: route.abort())
     page.route(f'{BASE_TEST_URL}/', lambda route: route.fulfill(content_type='text/html', body=INDEX_HTML_PATH.read_text(encoding='utf-8')))
     page.route(f'{BASE_TEST_URL}/static/js/*.js', lambda route: route.fulfill(content_type='application/javascript', body=(APP_JS_PATH.parent / route.request.url.rsplit('/', 1)[-1]).read_text(encoding='utf-8')))
@@ -670,10 +599,10 @@ def test_sse_status_reconnect_lifecycle_and_stale_refresh(browser_context):
         page.close()
 
 
-def test_sse_status_pill_states_and_retry_after_http_error(browser_context):
+def test_sse_status_pill_states_and_retry_after_http_error(browser):
     from playwright.sync_api import expect
 
-    page = browser_context.new_page()
+    page = browser.new_page()
     page.clock.install()
     page.route('**/*', lambda route: route.abort())
     page.route(f'{BASE_TEST_URL}/', lambda route: route.fulfill(content_type='text/html', body=INDEX_HTML_PATH.read_text(encoding='utf-8')))
@@ -723,8 +652,8 @@ def test_sse_status_pill_states_and_retry_after_http_error(browser_context):
     ({"detail": "Request error"}, "Request error"),
     ({"detail": [{"loc": ["body", "providers", 0, "name"], "msg": "Required", "input": "secret", "ctx": {"secret": "hidden"}}]}, "providers.0.name: Required"),
 ])
-def test_dashboard_validation_errors_exclude_inputs(browser_context, body, expected):
-    page = browser_context.new_page()
+def test_dashboard_validation_errors_exclude_inputs(browser, body, expected):
+    page = browser.new_page()
     page.route('**/*', lambda route: route.abort())
     page.route(f'{BASE_TEST_URL}/', lambda route: route.fulfill(content_type='text/html', body='<html></html>'))
     page.route(f'{BASE_TEST_URL}/static/js/ui.js', lambda route: route.fulfill(content_type='application/javascript', body=(APP_JS_PATH.parent / 'ui.js').read_text(encoding='utf-8')))
@@ -740,21 +669,12 @@ def test_dashboard_validation_errors_exclude_inputs(browser_context, body, expec
         page.close()
 
 
-def test_retry_failed_task_dashboard_control(browser_context):
+def test_retry_failed_task_dashboard_control(browser):
     from playwright.sync_api import expect
 
-    page = browser_context.new_page()
+    page = browser.new_page()
     page.route("https://**/*", lambda route: route.abort())
-    page.add_init_script("""
-        window.__eventSources = [];
-        window.EventSource = class {
-            constructor(url) { this.url = url; this.closed = false; window.__eventSources.push(this); }
-            addEventListener(name, callback) {
-                if (name === 'queue') fetch('/api/queue').then(r => r.json()).then(data => callback({ data: JSON.stringify({ providers: [], ...data }) }));
-            }
-            close() { this.closed = true; }
-        };
-    """)
+    page.add_init_script(QUEUE_EVENTS_JS)
     tasks: list[dict[str, object]] = [
         {"id": "broken", "title": "Broken", "status": "failed", "progress": 40, "error_message": "connection reset"},
         {"id": "done", "title": "Done", "status": "completed", "progress": 100},
@@ -788,19 +708,11 @@ def test_retry_failed_task_dashboard_control(browser_context):
         page.close()
 
 
-def test_failed_tab_shows_only_failed_tasks(browser_context):
+def test_failed_tab_shows_only_failed_tasks(browser):
     from playwright.sync_api import expect
 
-    page = browser_context.new_page()
-    page.add_init_script("""
-        window.EventSource = class {
-            constructor(url) { this.url = url; }
-            addEventListener(name, callback) {
-                if (name === 'queue') fetch('/api/queue').then(r => r.json()).then(data => callback({ data: JSON.stringify({ providers: [], ...data }) }));
-            }
-            close() {}
-        };
-    """)
+    page = browser.new_page()
+    page.add_init_script(QUEUE_EVENTS_JS)
     base = {"url": "https://example.com/v.mp4", "quality": "best", "format": "mp4", "progress": 0}
     tasks = [
         {**base, "id": "done", "title": "Done", "status": "completed", "progress": 100},
@@ -838,7 +750,7 @@ def test_failed_tab_shows_only_failed_tasks(browser_context):
         page.close()
 
 
-def test_filter_tabs_switch_without_the_server(browser_context):
+def test_filter_tabs_switch_without_the_server(browser):
     """A tab click re-renders from the last snapshot, marks the pressed tab, and names the
     filter in the empty state; Clear Finished is enabled only while it has work to do."""
     from playwright.sync_api import expect
@@ -848,7 +760,7 @@ def test_filter_tabs_switch_without_the_server(browser_context):
         {**base, "id": "busy", "title": "Busy", "status": "downloading"},
         {**base, "id": "done", "title": "Done", "status": "completed", "progress": 100},
     ]
-    page = open_rendered_dashboard(browser_context, tasks)
+    page = open_rendered_dashboard(browser, tasks)
     try:
         page.goto(f"{BASE_TEST_URL}/")
         expect(page.locator(".task-item")).to_have_count(2)
@@ -880,7 +792,7 @@ def test_filter_tabs_switch_without_the_server(browser_context):
     finally:
         page.close()
 
-    page = open_rendered_dashboard(browser_context, [tasks[0]])
+    page = open_rendered_dashboard(browser, [tasks[0]])
     try:
         page.goto(f"{BASE_TEST_URL}/")
         expect(page.locator(".task-item")).to_have_count(1)
@@ -889,19 +801,11 @@ def test_filter_tabs_switch_without_the_server(browser_context):
         page.close()
 
 
-def open_rendered_dashboard(browser_context, tasks, settings=None):
+def open_rendered_dashboard(browser, tasks, settings=None):
     """Serves the template rendered as the server does, with mock queue and settings APIs."""
-    page = browser_context.new_page()
-    page.add_init_script("""
-        window.EventSource = class {
-            constructor(url) { this.url = url; }
-            addEventListener(name, callback) {
-                if (name === 'queue') fetch('/api/queue').then(r => r.json()).then(data => callback({ data: JSON.stringify({ providers: [], ...data }) }));
-            }
-            close() {}
-        };
-        window.setInterval = () => 0;
-    """)
+    page = browser.new_page()
+    page.add_init_script(QUEUE_EVENTS_JS)
+    page.add_init_script("window.setInterval = () => 0;")
     settings = settings if settings is not None else saved_settings()
 
     def settings_response(route):
@@ -926,7 +830,7 @@ CSS_PATH = APP_JS_PATH.parent.parent / "css" / "style.css"
 
 
 @pytest.mark.parametrize("width", [360, 390])
-def test_phone_width_has_no_sideways_scroll_or_split_readings(browser_context, width):
+def test_phone_width_has_no_sideways_scroll_or_split_readings(browser, width):
     tasks = [
         {"id": "dl", "title": "Downloading", "url": "https://example.com/a.m3u8", "status": "downloading",
          "quality": "1080p", "format": "mp4", "progress": 42, "downloaded_str": "168 MB", "total_str": "400 MB",
@@ -937,7 +841,7 @@ def test_phone_width_has_no_sideways_scroll_or_split_readings(browser_context, w
         {"id": "done", "title": "Done", "url": "https://example.com/c.mp4", "status": "completed",
          "quality": "best", "format": "mp4", "progress": 100, "filename": "c.mp4", "file_size_str": "1.2 GB"},
     ]
-    page = open_rendered_dashboard(browser_context, tasks)
+    page = open_rendered_dashboard(browser, tasks)
     page.route(f"{BASE_TEST_URL}/static/css/*.css", lambda route: route.fulfill(
         content_type="text/css", body=CSS_PATH.read_text(encoding="utf-8")))
     page.set_viewport_size({"width": width, "height": 800})
@@ -971,12 +875,12 @@ def test_phone_width_has_no_sideways_scroll_or_split_readings(browser_context, w
     ],
     ids=["settings", "map-provider"],
 )
-def test_open_dialog_keeps_the_dashboard_from_scrolling(browser_context, open_button, dialog, close_button):
+def test_open_dialog_keeps_the_dashboard_from_scrolling(browser, open_button, dialog, close_button):
     from playwright.sync_api import expect
 
     tasks = [{"id": f"t{i}", "title": f"T{i}", "url": "https://example.com/v.mp4", "status": "queued",
               "provider_id": "example.com", "provider": "example.com"} for i in range(20)]
-    page = open_rendered_dashboard(browser_context, tasks)
+    page = open_rendered_dashboard(browser, tasks)
     page.route(f"{BASE_TEST_URL}/static/css/*.css", lambda route: route.fulfill(
         content_type="text/css", body=CSS_PATH.read_text(encoding="utf-8")))
     page.set_viewport_size({"width": 1000, "height": 500})
@@ -1016,12 +920,12 @@ def test_open_dialog_keeps_the_dashboard_from_scrolling(browser_context, open_bu
     ],
     ids=["cancel", "open-file", "retry"],
 )
-def test_task_action_encodes_id_and_shows_server_failure(browser_context, button, status, action):
+def test_task_action_encodes_id_and_shows_server_failure(browser, button, status, action):
     from playwright.sync_api import expect
 
     task = {"id": "odd/id?x", "title": "Odd", "url": "https://example.com/v.mp4", "status": status,
             "quality": "best", "format": "mp4", "progress": 0, "filepath": "v.mp4", "error_message": "boom"}
-    page = open_rendered_dashboard(browser_context, [task])
+    page = open_rendered_dashboard(browser, [task])
     requests = []
 
     def refuse(route):
@@ -1039,13 +943,13 @@ def test_task_action_encodes_id_and_shows_server_failure(browser_context, button
 
 
 @pytest.mark.parametrize(("entered", "saved"), [(str(FORM_LIMITS["concurrent"]["max"] + 5), FORM_LIMITS["concurrent"]["max"]), ("0", 1), ("4", 4), ("", None)])
-def test_new_provider_limit_clamped_to_rendered_bounds(browser_context, entered, saved):
+def test_new_provider_limit_clamped_to_rendered_bounds(browser, entered, saved):
     from playwright.sync_api import expect
 
     task = {"id": "t", "title": "T", "url": "https://example.com/v.mp4", "status": "queued",
             "provider_id": "example.com", "provider": "example.com"}
     settings = saved_settings()
-    page = open_rendered_dashboard(browser_context, [task], settings)
+    page = open_rendered_dashboard(browser, [task], settings)
     try:
         page.goto(f"{BASE_TEST_URL}/")
         page.locator(".btn-map-provider").click()
@@ -1060,11 +964,11 @@ def test_new_provider_limit_clamped_to_rendered_bounds(browser_context, entered,
         page.close()
 
 
-def test_settings_form_saves_provider_id_and_clamped_values(browser_context):
+def test_settings_form_saves_provider_id_and_clamped_values(browser):
     from playwright.sync_api import expect
 
     settings = saved_settings(providers=[{"id": "mysite", "name": "My Site!", "patterns": ["*example.com*"]}])
-    page = open_rendered_dashboard(browser_context, [], settings)
+    page = open_rendered_dashboard(browser, [], settings)
     try:
         page.goto(f"{BASE_TEST_URL}/")
         page.locator("#btn-open-settings").click()
@@ -1088,14 +992,14 @@ def test_settings_form_saves_provider_id_and_clamped_values(browser_context):
         page.close()
 
 
-def test_provider_dialog_saves_only_the_provider_list(browser_context):
+def test_provider_dialog_saves_only_the_provider_list(browser):
     """Saving every setting would overwrite changes another tab made after the dialog's read."""
     from playwright.sync_api import expect
 
     task = {"id": "t", "title": "T", "url": "https://example.com/v.mp4", "status": "queued",
             "provider_id": "example.com", "provider": "example.com"}
     settings = saved_settings(providers=[{"id": "site", "name": "Site", "patterns": ["*site.com*"], "max_concurrent": 2}])
-    page = open_rendered_dashboard(browser_context, [task], settings)
+    page = open_rendered_dashboard(browser, [task], settings)
     posted = []
     page.on("request", lambda request: posted.append(request.post_data_json)
             if request.method == "POST" and request.url.endswith("/api/settings") else None)
@@ -1128,10 +1032,10 @@ def test_provider_dialog_saves_only_the_provider_list(browser_context):
     ],
     ids=["load-error", "load-not-json", "save-error", "save-invalid"],
 )
-def test_settings_dialog_reports_api_failures(browser_context, method, status, body, toast):
+def test_settings_dialog_reports_api_failures(browser, method, status, body, toast):
     from playwright.sync_api import expect
 
-    page = open_rendered_dashboard(browser_context, [])
+    page = open_rendered_dashboard(browser, [])
     settings = saved_settings()
 
     def settings_response(route):
@@ -1160,7 +1064,7 @@ def test_settings_dialog_reports_api_failures(browser_context, method, status, b
         page.close()
 
 
-def test_queue_move_buttons_reorder_queued_tasks(browser_context):
+def test_queue_move_buttons_reorder_queued_tasks(browser):
     from playwright.sync_api import expect
 
     def task(task_id, status):
@@ -1169,7 +1073,7 @@ def test_queue_move_buttons_reorder_queued_tasks(browser_context):
 
     tasks = [task("running", "downloading"), task("q1", "queued"), task("q2", "queued"),
              task("q3", "queued"), task("done", "completed")]
-    page = open_rendered_dashboard(browser_context, tasks)
+    page = open_rendered_dashboard(browser, tasks)
     requests = []
 
     def move(route):
@@ -1207,12 +1111,12 @@ def test_queue_move_buttons_reorder_queued_tasks(browser_context):
         page.close()
 
 
-def test_single_queued_task_has_no_move_buttons(browser_context):
+def test_single_queued_task_has_no_move_buttons(browser):
     from playwright.sync_api import expect
 
     task = {"id": "only", "title": "Only", "url": "https://example.com/only.mp4", "status": "queued",
             "quality": "best", "format": "mp4", "progress": 0}
-    page = open_rendered_dashboard(browser_context, [task])
+    page = open_rendered_dashboard(browser, [task])
     try:
         page.goto(f"{BASE_TEST_URL}/")
         expect(page.locator('.task-item[data-id="only"] .btn-start')).to_be_visible()
@@ -1222,11 +1126,11 @@ def test_single_queued_task_has_no_move_buttons(browser_context):
 
 
 
-def open_queue_with_moves(browser_context, ids):
+def open_queue_with_moves(browser, ids):
     """A dashboard of queued tasks whose mocked /api/move reorders them; returns (page, tasks, requests)."""
     tasks = [{"id": task_id, "title": task_id, "url": f"https://example.com/{task_id}.mp4", "status": "queued",
               "quality": "best", "format": "mp4", "progress": 0} for task_id in ids]
-    page = open_rendered_dashboard(browser_context, tasks)
+    page = open_rendered_dashboard(browser, tasks)
     requests = []
 
     def move(route):
@@ -1245,11 +1149,11 @@ def card_order(page):
     return page.locator(".task-item").evaluate_all("cs => cs.map(c => c.dataset.id)")
 
 
-def test_keyboard_move_keeps_focus_on_the_moved_task(browser_context):
+def test_keyboard_move_keeps_focus_on_the_moved_task(browser):
     """Disabling the pressed button and re-rendering the card must not drop focus to the page."""
     from playwright.sync_api import expect
 
-    page, _tasks, requests = open_queue_with_moves(browser_context, ["q1", "q2", "q3"])
+    page, _tasks, requests = open_queue_with_moves(browser, ["q1", "q2", "q3"])
     try:
         page.goto(f"{BASE_TEST_URL}/")
         up = page.locator('.task-item[data-id="q3"] .btn-move[data-to="up"]')
@@ -1271,11 +1175,11 @@ def test_keyboard_move_keeps_focus_on_the_moved_task(browser_context):
         page.close()
 
 
-def test_repeated_click_on_the_same_spot_moves_the_same_task(browser_context):
+def test_repeated_click_on_the_same_spot_moves_the_same_task(browser):
     """Once the card moves, a neighbour's controls slide under the pointer; a quick second click is still this task's."""
     from playwright.sync_api import expect
 
-    page, _tasks, requests = open_queue_with_moves(browser_context, ["q1", "q2", "q3", "q4"])
+    page, _tasks, requests = open_queue_with_moves(browser, ["q1", "q2", "q3", "q4"])
     try:
         # The real layout, in a window tall enough that the page cannot scroll to keep the
         # moved card under the pointer: the case the same-spot rule is for.
@@ -1309,7 +1213,7 @@ STUB_CLIPBOARD_JS = """
 """
 
 
-def test_task_page_link_and_copy_buttons(browser_context):
+def test_task_page_link_and_copy_buttons(browser):
     from playwright.sync_api import expect
 
     stream = "https://cdn.example.com/hls/master.m3u8?token=a&b=1"
@@ -1320,7 +1224,7 @@ def test_task_page_link_and_copy_buttons(browser_context):
         {**base, "id": "no-page", "url": "https://example.com/v.mp4"},
         {**base, "id": "bad-page", "url": "https://example.com/w.mp4", "page_url": "javascript:alert(1)"},
     ]
-    page = open_rendered_dashboard(browser_context, tasks)
+    page = open_rendered_dashboard(browser, tasks)
     page.add_init_script(STUB_CLIPBOARD_JS)
     try:
         page.goto(f"{BASE_TEST_URL}/")
@@ -1353,7 +1257,7 @@ def test_task_page_link_and_copy_buttons(browser_context):
         page.close()
 
 
-def test_paused_and_cancelled_cards_say_where_they_stopped(browser_context):
+def test_paused_and_cancelled_cards_say_where_they_stopped(browser):
     """A paused card mentions a partial file only when one exists; a cancelled bar leaves the running colours."""
     from playwright.sync_api import expect
 
@@ -1363,7 +1267,7 @@ def test_paused_and_cancelled_cards_say_where_they_stopped(browser_context):
         {**base, "id": "partial", "title": "Partial", "status": "paused", "progress": 40, "downloaded_bytes": 4096},
         {**base, "id": "stopped", "title": "Stopped", "status": "cancelled", "progress": 30},
     ]
-    page = open_rendered_dashboard(browser_context, tasks)
+    page = open_rendered_dashboard(browser, tasks)
     try:
         page.goto(f"{BASE_TEST_URL}/")
         expect(page.locator('[data-id="never"] .task-metrics')).to_have_text("Paused - not started yet")
@@ -1391,11 +1295,11 @@ PROGRESS_BASE = {"url": "https://example.com/v.mp4", "quality": "best", "format"
         ({"status": "completed", "progress": 99}, "progress-bar-fill completed", "100", False),
     ],
 )
-def test_progress_bar_states(browser_context, task, fill_class, valuenow, shows_percent):
+def test_progress_bar_states(browser, task, fill_class, valuenow, shows_percent):
     """The bar's colour follows the status, and assistive tech reads it as a progressbar."""
     from playwright.sync_api import expect
 
-    page = open_rendered_dashboard(browser_context, [{**PROGRESS_BASE, "id": "t", "title": "T", **task}])
+    page = open_rendered_dashboard(browser, [{**PROGRESS_BASE, "id": "t", "title": "T", **task}])
     try:
         page.goto(f"{BASE_TEST_URL}/")
         bar = page.get_by_role("progressbar", name="Download progress")
@@ -1418,13 +1322,13 @@ def test_progress_bar_states(browser_context, task, fill_class, valuenow, shows_
         ([("a", "processing")], 3, "Waiting in queue for next available slot..."),
     ],
 )
-def test_queued_card_says_why_it_waits(browser_context, running, max_concurrent, expected):
+def test_queued_card_says_why_it_waits(browser, running, max_concurrent, expected):
     from playwright.sync_api import expect
 
     base = {**PROGRESS_BASE, "provider": "ExampleTube", "provider_id": "exampletube", "provider_limit": 1, "progress": 0}
     tasks = [{**base, "id": task_id, "title": task_id, "status": status} for task_id, status in running]
     tasks.append({**base, "id": "waiting", "title": "Waiting", "status": "queued"})
-    page = open_rendered_dashboard(browser_context, tasks)
+    page = open_rendered_dashboard(browser, tasks)
     page.route(f"{BASE_TEST_URL}/api/queue", lambda route: route.fulfill(
         json={"tasks": tasks, "providers": [], "max_concurrent": max_concurrent}))
     try:
@@ -1439,13 +1343,13 @@ def test_queued_card_says_why_it_waits(browser_context, running, max_concurrent,
     [(True, "Retrying in 00:05", "ETA"), (False, "ETA: 00:05", "Retrying")],
     ids=["rate-limited", "downloading"],
 )
-def test_rate_limited_card_counts_down_to_the_retry(browser_context, rate_limited, shown, hidden):
+def test_rate_limited_card_counts_down_to_the_retry(browser, rate_limited, shown, hidden):
     from playwright.sync_api import expect
 
     task = {"id": "held", "title": "Held", "url": "https://example.com/a.m3u8", "status": "downloading",
             "quality": "best", "format": "mp4", "progress": 30, "downloaded_str": "3 MB", "total_str": "10 MB",
             "speed": "Rate limited" if rate_limited else "1 MB/s", "eta": "00:05", "rate_limited": rate_limited}
-    page = open_rendered_dashboard(browser_context, [task])
+    page = open_rendered_dashboard(browser, [task])
     try:
         page.goto(f"{BASE_TEST_URL}/")
         metrics = page.locator('[data-id="held"] .task-metrics')

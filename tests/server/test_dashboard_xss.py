@@ -1,35 +1,17 @@
 import json
 from pathlib import Path
 
-import pytest
-from playwright.sync_api import sync_playwright
+from tests.queue_events import QUEUE_EVENTS_JS
 
 INDEX_HTML_PATH = Path(__file__).resolve().parent.parent.parent / "server" / "templates" / "index.html"
 APP_JS_PATH = Path(__file__).resolve().parent.parent.parent / "server" / "static" / "js" / "app.js"
 BASE_TEST_URL = "http://localhost:17921"
 
 
-@pytest.fixture(scope="module")
-def browser_context():
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        yield browser
-        browser.close()
-
-
-def test_dashboard_xss_sanitization(browser_context):
-    page = browser_context.new_page()
+def test_dashboard_xss_sanitization(browser):
+    page = browser.new_page()
     page.route("https://**/*", lambda route: route.abort())
-    page.add_init_script("""
-        window.__eventSources = [];
-        window.EventSource = class {
-            constructor(url) { this.url = url; this.closed = false; window.__eventSources.push(this); }
-            addEventListener(name, callback) {
-                if (name === 'queue') fetch('/api/queue').then(r => r.json()).then(data => callback({ data: JSON.stringify({ providers: [], ...data }) }));
-            }
-            close() { this.closed = true; }
-        };
-    """)
+    page.add_init_script(QUEUE_EVENTS_JS)
 
     html_content = INDEX_HTML_PATH.read_text(encoding="utf-8")
 

@@ -18,6 +18,7 @@ from server.engine import SizeProbeDeferred, execute_download, probe_download_si
 from server.models import MAX_SIZE_HINT_BYTES
 from server.ratelimit import GROUP_HOLD_MARGIN_SECONDS, REQUEST_GATE_PARAM, HostThrottle, group_held
 from server.task import DownloadTask, remaining_bytes
+from tests.queue_events import QUEUE_EVENTS_JS
 from tests.waiting import run_dispatch_pass, wait_until
 
 GIB = 1024 ** 3
@@ -470,16 +471,6 @@ def test_manager_that_was_never_started_does_not_probe(manager, monkeypatch):
     assert (calls, task.size_checked) == ([], False)
 
 
-@pytest.fixture(scope="module")
-def browser():
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        yield browser
-        browser.close()
-
-
 def queued_task(task_id: str, **size: Any) -> dict[str, Any]:
     return {
         "id": task_id, "title": task_id, "url": f"https://example.com/{task_id}.mp4", "quality": "best",
@@ -527,14 +518,7 @@ def test_dashboard_shows_queued_sizes(browser, tasks, card_sizes):
     root = Path(__file__).resolve().parents[2] / "server"
     base = "http://localhost:17921"
     page = browser.new_page()
-    page.add_init_script("""
-        window.EventSource = class {
-            addEventListener(name, callback) {
-                if (name === 'queue') fetch('/api/queue').then(r => r.json()).then(data => callback({ data: JSON.stringify(data) }));
-            }
-            close() {}
-        };
-    """)
+    page.add_init_script(QUEUE_EVENTS_JS)
     page.route("**/*", lambda route: route.abort())
     page.route(f"{base}/", lambda route: route.fulfill(
         content_type="text/html", body=(root / "templates" / "index.html").read_text(encoding="utf-8")))
@@ -589,14 +573,7 @@ def test_dashboard_shows_remaining_download_size(browser, queue, note, short):
     root = Path(__file__).resolve().parents[2] / "server"
     base = "http://localhost:17921"
     page = browser.new_page()
-    page.add_init_script("""
-        window.EventSource = class {
-            addEventListener(name, callback) {
-                if (name === 'queue') fetch('/api/queue').then(r => r.json()).then(data => callback({ data: JSON.stringify(data) }));
-            }
-            close() {}
-        };
-    """)
+    page.add_init_script(QUEUE_EVENTS_JS)
     page.route("**/*", lambda route: route.abort())
     page.route(f"{base}/", lambda route: route.fulfill(
         content_type="text/html", body=(root / "templates" / "index.html").read_text(encoding="utf-8")))
