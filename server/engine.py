@@ -650,27 +650,23 @@ def _settle_output(task: DownloadTask, info: Mapping[str, Any], staging: str) ->
             )
 
 
-def _count_videos(info: Mapping[str, Any]) -> int:
-    """Videos in an extraction result, including those in nested playlists."""
-    if info.get("_type", "video") not in {"playlist", "multi_video"}:
-        return 1
-    return sum(_count_videos(entry) for entry in info.get("entries") or () if entry)
-
-
 def _require_single_video(info: Mapping[str, Any]) -> None:
-    """Refuse a playlist unless it holds exactly one video, as many extractors wrap a single one.
+    """Refuse a playlist unless it has exactly one entry, as many extractors wrap a single video.
 
     Every entry would get the task's one file name, so yt-dlp would take the later ones for
-    already downloaded and report success with only the first saved.
+    already downloaded and report success with only the first saved. A second entry counts even
+    when it is unavailable or empty: only two are looked up, so more videos may follow it.
     """
-    count = _count_videos(info)
-    if count > 1:
-        raise NotASingleVideoError(
-            "This link leads to several videos (a playlist, channel or page with more than one). "
-            "StreamDL downloads one video per task; add each video's own link instead."
-        )
-    if count == 0:
-        raise NotASingleVideoError("This link leads to an empty playlist: there is no video to download.")
+    while info.get("_type", "video") in {"playlist", "multi_video"}:
+        entries = list(info.get("entries") or ())
+        if len(entries) > 1:
+            raise NotASingleVideoError(
+                "This link leads to several videos (a playlist, channel or page with more than one). "
+                "StreamDL downloads one video per task; add each video's own link instead."
+            )
+        if not entries or not entries[0]:
+            raise NotASingleVideoError("This link leads to a playlist with no video that can be downloaded.")
+        info = entries[0]
 
 
 def _reject_text_output(task: DownloadTask) -> None:
