@@ -34,6 +34,10 @@ def _box(kind: bytes, body: bytes) -> bytes:
 
 
 SEGMENTS = [_ts(i + 1) for i in range(4)]
+INIT = _box(b"ftyp", b"iso5" + bytes(4)) + _box(b"moov", bytes(200))
+STYP = _box(b"styp", b"msdh" + bytes(4))
+FRAGMENTS = [STYP + _box(b"moof", bytes([i]) * 100) + _box(b"mdat", bytes([i]) * 4000) for i in range(1, 5)]
+AFTER_MOOF = len(STYP) + 108
 MP4 = _box(b"ftyp", b"isom" + bytes(4)) + _box(b"moov", bytes(500)) + _box(b"mdat", bytes(range(256)) * 400)
 
 Body = bytes | int
@@ -162,7 +166,14 @@ def _failure(task: DownloadTask, directory: Path) -> str:
         pytest.param(MP4[:-1], True, id="mp4-cut-in-box"),
         pytest.param(MP4 + b"\x00\x00", True, id="mp4-cut-in-header"),
         pytest.param(MP4[:16] + bytes(4) + b"mdat" + bytes(50), None, id="mp4-open-ended-box"),
-        pytest.param(MP4[:16] + b"\x00\x00\x00\x01mdat" + (24).to_bytes(8, "big") + bytes(8), False, id="mp4-large-box"),
+        pytest.param(INIT + b"\x00\x00\x00\x01mdat" + (24).to_bytes(8, "big") + bytes(8), False, id="mp4-large-box"),
+        pytest.param(MP4[:16] + _box(b"mdat", bytes(50)), True, id="mp4-media-without-header"),
+        pytest.param(INIT, None, id="mp4-header-only"),
+        pytest.param(FRAGMENTS[0], False, id="fragment"),
+        pytest.param(FRAGMENTS[0] + FRAGMENTS[1][len(STYP):], False, id="fragment-of-two-parts"),
+        pytest.param(FRAGMENTS[0][:AFTER_MOOF], True, id="fragment-cut-after-moof"),
+        pytest.param(FRAGMENTS[0] + FRAGMENTS[1][len(STYP):AFTER_MOOF], True, id="fragment-cut-after-second-moof"),
+        pytest.param(STYP, True, id="fragment-cut-after-styp"),
         pytest.param(SEGMENTS[0], False, id="ts"),
         pytest.param(SEGMENTS[0][:-5], True, id="ts-cut-in-packet"),
         pytest.param(b"GIF89a" + bytes(300), None, id="ts-first-byte-only"),
@@ -225,6 +236,27 @@ def test_segment_without_length_is_retried_when_cut_short(site, tmp_path, ranges
     else:
         # A cut on a packet boundary leaves nothing to notice it by.
         assert _output(task) == SEGMENTS[0] + SEGMENTS[1] + SEGMENTS[2][:cut_at] + SEGMENTS[3]
+
+
+@pytest.mark.usefixtures("no_fixup")
+@pytest.mark.parametrize("ranges", [True, False], ids=["ranges", "no-ranges"])
+@pytest.mark.parametrize("cuts", [1, 99], ids=["once", "always"])
+@pytest.mark.parametrize("cut_at", [AFTER_MOOF, len(STYP)], ids=["after-moof", "after-styp"])
+def test_mp4_segment_cut_between_boxes_is_not_accepted(site, tmp_path, ranges, cuts, cut_at):
+    url = site.hls(FRAGMENTS, header='#EXT-X-MAP:URI="init.mp4"\n')
+    site.routes["/init.mp4"] = INIT
+    # The initialization segment ends without media, as it should, and is accepted.
+    site.unsized["/init.mp4"] = lambda hit: None
+    site.unsized["/1.ts"] = lambda hit: cut_at if hit <= cuts else None
+    if not ranges:
+        site.no_ranges |= {"/init.mp4", "/1.ts"}
+
+    task = _download(url, tmp_path)
+
+    if cuts == 1:
+        assert _output(task) == INIT + b"".join(FRAGMENTS)
+    else:
+        assert "closed early" in _failure(task, tmp_path)
 
 
 @pytest.mark.usefixtures("no_fixup")

@@ -22,7 +22,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import partial, wraps
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, BinaryIO, cast
 
 import yt_dlp
 from yt_dlp.downloader.fragment import FragmentFD, HttpQuietDownloader
@@ -113,9 +113,10 @@ def apply_completeness_checks() -> None:
 
 
 def looks_cut_short(path: Path) -> bool | None:
-    """Whether a media file ends in the middle of its own structure; None if it has none known.
+    """Whether a media file ends before its own structure does; None if that does not tell.
 
-    Covers MP4 (each box states its size) and MPEG-TS (fixed-size packets).
+    Covers MP4 (boxes state their size, and headers announce media) and MPEG-TS (fixed-size
+    packets). A cut between two packets, or two complete MP4 fragments, cannot be seen.
     """
     size = path.stat().st_size
     with path.open("rb") as f:
@@ -124,22 +125,34 @@ def looks_cut_short(path: Path) -> bool | None:
             return size % _TS_PACKET_BYTES != 0
         if head[4:8] not in _MP4_FIRST_BOXES:
             return None
-        offset = 0
-        while offset < size:
-            f.seek(offset)
-            header = f.read(16)
-            if len(header) < 8:
-                return True
-            box = int.from_bytes(header[:4], "big")
-            if box == 1:
-                box = int.from_bytes(header[8:16], "big")
-            if box == 0:
-                # The last box runs to the end of the file, wherever that is.
-                return None
-            if box < 8:
-                return None
-            offset += box
-    return offset > size
+        return _mp4_looks_cut_short(f, size)
+
+
+def _mp4_looks_cut_short(f: BinaryIO, size: int) -> bool | None:
+    kinds: set[bytes] = set()
+    # A fragment's header (moof) whose media (mdat) has not come yet.
+    awaits_media = False
+    offset = 0
+    while offset < size:
+        f.seek(offset)
+        header = f.read(16)
+        if len(header) < 8:
+            return True
+        box, kind = int.from_bytes(header[:4], "big"), header[4:8]
+        if box == 1:
+            box = int.from_bytes(header[8:16], "big")
+        if box < 8:
+            # 0 is a last box that runs to the end of the file, wherever that is.
+            return None
+        kinds.add(kind)
+        if kind in (b"moof", b"mdat"):
+            awaits_media = kind == b"moof"
+        offset += box
+    if offset > size or awaits_media or not kinds & {b"moov", b"moof"}:
+        # Without either header nothing in the file can be played.
+        return True
+    # With no media it is an HLS initialization segment, or a video cut off after its header.
+    return False if b"mdat" in kinds else None
 
 
 def _patch_urlopen() -> None:
