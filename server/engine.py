@@ -196,6 +196,10 @@ def build_ydl_options(
         "nocheckcertificate": nocheckcertificate,
         "overwrites": False,
         "continuedl": True,
+        # A task saves one file. A link that names both a video and a playlist means the video;
+        # for a real playlist, two entries are enough for _require_single_video to refuse it.
+        "noplaylist": True,
+        "playlistend": 2,
         # Truncated responses resume from the .part file via a Range request.
         "retries": DOWNLOAD_RETRIES,
         "fragment_retries": DOWNLOAD_RETRIES,
@@ -277,6 +281,10 @@ class DownloadPausedError(Exception):
 
 class DownloadCancelledError(Exception):
     """Raised when a download task is cancelled by user."""
+
+
+class NotASingleVideoError(Exception):
+    """The link leads to several videos, or to none, but a task saves exactly one file."""
 
 
 # Applies a status the worker reports (see apply_worker_status); False means it was cancelled.
@@ -642,6 +650,29 @@ def _settle_output(task: DownloadTask, info: Mapping[str, Any], staging: str) ->
             )
 
 
+def _count_videos(info: Mapping[str, Any]) -> int:
+    """Videos in an extraction result, including those in nested playlists."""
+    if info.get("_type", "video") not in {"playlist", "multi_video"}:
+        return 1
+    return sum(_count_videos(entry) for entry in info.get("entries") or () if entry)
+
+
+def _require_single_video(info: Mapping[str, Any]) -> None:
+    """Refuse a playlist unless it holds exactly one video, as many extractors wrap a single one.
+
+    Every entry would get the task's one file name, so yt-dlp would take the later ones for
+    already downloaded and report success with only the first saved.
+    """
+    count = _count_videos(info)
+    if count > 1:
+        raise NotASingleVideoError(
+            "This link leads to several videos (a playlist, channel or page with more than one). "
+            "StreamDL downloads one video per task; add each video's own link instead."
+        )
+    if count == 0:
+        raise NotASingleVideoError("This link leads to an empty playlist: there is no video to download.")
+
+
 def _reject_text_output(task: DownloadTask) -> None:
     """Fail a run whose finished file is a server's text reply instead of media, and delete it.
 
@@ -791,7 +822,12 @@ class _DownloadJob:
         --load-info-json does: without its selection keys, so the formats are selected again
         from the stored list, against the output template _prepare pinned.
         """
-        if extracted is not None and extracted.get("_type", "video") == "video":
+        if extracted is None:
+            # The pre-extraction failed. Extract first here too, to refuse a playlist before saving anything.
+            extracted = ydl.extract_info(self.url, download=False)
+            if extracted:
+                _require_single_video(extracted)
+        if extracted and extracted.get("_type", "video") == "video":
             reusable = ydl.sanitize_info(dict(extracted), remove_private_keys=True)
             try:
                 return ydl.process_ie_result(reusable, download=True)
@@ -810,6 +846,7 @@ class _DownloadJob:
             info = ydl.extract_info(self.url, download=False)
             if info:
                 apply_info_metadata(task, info)
+                _require_single_video(info)
                 # Only yt-dlp's own estimate counts towards the disk-space check.
                 estimate = estimate_task_space(task, info)
                 if estimate is not None:
@@ -820,8 +857,8 @@ class _DownloadJob:
                 task.size_checked = True
                 self._claim_planned_name(ydl, info)
             return info or None
-        except (DownloadCancelledError, DownloadPausedError):
-            # A cancel or pause while a request waited for a host's cooldown.
+        except (DownloadCancelledError, DownloadPausedError, NotASingleVideoError):
+            # A cancel or pause while a request waited for a host's cooldown, or a playlist.
             raise
         except Exception as extract_err:  # noqa: BLE001 - non-fatal pre-extraction failure should not abort download
             logger.warning("Task %s metadata pre-extraction failed; retrying download: %s", task.id, redact_message(str(extract_err)))
