@@ -362,3 +362,35 @@ def read_text_payload(path: str | Path) -> str | None:
     """The start of a file that holds text rather than media, or None (see text_payload)."""
     with Path(path).open("rb") as f:
         return text_payload(f.read(MEDIA_SNIFF_BYTES))
+
+
+# How files that servers send in place of a video start. JPEG's fourth byte is listed, because
+# the first three alone are too likely in encrypted data.
+_FOREIGN_STARTS = (
+    (re.compile(rb"GIF8[79]a"), "GIF image"),
+    (re.compile(rb"\x89PNG\r\n\x1a\n"), "PNG image"),
+    (re.compile(rb"\xff\xd8\xff[\xdb\xe0-\xef\xfe]"), "JPEG image"),
+    (re.compile(rb"RIFF[\s\S]{4}WEBP"), "WebP image"),
+    (re.compile(rb"\x1f\x8b\x08[\x00-\x1f]"), "compressed file"),
+)
+_FOREIGN_START_BYTES = 12
+# Three MPEG-TS packets in a row, or the box that starts an MP4 fragment or file.
+_HIDDEN_MEDIA = re.compile(rb"\x47[\s\S]{187}\x47[\s\S]{187}\x47|ftyp|styp|moof")
+
+
+def foreign_payload(data: bytes) -> str | None:
+    """What `data` is ("GIF image") if it is a known kind of file other than media, else None.
+
+    Some hosts put a small image in front of real video segments; those count as media.
+    """
+    kind = next((name for start, name in _FOREIGN_STARTS if start.match(data)), None)
+    return None if kind is None or _HIDDEN_MEDIA.search(data) else kind
+
+
+def read_foreign_payload(path: str | Path) -> str | None:
+    """What a file is if it is not media (see foreign_payload). Reads all of it only if in doubt."""
+    with Path(path).open("rb") as f:
+        head = f.read(_FOREIGN_START_BYTES)
+        if not any(start.match(head) for start, _ in _FOREIGN_STARTS):
+            return None
+        return foreign_payload(head + f.read())

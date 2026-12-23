@@ -27,6 +27,7 @@ from yt_dlp.downloader.hls import HlsFD
 from yt_dlp.networking.exceptions import CertificateVerifyError, HTTPError, TransportError
 from yt_dlp.utils import Popen
 
+from server.completeness import playlist_state
 from server.diagnostics import redact_message
 from server.ratelimit import REQUEST_GATE_PARAM, RequestGate
 
@@ -56,12 +57,6 @@ def apply_ffmpeg_guard() -> None:
 def _tag_value(manifest: str, tag: str) -> str | None:
     match = re.search(rf"(?m)^\s*#{tag}:\s*(\S+)", manifest)
     return match[1] if match else None
-
-
-def _playlist_state(manifest: str) -> tuple[str | None, int]:
-    """What changes as a live playlist moves on. Not the URLs, whose signatures can always change."""
-    segments = sum(1 for line in manifest.splitlines() if line.strip() and not line.lstrip().startswith("#"))
-    return _tag_value(manifest, "EXT-X-MEDIA-SEQUENCE"), segments
 
 
 def _fetch_playlist(downloader: Any, info: Mapping[str, Any]) -> str | None:
@@ -106,7 +101,7 @@ def _playlist_kind(downloader: Any, info: Mapping[str, Any]) -> PlaylistKind:
         target = _DEFAULT_TARGET_DURATION
     _wait(downloader, min(target * _UNCHANGED_TARGET_DURATIONS, _MAX_LIVE_CHECK_SECONDS))
     later = _fetch_playlist(downloader, info)
-    if later is not None and ("#EXT-X-ENDLIST" in later or _playlist_state(later) == _playlist_state(manifest)):
+    if later is not None and ("#EXT-X-ENDLIST" in later or playlist_state(later) == playlist_state(manifest)):
         return "complete"
     return "event" if playlist_type == "EVENT" else "live"
 

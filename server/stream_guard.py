@@ -8,8 +8,9 @@ Two things yt-dlp does not check are checked here (applied by server/patches.py)
    the saved data is requested again and compared. The content decides, not the URL: signed
    URLs change on every extraction. A stream that differs is downloaded from the start.
 
-2. A text reply to a fragment request (an error page sent with HTTP 200) is a failed fragment,
-   so the usual fragment retries apply, instead of being appended as if it were media.
+2. A reply to a fragment request that is not media (an error page or a placeholder image sent
+   with HTTP 200) is a failed fragment, so the usual fragment retries apply, instead of being
+   appended as if it were media.
 """
 
 import glob
@@ -36,7 +37,7 @@ from yt_dlp.networking.exceptions import (
 from yt_dlp.utils import DownloadError, RetryManager, int_or_none, parse_http_range
 
 from server.diagnostics import redact_message
-from server.utils import read_text_payload, text_payload
+from server.utils import foreign_payload, read_foreign_payload, read_text_payload, text_payload
 
 logger = logging.getLogger("video_dl.stream_guard")
 
@@ -52,10 +53,11 @@ LAST_FRAGMENT_STATE_KEY = "video_dl_last_fragment"
 # Key in a fragment download's context: the resume point until the stream has been checked.
 _RESUME_AT = "video_dl_resume_at"
 
-# Formats whose fragments are text: subtitles and chat.
-_TEXT_FORMAT_EXTS = frozenset({
+# Formats whose fragments are not audio or video: subtitles, chat and storyboards.
+_UNCHECKED_FORMAT_EXTS = frozenset({
     "vtt", "srt", "ass", "ssa", "lrc", "ttml", "tt", "dfxp", "ismt", "sbv", "scc",
     "json", "json3", "srv1", "srv2", "srv3", "xml",
+    "mhtml",
 })
 
 # How much of a text response a failure message quotes.
@@ -68,18 +70,21 @@ def quote_text_response(text: str) -> str:
     return f": {redact_message(quote)!r}" if quote else ""
 
 
-class TextResponseError(IncompleteRead):
-    """The server answered a media request with text. An IncompleteRead, which yt-dlp retries."""
+class NotMediaError(IncompleteRead):
+    """The server answered a media request with something else. An IncompleteRead, which yt-dlp retries."""
 
-    def __init__(self, text: str) -> None:
-        super().__init__(partial=len(text))
-        self.msg = f"The server sent a text response instead of the video{quote_text_response(text)}"
+    def __init__(self, text: str | None, kind: str | None) -> None:
+        super().__init__(partial=len(text or ""))
+        if text:
+            self.msg = f"The server sent a text response instead of the video{quote_text_response(text)}"
+        else:
+            self.msg = f"The server sent a {kind} instead of the video"
         self.args = (self.msg,)
 
 
 def apply_stream_guard() -> None:
     """Install the checks. Call once, after the other fragment patches: these wrap them."""
-    _patch_fragment_text_check()
+    _patch_fragment_content_check()
     _patch_fragment_resume()
     _patch_file_resume()
     _patch_finished_streams()
@@ -130,10 +135,12 @@ def request_sample(
     return _Reply(data, ranged, total)
 
 
-def _reject_text(info: Mapping[str, Any], data: bytes) -> None:
-    text = None if info.get("ext") in _TEXT_FORMAT_EXTS else text_payload(data)
-    if text:
-        raise TextResponseError(text)
+def _reject_non_media(info: Mapping[str, Any], data: bytes) -> None:
+    if info.get("ext") in _UNCHECKED_FORMAT_EXTS:
+        return
+    text, kind = text_payload(data), foreign_payload(data)
+    if text or kind:
+        raise NotMediaError(text, kind)
 
 
 def _with_retries(downloader: Any, check: Callable[[], bool], fragment: int | None = None) -> bool:
@@ -154,7 +161,7 @@ def _with_retries(downloader: Any, check: Callable[[], bool], fragment: int | No
             raise
         except (HTTPError, TransportError) as err:
             if fragment is None and (
-                isinstance(err, TextResponseError) or (isinstance(err, HTTPError) and err.status < 500)
+                isinstance(err, NotMediaError) or (isinstance(err, HTTPError) and err.status < 500)
             ):
                 raise
             retry.error = last = err
@@ -181,7 +188,7 @@ def _file_matches(downloader: Any, path: Path, info: Mapping[str, Any]) -> bool:
         if reply is None:
             return False
         if not reply.ranged:
-            _reject_text(info, reply.data)
+            _reject_non_media(info, reply.data)
             if range_start or offset:
                 # The server cannot resume, so yt-dlp would start over as well.
                 return False
@@ -211,7 +218,7 @@ def _fragments_match(
         reply = request_sample(downloader, info, fragment["url"], start, end)
         if reply is None:
             return False
-        _reject_text(info, reply.data)
+        _reject_non_media(info, reply.data)
         size = byte_range["end"] - start if byte_range and reply.ranged else reply.total
         if size is not None and size != saved.get("size"):
             return False
@@ -227,8 +234,8 @@ def _remove_fragment_files(part: str) -> None:
         leftover.unlink(missing_ok=True)
 
 
-def _patch_fragment_text_check() -> None:
-    """Fail a fragment that turns out to be text, before it counts as downloaded."""
+def _patch_fragment_content_check() -> None:
+    """Fail a fragment that turns out not to be media, before it counts as downloaded."""
     # Private downloader methods are missing from the third-party type stubs.
     fragment_type = cast(Any, FragmentFD)
     original_start = fragment_type._start_frag_download
@@ -238,22 +245,22 @@ def _patch_fragment_text_check() -> None:
         # The raw reply is checked, before decryption, and by content: hosts do send real
         # video with a text Content-Type. Runs before yt-dlp's own hook, which counts the
         # fragment as done and would move the resume point past it.
-        def reject_text_fragment(status: Mapping[str, Any]) -> None:
+        def reject_non_media_fragment(status: Mapping[str, Any]) -> None:
             if status.get("status") != "finished":
                 return
             path = Path(status["filename"])
             try:
-                text = read_text_payload(path)
+                text, kind = read_text_payload(path), read_foreign_payload(path)
             except OSError as err:
                 logger.debug("Could not inspect fragment %s: %s", path, err)
                 return
-            if text:
+            if text or kind:
                 # Left in place, it would pass for an already downloaded fragment.
                 path.unlink()
-                raise TextResponseError(text)
+                raise NotMediaError(text, kind)
 
-        if info_dict.get("ext") not in _TEXT_FORMAT_EXTS:
-            ctx["dl"].add_progress_hook(reject_text_fragment)
+        if info_dict.get("ext") not in _UNCHECKED_FORMAT_EXTS:
+            ctx["dl"].add_progress_hook(reject_non_media_fragment)
         return original_start(self, ctx, info_dict)
 
     fragment_type._start_frag_download = start_frag_download

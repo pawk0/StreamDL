@@ -15,7 +15,7 @@ from Cryptodome.Util.Padding import pad
 from yt_dlp.postprocessor.ffmpeg import FFmpegFixupM3u8PP
 
 from server import engine, ffmpeg_guard
-from server.completeness import looks_cut_short
+from server.completeness import looks_cut_short, playlist_state
 from server.engine import execute_download
 from server.task import DownloadTask
 from tests.media import needs_ffmpeg
@@ -384,3 +384,96 @@ def test_live_recording(site, tmp_path, video_segments, caplog, header, bad, fra
     assert task.status == "completed", task.error_message
     assert _frames(task.filepath) == frames
     assert ("recording has gaps" in caplog.text) is (bad is not None)
+
+
+# --- Playlists -------------------------------------------------------------------------------
+
+
+def _first_segments(playlist: bytes, count: int) -> bytes:
+    """A playlist cut off right after its first `count` segments."""
+    return playlist[:playlist.index(b"%d.ts\n" % (count - 1)) + 5]
+
+
+@pytest.mark.usefixtures("no_fixup")
+@pytest.mark.parametrize(
+    ("cuts", "error"),
+    [
+        pytest.param([3], None, id="once"),
+        pytest.param([1, 2], None, id="differently-each-time"),
+        # The extraction saw all four seconds.
+        pytest.param([3] * 50, "it lists 3 of the video's 4 seconds", id="always-the-same"),
+        pytest.param([1, 2] * 25, "The server sent an incomplete playlist", id="never-whole"),
+    ],
+)
+def test_playlist_cut_off_at_download_time(site, tmp_path, cuts, error):
+    url = site.hls()
+    whole = site.routes["/index.m3u8"]
+    # yt-dlp reads it three times before the download does; a run repeats that.
+    pending = iter(cuts)
+
+    def playlist(hit: int) -> bytes:
+        count = next(pending, None) if hit > 3 else None
+        return whole if count is None else _first_segments(whole, count)
+
+    site.routes["/index.m3u8"] = playlist
+    task = _download(url, tmp_path)
+    if error is None:
+        assert _output(task) == b"".join(SEGMENTS)
+    else:
+        assert error in _failure(task, tmp_path)
+        assert not any(site.hits[f"/{i}.ts"] for i in range(4))
+
+
+@pytest.mark.usefixtures("no_fixup")
+def test_whole_playlist_is_requested_once_for_the_download(site, tmp_path):
+    assert _output(_download(site.hls(), tmp_path)) == b"".join(SEGMENTS)
+    assert site.hits["/index.m3u8"] == 4
+
+
+@pytest.mark.parametrize(
+    ("one", "other", "same"),
+    [
+        ("#EXTM3U\na.ts?sig=1\n", "#EXTM3U\na.ts?sig=2\n", True),
+        ("#EXTM3U\na.ts\n", "#EXTM3U\na.ts\nb.ts\n", False),
+        ("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:4\na.ts\n", "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:5\nb.ts\n", False),
+    ],
+)
+def test_playlist_state(one, other, same):
+    assert (playlist_state(one) == playlist_state(other)) is same
+
+
+# --- Names after a failed extraction ---------------------------------------------------------
+
+
+@pytest.mark.manual_dispatch
+@pytest.mark.parametrize("failures", [1, 2], ids=["second-attempt", "retried-task"])
+def test_untitled_task_never_takes_another_files_name(site, manager, isolated_env, failures):
+    """The name is only known, and claimed, once an extraction succeeds."""
+    earlier = isolated_env["download_dir"] / "clip.mp4"
+    earlier.write_bytes(b"another video")
+    site.routes["/clip.mp4"] = lambda hit: 503 if hit <= failures else MP4
+
+    task = manager.add_task(site.base + "/clip.mp4")
+    manager._execute_download(task)
+    if failures == 2:
+        assert task.status == "failed"
+        assert manager.retry_task(task.id)
+        manager._execute_download(task)
+
+    assert _output(task) == MP4
+    assert Path(task.filepath or "") != earlier
+    assert earlier.read_bytes() == b"another video"
+
+
+@pytest.mark.manual_dispatch
+def test_untitled_tasks_with_one_name_do_not_share_a_file(site, manager):
+    bodies = {"/a/clip.mp4": MP4, "/b/clip.mp4": MP4[::-1]}
+    for path, body in bodies.items():
+        site.routes[path] = lambda hit, body=body: 503 if hit == 1 else body
+    tasks = [manager.add_task(site.base + path) for path in bodies]
+    workers = [threading.Thread(target=manager._execute_download, args=(task,)) for task in tasks]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=30)
+    assert [_output(task) for task in tasks] == list(bodies.values())

@@ -22,7 +22,7 @@ from server.config import save_settings
 from server.engine import build_ydl_options, execute_download
 from server.stream_guard import SAMPLE_BYTES
 from server.task import DownloadTask
-from server.utils import staging_dir, text_payload
+from server.utils import foreign_payload, staging_dir, text_payload
 
 RETRIES = 2
 ERROR_PAGE = b"<!DOCTYPE html><html><body>Link expired</body></html>"
@@ -443,6 +443,60 @@ def test_segment_is_retried_after_a_text_reply(site, tmp_path, threads):
     _run(task, tmp_path)
     assert _output(task) == b"".join(OLD)
     assert site.hits["/a/1.ts"] == 3  # the text reply, its retry and the check before resuming
+
+
+GIF = b"GIF89a\x01\x00\x01\x00\x80\x00\x00" + bytes(30)
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(60)
+TS = (b"\x47" + bytes(187)) * 4
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+@pytest.mark.parametrize("once", [True, False], ids=["once", "always"])
+def test_image_in_place_of_a_segment(site, tmp_path, monkeypatch, threads, once):
+    monkeypatch.setattr(engine, "resolve_fragment_limit", lambda *_: threads)
+    site.page(site.hls("old", OLD))
+    site.routes["/old/2.ts"] = lambda hit: GIF if hit == 1 or not once else OLD[2]
+    task = _task(site)
+    _run(task, tmp_path)
+    if once:
+        assert _output(task) == b"".join(OLD)
+        return
+    assert task.status == "failed"
+    assert "sent a GIF image instead of the video" in (task.error_message or "")
+    # The segments before it are kept for a retry.
+    site.routes["/old/2.ts"] = OLD[2]
+    _retry(task, tmp_path)
+    assert _output(task) == b"".join(OLD)
+    assert site.hits["/old/0.ts"] == 1
+
+
+def test_video_segments_behind_an_image_header_download(site, tmp_path):
+    segments = [PNG + TS + data for data in OLD]
+    site.page(site.hls("old", segments))
+    task = _task(site)
+    _run(task, tmp_path)
+    assert _output(task) == b"".join(segments)
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        (GIF, "GIF image"),
+        (PNG, "PNG image"),
+        (b"\xff\xd8\xff\xe0" + bytes(40), "JPEG image"),
+        (b"RIFF\x10\x00\x00\x00WEBPVP8 " + bytes(40), "WebP image"),
+        (b"\x1f\x8b\x08\x00" + bytes(40), "compressed file"),
+        (PNG + TS, None),
+        (PNG + b"\x00\x00\x00\x18ftypmp42" + bytes(40), None),
+        (TS, None),
+        # AVI, which starts like WebP, and an MP3 frame, which starts like JPEG.
+        (b"RIFF\x10\x00\x00\x00AVI LIST", None),
+        (b"\xff\xfb\x90\x00" + bytes(40), None),
+        (b"", None),
+    ],
+)
+def test_foreign_payload(data, expected):
+    assert foreign_payload(data) == expected
 
 
 def test_mislabelled_video_segments_download(site, tmp_path):

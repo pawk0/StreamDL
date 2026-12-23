@@ -10,9 +10,13 @@ it reports success for (applied by server/patches.py):
    only part of the rest. What the server itself says when asked for the bytes after the end
    decides; if it cannot tell, the media's own structure and the length the browser saw do.
    Such a transfer is retried like any other dropped one.
+
+3. An HLS playlist that was cut off, which reads as a shorter video. One without its end marker
+   is requested again; if the marker never comes, the video must be as long as it should be.
 """
 
 import logging
+import re
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -22,6 +26,7 @@ from typing import Any, cast
 
 import yt_dlp
 from yt_dlp.downloader.fragment import FragmentFD, HttpQuietDownloader
+from yt_dlp.downloader.hls import HlsFD
 from yt_dlp.downloader.http import HttpFD
 from yt_dlp.networking.exceptions import (
     CertificateVerifyError,
@@ -53,6 +58,15 @@ class CutShortError(IncompleteRead):
         super().__init__(partial=size)
         whole = f" of {expected}" if expected else ""
         self.msg = f"The connection closed early, after {size}{whole} bytes"
+        self.args = (self.msg,)
+
+
+class PlaylistCutShortError(IncompleteRead):
+    """A playlist came without its end marker, and not twice the same."""
+
+    def __init__(self) -> None:
+        super().__init__(partial=0)
+        self.msg = "The server sent an incomplete playlist"
         self.args = (self.msg,)
 
 
@@ -95,6 +109,7 @@ def apply_completeness_checks() -> None:
     _patch_urlopen()
     _patch_file_download()
     _patch_fragments()
+    _patch_playlist()
 
 
 def looks_cut_short(path: Path) -> bool | None:
@@ -309,3 +324,69 @@ def _patch_fragments() -> None:
 
     fragment_type._start_frag_download = start_frag_download
     fragment_type._download_fragment = download_fragment
+
+
+def playlist_state(manifest: str) -> tuple[str | None, int]:
+    """What differs between two versions of a playlist: its first segment's number and its length.
+
+    Not the URLs, whose signatures can change with every request.
+    """
+    sequence = re.search(r"(?m)^\s*#EXT-X-MEDIA-SEQUENCE:\s*(\d+)", manifest)
+    segments = sum(1 for line in manifest.splitlines() if line.strip() and not line.lstrip().startswith("#"))
+    return sequence[1] if sequence else None, segments
+
+
+def _playlist_seconds(manifest: str) -> float:
+    return sum(float(seconds) for seconds in re.findall(r"(?m)^\s*#EXTINF:\s*(\d+(?:\.\d+)?)", manifest))
+
+
+def _fetch_whole_playlist(downloader: Any, info: Mapping[str, Any]) -> tuple[str, str]:
+    """A media playlist and the URL it came from, requested again while it seems cut off.
+
+    Some sites never send an end marker, so one that arrives the same twice is accepted.
+    """
+    previous = None
+    for retry in cast(Any, RetryManager)(downloader.params.get("fragment_retries"), downloader.report_retry):
+        try:
+            response = downloader.ydl.urlopen(downloader._prepare_url(info, info["url"]))
+            try:
+                manifest = response.read().decode("utf-8", "ignore")
+            finally:
+                response.close()
+        except CertificateVerifyError:
+            raise
+        except TransportError as err:
+            retry.error = err
+            continue
+        state = playlist_state(manifest)
+        if "#EXT-X-ENDLIST" in manifest or state == previous:
+            return manifest, response.url
+        previous = state
+        retry.error = PlaylistCutShortError()
+    # Reached only with ignoreerrors: report_retry raises otherwise.
+    raise DownloadError("Could not download the playlist")
+
+
+def _patch_playlist() -> None:
+    """Hand yt-dlp's HLS downloader a playlist that is known to be whole."""
+    hls_type = cast(Any, HlsFD)
+    original = hls_type.real_download
+
+    @wraps(original)
+    def real_download(self: Any, filename: str, info_dict: Any) -> Any:
+        if info_dict.get("is_live") or info_dict.get("hls_media_playlist_data"):
+            return original(self, filename, info_dict)
+        manifest, url = _fetch_whole_playlist(self, info_dict)
+        duration = info_dict.get("duration")
+        if "#EXT-X-ENDLIST" not in manifest and isinstance(duration, (int, float)):
+            listed = _playlist_seconds(manifest)
+            # Durations a site states are rounded, and need not match the playlist exactly.
+            if listed <= duration - max(1.0, duration * 0.01):
+                self.report_error(
+                    f"The server sent an incomplete playlist: it lists {listed:.0f} of the video's {duration:.0f} seconds"
+                )
+                return False
+        # Segment addresses are relative to where the playlist was found after redirects.
+        return original(self, filename, {**info_dict, "url": url, "hls_media_playlist_data": manifest})
+
+    hls_type.real_download = real_download
