@@ -2,6 +2,7 @@
 
 import functools
 import http.server
+import os
 import shutil
 import threading
 from collections.abc import Generator
@@ -11,8 +12,10 @@ from typing import override
 
 import pytest
 
+# GitHub Actions installs ffmpeg, so there a missing one fails these tests instead of skipping them.
 needs_ffmpeg = pytest.mark.skipif(
-    not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs ffmpeg and ffprobe"
+    not (shutil.which("ffmpeg") and shutil.which("ffprobe")) and not os.environ.get("GITHUB_ACTIONS"),
+    reason="needs ffmpeg and ffprobe",
 )
 
 VIDEO_INPUT = ("-f", "lavfi", "-i", "testsrc=duration=2:size=160x120:rate=10")

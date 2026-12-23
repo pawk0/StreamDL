@@ -72,6 +72,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           playwright: "true"
+          ffmpeg: "true"
       # pytest-github-actions-annotate-failures turns each failure into an annotation on the
       # PR and the run summary, so a failure does not have to be found in the log.
       - name: Pytest
