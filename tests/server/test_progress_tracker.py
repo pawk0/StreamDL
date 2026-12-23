@@ -258,20 +258,40 @@ def test_disk_check_runs_only_for_downloading_calls(task):
     ("flag", "error"),
     [("cancel_requested", DownloadCancelledError), ("pause_requested", DownloadPausedError)],
 )
-def test_hooks_raise_once_interrupted(task, flag, error):
+def test_progress_raises_once_interrupted(task, flag, error):
     reports = StatusLog()
     tracker = ProgressTracker(task, reports)
     setattr(task, flag, True)
 
     with pytest.raises(error):
         tracker.on_progress(downloading(10, 100))
-    with pytest.raises(error):
-        tracker.on_postprocess({"status": "started", "info_dict": {}})
 
     # The files seen are still tracked for cleanup, but no progress is reported.
     assert str(Path("video.mp4.part").absolute()) in task.tracked_files
     assert reports.reports == []
     assert not tracker.saved_new_data()
+
+
+FINISHED_STREAM = {"status": "finished", "filename": "video.mp4"}
+
+
+def test_completed_stream_and_post_processing_stop_only_for_a_cancel(task):
+    reports = StatusLog()
+    tracker = ProgressTracker(task, reports)
+    task.pause_requested = True
+
+    tracker.on_progress(FINISHED_STREAM)
+    for status in ("started", "finished"):
+        tracker.on_postprocess({"status": status, "postprocessor": "Merger", "info_dict": {}})
+    assert reports.reports == ["processing", "processing"]
+
+    task.cancel_requested = True
+    with pytest.raises(DownloadCancelledError):
+        tracker.on_progress(FINISHED_STREAM)
+    for status in ("started", "finished"):
+        with pytest.raises(DownloadCancelledError):
+            tracker.on_postprocess({"status": status, "postprocessor": "Merger", "info_dict": {}})
+    assert reports.reports == ["processing", "processing"]
 
 
 def test_audio_extraction_tracks_converted_file_before_it_exists(task, tmp_path):

@@ -1,14 +1,8 @@
-import functools
-import http.server
 import os
-import shutil
 import subprocess
-import threading
 import time
-from collections.abc import Generator
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, cast, override
+from typing import Any, cast
 
 import pytest
 import yt_dlp
@@ -18,55 +12,7 @@ from server.config import save_settings
 from server.engine import build_ydl_options
 from server.task import DownloadTask
 from server.utils import STAGING_DIR_NAME, effective_download_dir, get_unique_base, staging_dir
-
-needs_ffmpeg = pytest.mark.skipif(
-    not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs ffmpeg and ffprobe"
-)
-
-
-@contextmanager
-def serve_directory(directory: Path) -> Generator[str]:
-    class QuietHandler(http.server.SimpleHTTPRequestHandler):
-        @override
-        def log_message(self, format, *args):
-            pass
-
-    httpd = http.server.ThreadingHTTPServer(
-        ("127.0.0.1", 0), functools.partial(QuietHandler, directory=str(directory))
-    )
-    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield f"http://127.0.0.1:{httpd.server_address[1]}"
-    finally:
-        httpd.shutdown()
-        httpd.server_close()
-        thread.join(timeout=5)
-
-
-def wrap_hooks(monkeypatch, on_progress=None, on_postprocess=None) -> None:
-    """Run extra callbacks before the engine's own yt-dlp hooks."""
-    from server.engine import build_ydl_options
-
-    def options(**kwargs):
-        opts = build_ydl_options(**kwargs)
-        progress, postprocess = opts["progress_hooks"][0], opts["postprocessor_hooks"][0]
-
-        def progress_hook(d):
-            if on_progress:
-                on_progress(d)
-            progress(d)
-
-        def postprocessor_hook(d):
-            if on_postprocess:
-                on_postprocess(d)
-            postprocess(d)
-
-        opts["progress_hooks"] = [progress_hook]
-        opts["postprocessor_hooks"] = [postprocessor_hook]
-        return opts
-
-    monkeypatch.setattr("server.engine.build_ydl_options", options)
+from tests.media import needs_ffmpeg, serve_directory, wrap_hooks
 
 
 @needs_ffmpeg
