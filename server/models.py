@@ -177,6 +177,8 @@ class TaskResponse(BaseModel):
     rate_limited: bool = False
     # Fragment requests in flight, measured; None for downloads without fragments.
     active_fragments: int | None = None
+    # True while finished streams are merged or converted; the task cannot be paused then.
+    post_processing: bool = False
     # None while unknown.
     stream_type: StreamType | None = None
     error_message: str | None

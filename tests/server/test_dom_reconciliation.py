@@ -268,6 +268,27 @@ def test_pause_resume_dashboard_controls(browser):
         page.close()
 
 
+def test_pause_button_goes_away_once_post_processing(browser):
+    """A task waiting for its next stream can be paused; one that only merges its file cannot."""
+    task = {
+        "id": "merge", "title": "Merging", "url": "https://example.com/video.mp4",
+        "status": "processing", "post_processing": False, "progress": 100,
+    }
+    page = open_rendered_dashboard(browser, [task])
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        pause = page.get_by_role("button", name="Pause download", exact=True)
+        expect(pause).to_be_visible()
+
+        task["post_processing"] = True
+        page.evaluate("window.__testFetchQueue()")
+        expect(pause).to_have_count(0)
+        expect(page.get_by_role("button", name="Resume download", exact=True)).to_have_count(0)
+        expect(page.get_by_role("button", name="Cancel download", exact=True)).to_be_visible()
+    finally:
+        page.close()
+
+
 @pytest.mark.parametrize("interaction", ["pointer", "keyboard", "pending-request"])
 def test_pause_control_survives_progress_refresh(browser, interaction):
     task = {

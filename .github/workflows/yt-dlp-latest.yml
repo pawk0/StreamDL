@@ -24,6 +24,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           playwright: "true"
+          ffmpeg: "true"
       - name: Upgrade yt-dlp (as setup.bat does)
         run: uv pip install --upgrade yt-dlp
       - name: Show yt-dlp version
@@ -46,9 +47,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           save-cache: "false"
-      # Real HLS downloads are remuxed to mp4, which needs ffmpeg.
-      - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+          # Real HLS downloads are remuxed to mp4.
+          ffmpeg: "true"
       - name: Upgrade yt-dlp (as setup.bat does)
         run: uv pip install --upgrade yt-dlp
       - name: Pytest (live)

@@ -37,7 +37,9 @@ CLEARABLE_STATUSES: frozenset[TaskStatus] = frozenset({"completed", "cancelled"}
 ACTIVE_STATUSES: frozenset[TaskStatus] = frozenset({"downloading", "processing", "pausing", "resuming"})
 # Tasks that still own (or will own) a worker, a queue slot or a reserved filename.
 LIVE_STATUSES: frozenset[TaskStatus] = frozenset({"queued", "paused", *ACTIVE_STATUSES})
-# Statuses a user's pause applies to: waiting, or running with no stop under way.
+# Statuses a user's pause applies to: waiting, or running with no stop under way. A
+# "processing" task only between two streams, not once it is post-processing
+# (DownloadTask.post_processing).
 PAUSABLE_STATUSES: frozenset[TaskStatus] = frozenset({"queued", "downloading", "processing"})
 
 
@@ -143,8 +145,8 @@ class DownloadTask:
         self.active_fragments: int | None = None
         # True while yt-dlp post-processes downloaded streams (merge, HLS remux, audio
         # extraction) and sends the provider no requests; the dispatcher then stops
-        # counting the task against its provider's limit. Set by the worker, cleared
-        # whenever it downloads again or starts a new run.
+        # counting the task against its provider's limit, and the task can no longer be
+        # paused. Set by the worker, cleared whenever it downloads again or starts a new run.
         self.post_processing = False
         # HLS, DASH or a direct file: guessed from the URL, then taken from the format(s)
         # yt-dlp selects (see server/streams.py). None while unknown. Display only.
@@ -266,6 +268,7 @@ class DownloadTask:
             "eta": self.eta,
             "rate_limited": self.rate_limited,
             "active_fragments": self.active_fragments,
+            "post_processing": self.post_processing,
             "stream_type": self.stream_type,
             "error_message": self.error_message,
             "filename": self.filename,

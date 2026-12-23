@@ -203,6 +203,10 @@ def build_ydl_options(
         # but the first) and still reports success, so an expired segment URL would leave a
         # truncated file marked completed. Failing instead lets run_resuming re-run or fail it.
         "skip_unavailable_fragments": False,
+        # By default yt-dlp repairs only files it downloaded in the same run. A retry after a failed
+        # HLS remux finds the whole file on disk, so it would deliver MPEG-TS data named .mp4.
+        # A file that needs no remux is left alone (FFmpegFixupM3u8PP checks its container).
+        "fixup": "force",
         "file_access_retries": 3,
         "retry_sleep_functions": {"http": retry_backoff, "fragment": retry_backoff},
     }
@@ -345,10 +349,21 @@ def claim_unreserved_name(task: DownloadTask, download_dir: str, stem: str) -> s
     return get_unique_base(download_dir, stem)
 
 
-def raise_if_interrupted(task: DownloadTask) -> None:
-    """Raise once the user has asked to cancel or pause the task."""
+def raise_if_cancelled(task: DownloadTask) -> None:
+    """Raise once the user has asked to cancel the task."""
     if task.cancel_requested:
         raise DownloadCancelledError("Download cancelled by user.")
+
+
+def raise_if_interrupted(task: DownloadTask) -> None:
+    """Raise once the user has asked to cancel or pause the task.
+
+    Only for points a later run can continue from: before and while a stream downloads. Once
+    a stream is complete, use raise_if_cancelled. Stopping there would save nothing (ffmpeg
+    runs to its end anyway), and yt-dlp cannot continue post-processing: it skips the HLS
+    remux, leaves merged streams behind, or downloads again a file already delivered.
+    """
+    raise_if_cancelled(task)
     if task.pause_requested:
         raise DownloadPausedError("Download paused by user.")
 
@@ -449,12 +464,15 @@ class ProgressTracker:
             if tmpfn:
                 task.track(tmpfn)
 
-            raise_if_interrupted(task)
             if hook_status == "downloading":
+                raise_if_interrupted(task)
                 if self._check_disk is not None:
                     self._check_disk()
                 self._apply_progress(d, tmpfn or fn, fn)
             elif hook_status == "finished":
+                # A pause waits: this may be the last stream. If another one follows, its
+                # first request or progress call pauses the task.
+                raise_if_cancelled(task)
                 self._fragment_workers.clear()
                 task.active_fragments = None
                 self._report_status(task, "processing", None)
@@ -480,7 +498,8 @@ class ProgressTracker:
                     converted = replace_extension(fn, AUDIO_CODEC, info.get("ext"))
                     task.track(converted)
 
-            raise_if_interrupted(task)
+            # Too late to pause: the download is complete, so the task finishes instead.
+            raise_if_cancelled(task)
             # Post-processors run once every stream is downloaded. The progress hook's
             # "finished" call cannot tell this: it comes once per stream, so a separate
             # audio stream may still follow it.
@@ -1007,8 +1026,8 @@ def probe_download_size(task: DownloadTask, resolver: UrlResolver | None = None)
 
 
 def _report_completed(task: DownloadTask, report_status: StatusReporter) -> None:
-    """Fill in the finished task's final stats and report it completed."""
-    raise_if_interrupted(task)
+    """Fill in the finished task's final stats and report it completed, even if a pause came late."""
+    raise_if_cancelled(task)
     if is_generic_title(task.title):
         task.title = task.filename or f"Video {time.strftime('%Y-%m-%d %H:%M')}"
 
@@ -1026,7 +1045,9 @@ def _report_error(
 ) -> None:
     """Report how a download that raised err ended: cancelled, paused or failed."""
     is_cancelled = task.cancel_requested or isinstance(err, DownloadCancelledError) or "cancelled by user" in str(err).lower()
-    if not is_cancelled and (task.pause_requested or isinstance(err, DownloadPausedError)):
+    is_paused = isinstance(err, DownloadPausedError) or "paused by user" in str(err).lower()
+    # A pause no longer applies once post-processing runs, so an error there is a real failure.
+    if not is_cancelled and (is_paused or (task.pause_requested and not task.post_processing)):
         release_file_handles(task.tracked_files)
         task.reset_transfer_stats()
         is_cancelled = not report_status(task, "pausing", None)

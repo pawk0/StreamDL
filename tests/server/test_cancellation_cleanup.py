@@ -1,7 +1,6 @@
 import functools
 import http.server
 import os
-import shutil
 import socketserver
 import subprocess
 import threading
@@ -21,6 +20,7 @@ from server.cleanup import (
 from server.config import save_settings
 from server.task import DownloadTask
 from server.utils import STAGING_DIR_NAME
+from tests.media import needs_ffmpeg
 from tests.server.test_mock_downloader import MockYoutubeDL
 from tests.waiting import wait_until
 
@@ -255,7 +255,7 @@ def test_half_written_audio_conversion_is_cleaned_up(manager, tmp_path, monkeypa
     assert _names(download_dir) == []
 
 
-@pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs ffmpeg and ffprobe")
+@needs_ffmpeg
 @pytest.mark.parametrize("conversion", ["succeeds", "fails"])
 @pytest.mark.manual_dispatch
 def test_real_ytdlp_audio_conversion_output_is_tracked(manager, tmp_path, monkeypatch, conversion):
