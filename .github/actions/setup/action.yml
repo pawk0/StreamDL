@@ -1,5 +1,5 @@
 name: Set up StreamDL
-description: Install uv, Python and the locked dependencies, plus Playwright's Chromium and Firefox when asked.
+description: Install uv, Python and the locked dependencies, plus Playwright's Chromium and Firefox and ffmpeg when asked.
 
 inputs:
   python-version:
@@ -7,6 +7,9 @@ inputs:
     default: "3.13"
   playwright:
     description: Install Playwright's Chromium and Firefox (needed by the browser-driven tests).
+    default: "false"
+  ffmpeg:
+    description: Install ffmpeg and ffprobe (needed by the tests that merge, remux or convert real media).
     default: "false"
   save-cache:
     description: >-
@@ -49,3 +52,13 @@ runs:
       if: inputs.playwright == 'true' && runner.os == 'Linux'
       shell: bash
       run: uv run --no-sync playwright install-deps chromium firefox
+
+    - name: Install ffmpeg (Linux)
+      if: inputs.ffmpeg == 'true' && runner.os == 'Linux'
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+    - name: Install ffmpeg (Windows)
+      if: inputs.ffmpeg == 'true' && runner.os == 'Windows'
+      shell: bash
+      run: choco install ffmpeg --yes --no-progress

@@ -179,9 +179,17 @@ class DownloadManager:
         return task
 
     def pause_task(self, task_id: str) -> bool:
+        """Pause a waiting or downloading task; False if it cannot be paused (any more).
+
+        A pause accepted just before the last stream finishes comes too late, and the task
+        completes.
+        """
         with self._lock:
             task = self.tasks.get(task_id)
             if not task or task.status not in PAUSABLE_STATUSES or task.pause_requested:
+                return False
+            if task.status == "processing" and task.post_processing:
+                # Everything is downloaded; the engine finishes the file instead of stopping.
                 return False
             self._request_pause_locked(task)
             return True

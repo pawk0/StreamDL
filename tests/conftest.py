@@ -9,7 +9,7 @@ if sys.path and sys.path[0] != _root_dir:
         sys.path.remove(_root_dir)
     sys.path.insert(0, _root_dir)
 
-from tests.fixtures import browser, client, isolated_env, manager, playwright  # noqa: E402 - must import after the sys.path fix above
+from tests.fixtures import browser, client, isolated_env, manager, media_url, playwright  # noqa: E402 - must import after the sys.path fix above
 
-__all__ = ["browser", "client", "isolated_env", "manager", "playwright"]
+__all__ = ["browser", "client", "isolated_env", "manager", "media_url", "playwright"]
 

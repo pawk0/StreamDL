@@ -23,7 +23,7 @@ const ICONS = {
 const ACTIVE_STATUSES = ['downloading', 'processing', 'pausing', 'resuming'];
 const LIVE_STATUSES = ['queued', 'paused', ...ACTIVE_STATUSES];
 const FINAL_STATUSES = ['completed', 'failed', 'cancelled'];
-// Tasks the Pause button shows for.
+// Tasks the Pause button shows for (see canPause).
 const PAUSABLE_STATUSES = ['queued', 'downloading', 'processing'];
 
 // Queue reordering buttons; `to` is the position sent to /api/move/{id}?to=...
@@ -331,6 +331,12 @@ function metricsHtml(task, busy) {
   return '';
 }
 
+// Whether the server accepts a pause. A "processing" task may still have a stream to download;
+// once it is post-processing, only finishing the file is left.
+function canPause(task) {
+  return PAUSABLE_STATUSES.includes(task.status) && !(task.status === 'processing' && task.post_processing);
+}
+
 // The card's buttons, in the order they appear; download-actions.js handles their clicks.
 function actionsHtml(task, queuePosition, queuedCount) {
   const id = escapeHtml(task.id);
@@ -341,7 +347,7 @@ function actionsHtml(task, queuePosition, queuedCount) {
       `<button class="btn btn-secondary btn-sm btn-start" data-id="${id}" title="Start now, ignoring concurrency limits" aria-label="Start download now">Start now</button>`,
     );
   }
-  if (PAUSABLE_STATUSES.includes(task.status)) {
+  if (canPause(task)) {
     buttons.push(`<button class="btn btn-secondary btn-sm btn-pause" data-id="${id}" aria-label="Pause download">Pause</button>`);
   } else if (['paused', 'pausing'].includes(task.status)) {
     buttons.push(`<button class="btn btn-secondary btn-sm btn-resume" data-id="${id}" aria-label="Resume download">Resume</button>`);
