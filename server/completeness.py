@@ -286,7 +286,8 @@ def _check_fragment(fragments: Any, status: Mapping[str, Any]) -> None:
         return
     info = status.get("info_dict") or {}
     first, last = _requested_range(info)
-    if last is not None and served.first is None and (status.get("downloaded_bytes") or 0) > last + 1 - first:
+    if last is not None and (status.get("downloaded_bytes") or 0) > last + 1 - first:
+        # Whatever its Content-Range says: some servers label the whole file as the part.
         raise RangeIgnoredError
     if status.get("status") != "finished":
         return

@@ -52,6 +52,9 @@ class Site:
         # Paths answered without a Content-Length, cut off after this many bytes on each hit.
         self.unsized: dict[str, Callable[[int], int | None]] = {}
         self.no_ranges: set[str] = set()
+        # Paths that answer a range request with the whole body, but as 206 with a
+        # Content-Range for the "requested" part or for the "whole" file.
+        self.mislabelled: dict[str, str] = {}
         # Paths whose replies to a range request hold at most this many bytes.
         self.window: dict[str, int] = {}
         self.chunked: set[str] = set()
@@ -91,7 +94,11 @@ def site(monkeypatch):
                 return
             total = len(body)
             asked = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
-            if asked and path not in state.no_ranges:
+            if asked and path in state.mislabelled:
+                part = f"{asked[1]}-{asked[2]}" if state.mislabelled[path] == "requested" else f"0-{total - 1}"
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {part}/{total}")
+            elif asked and path not in state.no_ranges:
                 start, end = int(asked[1]), min(int(asked[2] or total - 1), total - 1)
                 if start >= total:
                     self.send_error(416)
@@ -191,7 +198,7 @@ def test_looks_cut_short(tmp_path, data, expected):
 
 @pytest.mark.usefixtures("no_fixup")
 @pytest.mark.parametrize("threads", [1, 4])
-@pytest.mark.parametrize("ranges", [True, False], ids=["served", "ignored"])
+@pytest.mark.parametrize("ranges", ["served", "ignored", "requested", "whole"])
 def test_byte_range_segments(site, tmp_path, monkeypatch, ranges, threads):
     monkeypatch.setattr(engine, "resolve_fragment_limit", lambda *_: threads)
     size = len(SEGMENTS[0])
@@ -199,18 +206,21 @@ def test_byte_range_segments(site, tmp_path, monkeypatch, ranges, threads):
     site.routes["/index.m3u8"] = site.playlist(
         entries=[f"#EXTINF:1,\n#EXT-X-BYTERANGE:{size}@{i * size}\nall.ts\n" for i in range(4)],
     ).encode()
-    if not ranges:
+    if ranges == "ignored":
         site.no_ranges.add("/all.ts")
+    elif ranges != "served":
+        site.mislabelled["/all.ts"] = ranges
 
     task = _download(site.base + "/index.m3u8", tmp_path)
 
-    if ranges:
+    if ranges == "served":
         assert _output(task) == b"".join(SEGMENTS)
         return
     assert "ignores requests for a part" in _failure(task, tmp_path)
     assert site.hits["/all.ts"] <= threads
     # Nothing of the wrong data is left for a retry to continue.
     site.no_ranges.clear()
+    site.mislabelled.clear()
     task.reset_for_retry()
     task.status = "queued"
     execute_download(task, str(tmp_path), resolver=lambda *_: None)
