@@ -1,5 +1,6 @@
 import json
 import logging
+import subprocess
 import time
 from collections import OrderedDict, deque
 from pathlib import Path
@@ -14,6 +15,7 @@ from server.app import create_app
 from server.config import DEFAULT_PROVIDERS, DEFAULT_SETTINGS
 from server.downloader import DownloadManager
 from server.ratelimit import HostThrottle
+from tests.media import MEDIA_ARGS, serve_directory
 from tests.waiting import PassCountingEvent
 
 
@@ -112,3 +114,20 @@ def client(isolated_env):
 def manager(isolated_env):
     """Provides the test's isolated DownloadManager."""
     return isolated_env["manager"]
+
+
+@pytest.fixture
+def media_url(tmp_path):
+    """Build one of the MEDIA_ARGS sources and return its loopback URL."""
+    media = tmp_path / "media"
+    media.mkdir()
+    with serve_directory(media) as base:
+        def build(name: str) -> str:
+            # A bare name inside cwd: ffmpeg's DASH muxer misplaces segments for Windows paths.
+            subprocess.run(
+                ["ffmpeg", "-nostdin", "-loglevel", "error", *MEDIA_ARGS[name], name],
+                cwd=media, check=True, timeout=60,
+            )
+            return f"{base}/{name}"
+
+        yield build

@@ -1,5 +1,4 @@
 import contextlib
-import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,7 +14,7 @@ from server.downloader import DuplicateTaskError
 from server.engine import execute_download
 from server.task import DownloadTask
 from server.utils import STAGING_DIR_NAME
-from tests.media import needs_ffmpeg, serve_directory, wrap_hooks
+from tests.media import needs_ffmpeg, wrap_hooks
 from tests.waiting import wait_until
 
 
@@ -228,35 +227,6 @@ def test_http_partial_download_resumes_or_restarts(monkeypatch, isolated_env, su
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
-
-
-VIDEO_INPUT = ("-f", "lavfi", "-i", "testsrc=duration=2:size=160x120:rate=10")
-AUDIO_INPUT = ("-f", "lavfi", "-i", "sine=duration=2")
-# Each source needs a different post-processing step: a merge, an HLS remux, an MP3 conversion.
-MEDIA_ARGS = {
-    "dash.mpd": (*VIDEO_INPUT, *AUDIO_INPUT, "-map", "0:v", "-map", "1:a",
-                 "-c:v", "mpeg4", "-c:a", "aac", "-f", "dash", "-seg_duration", "1"),
-    "hls.m3u8": (*VIDEO_INPUT, *AUDIO_INPUT, "-c:v", "mpeg2video", "-c:a", "aac",
-                 "-f", "hls", "-hls_time", "1", "-hls_playlist_type", "vod"),
-    "song.m4a": (*AUDIO_INPUT, "-c:a", "aac"),
-}
-
-
-@pytest.fixture
-def media_url(tmp_path):
-    """Build one of the MEDIA_ARGS sources and return its loopback URL."""
-    media = tmp_path / "media"
-    media.mkdir()
-    with serve_directory(media) as base:
-        def build(name: str) -> str:
-            # A bare name inside cwd: ffmpeg's DASH muxer misplaces segments for Windows paths.
-            subprocess.run(
-                ["ffmpeg", "-nostdin", "-loglevel", "error", *MEDIA_ARGS[name], name],
-                cwd=media, check=True, timeout=60,
-            )
-            return f"{base}/{name}"
-
-        yield build
 
 
 def pause_at(monkeypatch, manager, step: str, status: str) -> list[str]:

@@ -3,8 +3,10 @@ import time
 from pathlib import Path
 
 import pytest
+from yt_dlp.postprocessor.ffmpeg import FFmpegFixupM3u8PP, FFmpegPostProcessorError
 
 from server.task import DownloadTask
+from tests.media import needs_ffmpeg
 from tests.waiting import wait_until
 
 
@@ -217,3 +219,29 @@ def test_failed_task_keeps_its_name_from_later_tasks(manager, monkeypatch, isola
     assert manager.clear_task(failed.id)
     assert failed.id not in manager._reservations
     assert Path(other.filepath).read_bytes() == b"finished video"
+
+
+@needs_ffmpeg
+@pytest.mark.manual_dispatch
+def test_retry_after_a_failed_hls_remux_remuxes_the_file(manager, isolated_env, monkeypatch, media_url):
+    """The retry finds the whole MPEG-TS download on disk and must still turn it into an MP4."""
+    url = media_url("hls.m3u8")
+    task = manager.add_task(url, title="Clip")
+
+    def disk_full(self, msg, filename, options):
+        raise FFmpegPostProcessorError("No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(FFmpegFixupM3u8PP, "_fixup", disk_full)
+        manager._execute_download(task)
+    assert task.status == "failed"
+    assert "No space left on device" in (task.error_message or "")
+
+    assert manager.retry_task(task.id)
+    manager._execute_download(task)
+
+    assert task.status == "completed", task.error_message
+    output = isolated_env["download_dir"] / "Clip.mp4"
+    assert list(isolated_env["download_dir"].iterdir()) == [output]
+    # MPEG-TS data would start with a 0x47 sync byte instead.
+    assert output.read_bytes()[4:8] == b"ftyp"

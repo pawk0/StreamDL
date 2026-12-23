@@ -15,6 +15,17 @@ needs_ffmpeg = pytest.mark.skipif(
     not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs ffmpeg and ffprobe"
 )
 
+VIDEO_INPUT = ("-f", "lavfi", "-i", "testsrc=duration=2:size=160x120:rate=10")
+AUDIO_INPUT = ("-f", "lavfi", "-i", "sine=duration=2")
+# Each source needs a different post-processing step: a merge, an HLS remux, an MP3 conversion.
+MEDIA_ARGS = {
+    "dash.mpd": (*VIDEO_INPUT, *AUDIO_INPUT, "-map", "0:v", "-map", "1:a",
+                 "-c:v", "mpeg4", "-c:a", "aac", "-f", "dash", "-seg_duration", "1"),
+    "hls.m3u8": (*VIDEO_INPUT, *AUDIO_INPUT, "-c:v", "mpeg2video", "-c:a", "aac",
+                 "-f", "hls", "-hls_time", "1", "-hls_playlist_type", "vod"),
+    "song.m4a": (*AUDIO_INPUT, "-c:a", "aac"),
+}
+
 
 @contextmanager
 def serve_directory(directory: Path) -> Generator[str]:

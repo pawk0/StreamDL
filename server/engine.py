@@ -203,6 +203,10 @@ def build_ydl_options(
         # but the first) and still reports success, so an expired segment URL would leave a
         # truncated file marked completed. Failing instead lets run_resuming re-run or fail it.
         "skip_unavailable_fragments": False,
+        # By default yt-dlp repairs only files it downloaded in the same run. A retry after a failed
+        # HLS remux finds the whole file on disk, so it would deliver MPEG-TS data named .mp4.
+        # A file that needs no remux is left alone (FFmpegFixupM3u8PP checks its container).
+        "fixup": "force",
         "file_access_retries": 3,
         "retry_sleep_functions": {"http": retry_backoff, "fragment": retry_backoff},
     }
