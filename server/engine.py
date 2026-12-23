@@ -14,7 +14,7 @@ from typing import Any, cast
 import yt_dlp
 from yt_dlp.cookies import LenientSimpleCookie
 from yt_dlp.networking import HEADRequest
-from yt_dlp.networking.exceptions import RequestError, SSLError, TransportError
+from yt_dlp.networking.exceptions import HTTPError, RequestError, SSLError, TransportError
 from yt_dlp.utils import ContentTooShortError, DownloadError, ReExtractInfo, replace_extension
 
 from server.cleanup import release_file_handles
@@ -42,6 +42,7 @@ from server.diskspace import (
     SpaceEstimate,
     best_estimate,
     ensure_reserve,
+    error_chain,
     estimate_required_space,
     find_space_error,
     is_disk_full_error,
@@ -49,7 +50,7 @@ from server.diskspace import (
 from server.log_privacy import remember_title
 from server.patches import apply_ytdlp_patches
 from server.providers import resolve_url
-from server.ratelimit import REQUEST_GATE_PARAM, RequestGate, group_held
+from server.ratelimit import REQUEST_GATE_PARAM, WAIT_POLL_SECONDS, RequestGate, group_held, parse_retry_after
 from server.resolvers import UrlResolver
 from server.stream_guard import FINISHED_STREAMS_PARAM, quote_text_response
 from server.streams import stream_type_from_info
@@ -93,6 +94,10 @@ MAX_HEIGHT_BY_QUALITY: dict[str, int] = {"1080p": 1080, "720p": 720, "480p": 480
 # single dropped connection would abort a large download instead of resuming it.
 DOWNLOAD_RETRIES = 10
 MAX_RETRY_SLEEP_SECONDS = 30.0
+# Extra attempts at reading the metadata while the server answers HTTP 5xx, and the longest
+# wait its Retry-After header can ask for between two of them.
+EXTRACTION_RETRIES = 4
+MAX_EXTRACTION_WAIT_SECONDS = 60.0
 
 # Codec (also the file extension) and bitrate (kbit/s) audio-only downloads are converted to.
 AUDIO_CODEC = "mp3"
@@ -105,6 +110,17 @@ DISK_CHECK_INTERVAL_SECONDS = 2.0
 def retry_backoff(n: int) -> float:
     """Exponential backoff for the n-th (0-based) retry, capped at MAX_RETRY_SLEEP_SECONDS."""
     return min(float(2 ** n), MAX_RETRY_SLEEP_SECONDS)
+
+
+def find_server_error(err: BaseException) -> HTTPError | None:
+    """The HTTP 5xx response behind `err`, if any (yt-dlp wraps it in a DownloadError)."""
+    return next((e for e in error_chain(err) if isinstance(e, HTTPError) and 500 <= e.status < 600), None)
+
+
+def extraction_retry_wait(n: int, err: HTTPError) -> float:
+    """Seconds before the n-th (0-based) metadata retry: the backoff, or a longer Retry-After."""
+    asked = parse_retry_after(err.response.headers.get("Retry-After")) or 0.0
+    return max(retry_backoff(n), min(asked, MAX_EXTRACTION_WAIT_SECONDS))
 
 
 def is_resumable_transfer_error(err: BaseException) -> bool:
@@ -835,23 +851,53 @@ class _DownloadJob:
     def _prepare(self, ydl: Any) -> dict[str, Any] | None:
         """Extract the metadata before downloading; try again if that fails or finds nothing.
 
-        A playlist found by the second attempt is refused too, before anything is saved. The
-        second attempt's error ends the run. No name has been settled by then, so a later
+        A server error (HTTP 5xx) is often over within seconds, so it gets up to
+        EXTRACTION_RETRIES more attempts with growing waits. Anything else gets one more, at once.
+
+        A playlist found by a later attempt is refused too, before anything is saved. The
+        last attempt's error ends the run. No name has been settled by then, so a later
         retry of the task still claims one.
         """
+        attempt = 0
+        while True:
+            wait = None
+            try:
+                info = self._extract(ydl)
+                if info or attempt > 0:
+                    return info
+                logger.warning("Task %s metadata pre-extraction found nothing; trying again", self.task.id)
+            except (DownloadCancelledError, DownloadPausedError, NotASingleVideoError):
+                # A cancel or pause while a request waited for a host's cooldown, or a playlist.
+                raise
+            except Exception as extract_err:
+                reason = redact_message(str(extract_err))
+                server_error = find_server_error(extract_err)
+                if server_error is not None and attempt < EXTRACTION_RETRIES:
+                    wait = extraction_retry_wait(attempt, server_error)
+                    logger.warning(
+                        "Task %s metadata pre-extraction failed; retry %d of %d in %ds: %s",
+                        self.task.id, attempt + 1, EXTRACTION_RETRIES, math.ceil(wait), reason,
+                    )
+                elif attempt == 0:
+                    logger.warning("Task %s metadata pre-extraction failed; trying again: %s", self.task.id, reason)
+                else:
+                    raise
+            if wait is not None:
+                self._wait_for_server(wait)
+            attempt += 1
+
+    def _wait_for_server(self, seconds: float) -> None:
+        """Wait before asking a failing server again; a cancel or pause ends the wait by raising."""
+        task = self.task
+        task.speed = "Server error, retrying"
+        deadline = time.monotonic() + seconds
         try:
-            info = self._extract(ydl)
-            if info:
-                return info
-            logger.warning("Task %s metadata pre-extraction found nothing; trying again", self.task.id)
-        except (DownloadCancelledError, DownloadPausedError, NotASingleVideoError):
-            # A cancel or pause while a request waited for a host's cooldown, or a playlist.
-            raise
-        except Exception as extract_err:  # noqa: BLE001 - any failed first attempt is worth a second one
-            logger.warning(
-                "Task %s metadata pre-extraction failed; trying again: %s", self.task.id, redact_message(str(extract_err)),
-            )
-        return self._extract(ydl)
+            while (remaining := deadline - time.monotonic()) > 0:
+                raise_if_interrupted(task)
+                time.sleep(min(remaining, WAIT_POLL_SECONDS))
+            raise_if_interrupted(task)
+        finally:
+            task.reset_transfer_stats()
 
     def _extract(self, ydl: Any) -> dict[str, Any] | None:
         """Extract metadata without downloading: title, thumbnail, space estimate and name.
