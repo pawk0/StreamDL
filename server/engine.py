@@ -64,6 +64,7 @@ from server.utils import (
     is_generic_title,
     is_tls_cert_error,
     normalize_url,
+    read_media_container_ext,
     read_text_payload,
     sanitize_filename,
     staging_dir,
@@ -696,6 +697,38 @@ def _reject_text_output(task: DownloadTask) -> None:
     )
 
 
+# Extensions that say "video" without naming a container, so players and Open File cannot use them.
+# yt-dlp uses the second when the link names no extension it knows (as for an upper-case .VID).
+_VAGUE_VIDEO_EXTS = frozenset({".vid", ".unknown_video"})
+
+
+def _name_by_container(task: DownloadTask) -> None:
+    """Rename a finished file with a vague extension (clip.vid) to the one its content calls for.
+
+    The file keeps its name when the container is not recognized, when another file already
+    has the new name, or when it cannot be renamed: the download itself is complete.
+    """
+    if not task.filepath:
+        return
+    path = Path(task.filepath)
+    if path.suffix.lower() not in _VAGUE_VIDEO_EXTS:
+        return
+    try:
+        ext = read_media_container_ext(path)
+        if ext is None:
+            logger.info("Task %s: container not recognized; keeping the %s extension", task.id, path.suffix)
+            return
+        target = path.with_suffix(f".{ext}")
+        if target.exists():
+            logger.warning("Task %s: keeping the %s extension; a .%s file has that name", task.id, path.suffix, ext)
+            return
+        path.rename(target)
+    except OSError as err:
+        logger.warning("Task %s: could not rename the finished file: %s", task.id, redact_message(str(err)))
+        return
+    task.set_output(str(target))
+
+
 class _DownloadJob:
     """The yt-dlp runs for one task: what they share and the state carried between them."""
 
@@ -814,6 +847,7 @@ class _DownloadJob:
                 apply_info_metadata(task, info)
                 _settle_output(task, info, self.staging)
             _reject_text_output(task)
+            _name_by_container(task)
 
     def _download(self, ydl: Any, extracted: dict[str, Any] | None) -> Any:
         """Download from the pre-extraction result; extract again only when it cannot be used.
