@@ -833,13 +833,17 @@ class _DownloadJob:
         return ydl.extract_info(self.url, download=True)
 
     def _prepare(self, ydl: Any) -> dict[str, Any] | None:
-        """Extract the metadata before downloading, with a second attempt if the first fails.
+        """Extract the metadata before downloading; try again if that fails or finds nothing.
 
-        The second attempt's error ends the run. No name has been settled by then, so a later
+        A playlist found by the second attempt is refused too, before anything is saved. The
+        second attempt's error ends the run. No name has been settled by then, so a later
         retry of the task still claims one.
         """
         try:
-            return self._extract(ydl)
+            info = self._extract(ydl)
+            if info:
+                return info
+            logger.warning("Task %s metadata pre-extraction found nothing; trying again", self.task.id)
         except (DownloadCancelledError, DownloadPausedError, NotASingleVideoError):
             # A cancel or pause while a request waited for a host's cooldown, or a playlist.
             raise

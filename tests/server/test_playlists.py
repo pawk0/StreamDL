@@ -121,8 +121,9 @@ def test_playlist_of_one_video_downloads_it(manager, isolated_env, site):
 
 
 @pytest.mark.manual_dispatch
-def test_several_videos_are_refused_after_a_failed_first_extraction(manager, isolated_env, monkeypatch, site):
-    """A failed pre-extraction does not end the task; the download then extracts again."""
+@pytest.mark.parametrize("raises", [True, False], ids=["error", "nothing"])
+def test_several_videos_are_refused_after_a_failed_first_extraction(manager, isolated_env, monkeypatch, site, raises):
+    """A pre-extraction that fails or finds nothing does not end the task; it is tried again."""
     failed = False
     extract_info = yt_dlp.YoutubeDL.extract_info
 
@@ -130,7 +131,9 @@ def test_several_videos_are_refused_after_a_failed_first_extraction(manager, iso
         nonlocal failed
         if not failed:
             failed = True
-            raise DownloadError("temporary failure")
+            if raises:
+                raise DownloadError("temporary failure")
+            return None
         return extract_info(self, url, download=download, **kwargs)
 
     monkeypatch.setattr(yt_dlp.YoutubeDL, "extract_info", fails_first)
