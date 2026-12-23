@@ -5,6 +5,7 @@ from typing import Any, cast
 import pytest
 import yt_dlp
 from yt_dlp.downloader.common import FileDownloader
+from yt_dlp.downloader.external import FFmpegFD
 from yt_dlp.downloader.fragment import FragmentFD
 from yt_dlp.downloader.hls import HlsFD
 from yt_dlp.downloader.http import HttpFD
@@ -28,6 +29,8 @@ PATCHED_METHODS = [
     (HlsFD, "real_download"),
     (HttpFD, "real_download"),
     (FileDownloader, "download"),
+    (FFmpegFD, "download"),
+    (FFmpegFD, "_call_downloader"),
 ]
 
 

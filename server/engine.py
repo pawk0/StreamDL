@@ -18,6 +18,7 @@ from yt_dlp.networking.exceptions import RequestError, SSLError, TransportError
 from yt_dlp.utils import ContentTooShortError, DownloadError, ReExtractInfo, replace_extension
 
 from server.cleanup import release_file_handles
+from server.completeness import EXPECTED_SIZE_PARAM
 from server.config import (
     Settings,
     clamp_concurrent_fragments,
@@ -795,7 +796,9 @@ class _DownloadJob:
                 estimate = estimate_task_space(task, info)
                 if estimate is not None:
                     self.space_estimate = estimate
-                for found in (estimate, hinted_estimate(task, info)):
+                hint = hinted_estimate(task, info)
+                ydl.params[EXPECTED_SIZE_PARAM] = hint.download if hint else None
+                for found in (estimate, hint):
                     if found is not None:
                         task.offer_estimate(found.download, found.kind)
                 task.size_checked = True
