@@ -316,7 +316,7 @@ def ensure_reserve(directory: str, min_free_bytes: int) -> None:
         )
 
 
-def _error_chain(err: BaseException | None) -> Iterator[BaseException]:
+def error_chain(err: BaseException | None) -> Iterator[BaseException]:
     """`err` and the errors it wraps: yt-dlp's DownloadError.exc_info, then __cause__/__context__."""
     seen: set[int] = set()
     while err is not None and id(err) not in seen:
@@ -329,12 +329,12 @@ def _error_chain(err: BaseException | None) -> Iterator[BaseException]:
 
 def find_space_error(err: BaseException | None) -> InsufficientDiskSpaceError | None:
     """The InsufficientDiskSpaceError behind `err`, if any (yt-dlp may wrap hook errors)."""
-    return next((e for e in _error_chain(err) if isinstance(e, InsufficientDiskSpaceError)), None)
+    return next((e for e in error_chain(err) if isinstance(e, InsufficientDiskSpaceError)), None)
 
 
 def is_disk_full_error(err: BaseException | None) -> bool:
     """True when `err` (or an error it wraps) reports a full disk or exhausted quota."""
-    for e in _error_chain(err):
+    for e in error_chain(err):
         if isinstance(e, OSError) and e.errno in _DISK_FULL_ERRNOS:
             return True
         if any(marker in str(e).lower() for marker in _DISK_FULL_MARKERS):

@@ -493,7 +493,7 @@ def test_untitled_task_never_takes_another_files_name(site, manager, isolated_en
     """The name is only known, and claimed, once an extraction succeeds."""
     earlier = isolated_env["download_dir"] / "clip.mp4"
     earlier.write_bytes(b"another video")
-    site.routes["/clip.mp4"] = lambda hit: 503 if hit <= failures else MP4
+    site.routes["/clip.mp4"] = lambda hit: 404 if hit <= failures else MP4
 
     task = manager.add_task(site.base + "/clip.mp4")
     manager._execute_download(task)
