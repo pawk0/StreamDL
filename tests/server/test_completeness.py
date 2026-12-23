@@ -1,7 +1,6 @@
 """A download only completes with the whole video: server/completeness.py, server/ffmpeg_guard.py."""
 
 import re
-import shutil
 import subprocess
 import threading
 from collections import Counter
@@ -14,12 +13,12 @@ import pytest
 from Cryptodome.Cipher import AES
 from Cryptodome.Util.Padding import pad
 from yt_dlp.postprocessor.ffmpeg import FFmpegFixupM3u8PP
-from yt_dlp.utils import PostProcessingError
 
 from server import engine, ffmpeg_guard
 from server.completeness import looks_cut_short
 from server.engine import execute_download
 from server.task import DownloadTask
+from tests.media import needs_ffmpeg
 
 PACKET = 188
 RETRIES = 2
@@ -293,15 +292,13 @@ def test_resumed_file_served_in_windows_is_completed(site, tmp_path):
 
 @pytest.fixture(scope="module")
 def video_segments(tmp_path_factory) -> list[bytes]:
-    """Four one-second segments of real video; skips the test without ffmpeg."""
-    if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
-        pytest.skip("needs ffmpeg and ffprobe")
+    """Four one-second segments of real video."""
     folder = tmp_path_factory.mktemp("video")
     subprocess.run(
         ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=64x64:r=10", "-t", "4",
          "-c:v", "mpeg2video", "-g", "10", "-f", "hls", "-hls_time", "1", "-hls_list_size", "0",
-         "-hls_segment_filename", str(folder / "%d.ts"), str(folder / "index.m3u8")],
-        check=True, stdin=subprocess.DEVNULL,
+         "-hls_segment_filename", "%d.ts", "index.m3u8"],
+        cwd=folder, check=True, stdin=subprocess.DEVNULL,
     )
     return [(folder / f"{i}.ts").read_bytes() for i in range(4)]
 
@@ -319,6 +316,7 @@ def _frames(path: str | None) -> int:
 SAMPLE_AES = '#EXT-X-KEY:METHOD=SAMPLE-AES,URI="key.bin"\n#EXT-X-KEY:METHOD=NONE\n'
 
 
+@needs_ffmpeg
 @pytest.mark.parametrize("bad", [None, 404, "cut"], ids=["all-served", "missing", "cut-short"])
 def test_ffmpeg_download_fails_when_segments_are_lost(site, tmp_path, video_segments, bad):
     url = site.hls(video_segments, header=SAMPLE_AES)
@@ -359,6 +357,7 @@ def test_playlist_that_only_lacks_its_end_marker_downloads_whole(site, tmp_path,
     assert playlist_wait == waits
 
 
+@needs_ffmpeg
 @pytest.mark.usefixtures("playlist_wait")
 @pytest.mark.parametrize(
     ("header", "bad", "frames"),
@@ -385,32 +384,3 @@ def test_live_recording(site, tmp_path, video_segments, caplog, header, bad, fra
     assert task.status == "completed", task.error_message
     assert _frames(task.filepath) == frames
     assert ("recording has gaps" in caplog.text) is (bad is not None)
-
-
-# --- Interrupted post-processing -------------------------------------------------------------
-
-
-@pytest.mark.parametrize("how", ["pause", "failure"])
-def test_interrupted_fixup_runs_again(site, tmp_path, monkeypatch, video_segments, how):
-    url = site.hls(video_segments)
-    task = DownloadTask("whole", url, title="Clip")
-    original = FFmpegFixupM3u8PP.run
-
-    def interrupted(self: Any, info: Any) -> Any:
-        monkeypatch.setattr(FFmpegFixupM3u8PP, "run", original)
-        if how == "failure":
-            raise PostProcessingError("Conversion failed!")
-        task.pause_requested = True
-        engine.raise_if_interrupted(task)
-
-    monkeypatch.setattr(FFmpegFixupM3u8PP, "run", interrupted)
-    execute_download(task, str(tmp_path), resolver=lambda *_: None)
-    assert task.status == ("failed" if how == "failure" else "pausing")
-
-    task.reset_for_retry()
-    task.status = "queued"
-    execute_download(task, str(tmp_path), resolver=lambda *_: None)
-
-    # An MP4 file, not the MPEG-TS stream under an .mp4 name.
-    assert _output(task)[4:8] == b"ftyp"
-    assert site.hits["/0.ts"] == 1

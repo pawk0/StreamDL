@@ -1,6 +1,6 @@
 """yt-dlp patches that keep foreign data out of a download's file.
 
-Three things yt-dlp does not check are checked here (applied by server/patches.py):
+Two things yt-dlp does not check are checked here (applied by server/patches.py):
 
 1. A partial file is only continued from the stream it came from. yt-dlp resumes by position
    alone, a byte offset or a fragment index, so after a fresh extraction it would join
@@ -10,9 +10,6 @@ Three things yt-dlp does not check are checked here (applied by server/patches.p
 
 2. A text reply to a fragment request (an error page sent with HTTP 200) is a failed fragment,
    so the usual fragment retries apply, instead of being appended as if it were media.
-
-3. A file that an earlier run downloaded but did not finish post-processing is repaired by the
-   run that takes it over, as if that run had downloaded it.
 """
 
 import glob
@@ -407,12 +404,7 @@ def _patch_finished_streams() -> None:
                         path.replace(self.temp_name(filename))
                     else:
                         path.unlink()
-        kept = isinstance(filename, str) and filename != "-" and Path(filename).is_file()
-        success, downloaded = original_download(self, filename, info_dict, *args, **kwargs)
-        # yt-dlp repairs a file (MPEG-TS in an .mp4, for one) only in the run that downloaded
-        # it. One still in the staging folder comes from a run stopped before its
-        # post-processing ended, so it may still need that.
-        return success, downloaded or kept
+        return original_download(self, filename, info_dict, *args, **kwargs)
 
     fragment_type._finish_frag_download = finish_frag_download
     downloader_type.download = download
