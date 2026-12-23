@@ -95,7 +95,7 @@ def site(monkeypatch):
             total = len(body)
             asked = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
             if asked and path in state.mislabelled:
-                part = f"{asked[1]}-{asked[2]}" if state.mislabelled[path] == "requested" else f"0-{total - 1}"
+                part = f"{int(asked[1])}-{int(asked[2])}" if state.mislabelled[path] == "requested" else f"0-{total - 1}"
                 self.send_response(206)
                 self.send_header("Content-Range", f"bytes {part}/{total}")
             elif asked and path not in state.no_ranges:
