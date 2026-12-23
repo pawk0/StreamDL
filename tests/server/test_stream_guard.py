@@ -22,7 +22,14 @@ from server.config import save_settings
 from server.engine import build_ydl_options, execute_download
 from server.stream_guard import SAMPLE_BYTES
 from server.task import DownloadTask
-from server.utils import foreign_payload, staging_dir, text_payload
+from server.utils import (
+    _FOREIGN_START_BYTES,
+    _SCAN_CHUNK_BYTES,
+    foreign_payload,
+    read_foreign_payload,
+    staging_dir,
+    text_payload,
+)
 
 RETRIES = 2
 ERROR_PAGE = b"<!DOCTYPE html><html><body>Link expired</body></html>"
@@ -495,8 +502,19 @@ def test_video_segments_behind_an_image_header_download(site, tmp_path):
         (b"", None),
     ],
 )
-def test_foreign_payload(data, expected):
+def test_foreign_payload(tmp_path, data, expected):
+    path = tmp_path / "segment"
+    path.write_bytes(data)
     assert foreign_payload(data) == expected
+    assert read_foreign_payload(path) == expected
+
+
+@pytest.mark.parametrize("before_boundary", [0, 1, 200, 376, 377])
+def test_media_across_two_reads_of_an_image_file_is_found(tmp_path, before_boundary):
+    boundary = _FOREIGN_START_BYTES + _SCAN_CHUNK_BYTES
+    path = tmp_path / "segment"
+    path.write_bytes(PNG.ljust(boundary - before_boundary, b"\x00") + TS[:377] + bytes(1000))
+    assert read_foreign_payload(path) is None
 
 
 def test_mislabelled_video_segments_download(site, tmp_path):

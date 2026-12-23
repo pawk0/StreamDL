@@ -376,6 +376,12 @@ _FOREIGN_STARTS = (
 _FOREIGN_START_BYTES = 12
 # Three MPEG-TS packets in a row, or the box that starts an MP4 fragment or file.
 _HIDDEN_MEDIA = re.compile(rb"\x47[\s\S]{187}\x47[\s\S]{187}\x47|ftyp|styp|moof")
+_HIDDEN_MEDIA_BYTES = 2 * 188 + 1
+_SCAN_CHUNK_BYTES = 256 * 1024
+
+
+def _foreign_kind(head: bytes) -> str | None:
+    return next((name for start, name in _FOREIGN_STARTS if start.match(head)), None)
 
 
 def foreign_payload(data: bytes) -> str | None:
@@ -383,14 +389,20 @@ def foreign_payload(data: bytes) -> str | None:
 
     Some hosts put a small image in front of real video segments; those count as media.
     """
-    kind = next((name for start, name in _FOREIGN_STARTS if start.match(data)), None)
+    kind = _foreign_kind(data)
     return None if kind is None or _HIDDEN_MEDIA.search(data) else kind
 
 
 def read_foreign_payload(path: str | Path) -> str | None:
-    """What a file is if it is not media (see foreign_payload). Reads all of it only if in doubt."""
+    """What a file is if it is not media (see foreign_payload). Holds only a part of it in memory."""
     with Path(path).open("rb") as f:
-        head = f.read(_FOREIGN_START_BYTES)
-        if not any(start.match(head) for start, _ in _FOREIGN_STARTS):
+        window = f.read(_FOREIGN_START_BYTES)
+        kind = _foreign_kind(window)
+        if kind is None:
             return None
-        return foreign_payload(head + f.read())
+        while chunk := f.read(_SCAN_CHUNK_BYTES):
+            # Keep enough of the last chunk to find a match that spans both.
+            window = window[-(_HIDDEN_MEDIA_BYTES - 1):] + chunk
+            if _HIDDEN_MEDIA.search(window):
+                return None
+    return kind
