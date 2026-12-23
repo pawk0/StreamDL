@@ -5,6 +5,7 @@ from typing import Any, cast
 
 import pytest
 import yt_dlp
+from yt_dlp.extractor.generic import GenericIE
 from yt_dlp.utils import DownloadError
 
 from server.engine import build_ydl_options
@@ -53,6 +54,48 @@ def test_link_with_several_videos_fails_without_saving_any(manager, isolated_env
 
     assert task.status == "failed"
     assert "several videos" in (task.error_message or "")
+    assert _files(isolated_env["download_dir"]) == []
+
+
+@pytest.fixture
+def unavailable_first(monkeypatch):
+    """Make every feed start with an entry yt-dlp cannot offer, as extractors report removed videos."""
+    extract_rss = GenericIE._extract_rss
+
+    def with_missing_entry(self, *args):
+        result = extract_rss(self, *args)
+        return {**result, "entries": [None, *result["entries"]]}
+
+    monkeypatch.setattr(GenericIE, "_extract_rss", with_missing_entry)
+
+
+@pytest.mark.manual_dispatch
+@pytest.mark.parametrize("links", [
+    ("empty.xml", "a.mp4", "b.mp4"),
+    ("a.mp4", "empty.xml", "b.mp4"),
+    ("a.mp4", "a.mp4", "b.mp4"),
+], ids=["empty-first", "empty-second", "duplicate"])
+def test_other_videos_behind_an_entry_without_one_are_noticed(manager, isolated_env, site, links):
+    """Only two entries are looked up, so one that holds no video must not hide those after it."""
+    site("empty.xml")
+    task = manager.add_task(site("feed.xml", *links), title="Clip")
+    manager._execute_download(task)
+
+    assert task.status == "failed"
+    assert "several videos" in (task.error_message or "")
+    assert _files(isolated_env["download_dir"]) == []
+
+
+@pytest.mark.manual_dispatch
+@pytest.mark.parametrize(("links", "message"), [((), "no video"), (("a.mp4", "b.mp4"), "several videos")])
+def test_unavailable_entry_never_reads_as_completed(
+    manager, isolated_env, site, unavailable_first, links, message,
+):
+    task = manager.add_task(site("feed.xml", *links), title="Clip")
+    manager._execute_download(task)
+
+    assert task.status == "failed"
+    assert message in (task.error_message or "")
     assert _files(isolated_env["download_dir"]) == []
 
 
