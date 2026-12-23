@@ -10,7 +10,7 @@ from typing import override
 import pytest
 
 from server.downloader import DuplicateTaskError
-from server.engine import execute_download
+from server.engine import apply_info_metadata, execute_download
 from server.task import DownloadTask
 from server.utils import get_unique_base, sanitize_filename, title_stem
 
@@ -232,6 +232,36 @@ def test_case_insensitivity_collision(manager):
     # Different URL differing in case -> Disambiguated
     t2 = manager.add_task(url=url2, title="vid_example")
     assert t2.title == "vid_example (1)"
+
+
+def test_renamed_task_still_rejects_its_original_title(manager):
+    """A task that got a counter is matched by the title it was added with and by its new one."""
+    manager.add_task(url="https://example.com/v1", title="Clip")
+    renamed = manager.add_task(url="https://example.com/v2", title="Clip")
+    assert renamed.title == "Clip (1)"
+
+    for title in ("Clip", "clip", "Clip (1)"):
+        with pytest.raises(DuplicateTaskError):
+            manager.add_task(url="https://example.com/v2", title=title)
+
+    # A title of its own is still a separate download.
+    assert manager.add_task(url="https://example.com/v2", title="Other").title == "Other"
+    assert manager.add_task(url="https://example.com/v3", title="Clip").title == "Clip (2)"
+
+
+def test_untitled_task_still_rejects_its_url_after_extraction(manager, client):
+    """An untitled task that has adopted the extracted title still matches an untitled request."""
+    url = "https://example.com/watch"
+    task = manager.add_task(url=url)
+    apply_info_metadata(task, {"title": "Real Title"})
+    assert task.title == "Real Title"
+
+    assert client.post("/api/download", json={"url": url}).status_code == 409
+    with pytest.raises(DuplicateTaskError):
+        manager.add_task(url=url, title="Real Title")
+
+    assert manager.cancel_task(task.id)
+    assert client.post("/api/download", json={"url": url}).status_code == 200
 
 
 def test_cancelled_task_releases_reservation(manager):

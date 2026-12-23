@@ -29,13 +29,21 @@ logger = logging.getLogger("video_dl.downloader")
 
 
 class DuplicateTaskError(ValueError):
-    """Raised when an identical task (same sanitized title and URL) is already queued or downloading."""
+    """Raised when an equivalent task (see _raise_if_duplicate_locked) is already queued or downloading."""
 
 
 def _title_key(title: str | None) -> str | None:
     """Case-insensitive identity of a task's output name; None for a placeholder title."""
     stem = title_stem(title)
     return stem.lower() if stem else None
+
+
+def _task_title_keys(task: DownloadTask) -> set[str | None]:
+    """The names a task goes by: the title it was added with and the one it has now.
+
+    They differ once a counter was appended or a placeholder gave way to the extracted title.
+    """
+    return {_title_key(task.requested_title), _title_key(task.title)}
 
 
 # Where move_task can put a queued task, relative to the other queued tasks.
@@ -116,21 +124,18 @@ class DownloadManager:
         if any(thread.is_alive() for thread in threads):
             logger.warning("Download shutdown timed out; partial files retained")
 
-    def _raise_if_duplicate_locked(self, url: str, title: str | None, exclude_id: str | None = None) -> None:
-        """Reject a task whose sanitized title and URL match a live task (call under the lock)."""
+    def _raise_if_duplicate_locked(self, url: str, titles: set[str | None], exclude_id: str | None = None) -> None:
+        """Reject a task that has the URL and one of the title keys of a live task (call under the lock).
+
+        `titles` holds _title_key values; None matches a task added without a usable title.
+        """
         norm_url = normalize_url(url)
-        key = _title_key(title)
         for existing in self.tasks.values():
             if existing.id == exclude_id or existing.status not in LIVE_STATUSES:
                 continue
-            # Same URL and the same output name, or both without a usable title.
-            if _title_key(existing.title) != key or normalize_url(existing.url) != norm_url:
+            if normalize_url(existing.url) != norm_url or titles.isdisjoint(_task_title_keys(existing)):
                 continue
-            if key:
-                raise DuplicateTaskError(
-                    f"Task with name '{title}' and URL '{url}' is already queued or downloading"
-                )
-            raise DuplicateTaskError(f"Task for '{url}' is already queued or downloading")
+            raise DuplicateTaskError(f"Task '{existing.title}' for '{url}' is already queued or downloading")
 
     def add_task(
         self,
@@ -147,7 +152,7 @@ class DownloadManager:
         task_id = str(uuid.uuid4())[:8]
 
         with self._lock:
-            self._raise_if_duplicate_locked(url, title)
+            self._raise_if_duplicate_locked(url, {_title_key(title)})
 
             # A placeholder title reserves nothing; the worker claims the extracted name.
             final_title = title
@@ -164,6 +169,7 @@ class DownloadManager:
                 provider_name=provider_name,
                 page_url=page_url,
             )
+            task.requested_title = title
             # A size the page states ranks below a length the browser saw, whichever comes
             # first. Only size_hint can later count as measured.
             if size_estimate:
@@ -293,7 +299,7 @@ class DownloadManager:
             if self._has_live_worker_locked(task_id):
                 # The failed worker has still not unwound; starting now would overlap it.
                 return False
-            self._raise_if_duplicate_locked(task.url, task.title, exclude_id=task_id)
+            self._raise_if_duplicate_locked(task.url, _task_title_keys(task), exclude_id=task_id)
 
             # The retry keeps its output name, so it must not share it with a live task.
             clean_title = title_stem(task.title)

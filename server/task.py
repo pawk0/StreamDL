@@ -120,6 +120,9 @@ class DownloadTask:
         # The webpage the stream was found on; display only, never sent with requests.
         self.page_url = page_url
         self.title = title or "Fetching info..."
+        # The title the task was added with, before a counter or the extracted title changed
+        # it. Kept so that adding the same download again is recognized as a duplicate.
+        self.requested_title = title
         self.quality = quality
         self.format = fmt
         self.headers = headers or {}
