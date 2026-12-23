@@ -88,6 +88,22 @@ def test_retry_rejects_tasks_that_have_not_failed(client, manager, status):
     assert client.post("/api/retry/missing").status_code == 409
 
 
+@pytest.mark.manual_dispatch
+def test_retry_rejects_a_live_copy_that_got_a_counter(client, manager):
+    """The same download added again after a failure is a duplicate despite its " (1)"."""
+    failed = manager.add_task("https://example.com/a.mp4", title="My Clip")
+    failed.status = "failed"
+    again = manager.add_task(failed.url, title="My Clip")
+    assert again.title == "My Clip (1)"
+
+    assert client.post(f"/api/retry/{failed.id}").status_code == 409
+    assert failed.status == "failed"
+
+    assert manager.cancel_task(again.id)
+    assert client.post(f"/api/retry/{failed.id}").status_code == 200
+    assert failed.status == "queued"
+
+
 @pytest.mark.parametrize("conflict", ["same-task", "same-filename"])
 @pytest.mark.manual_dispatch
 def test_retry_rejects_live_duplicates(client, manager, conflict):
