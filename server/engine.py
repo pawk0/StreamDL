@@ -18,6 +18,7 @@ from yt_dlp.networking.exceptions import RequestError, SSLError, TransportError
 from yt_dlp.utils import ContentTooShortError, DownloadError, ReExtractInfo, replace_extension
 
 from server.cleanup import release_file_handles
+from server.completeness import EXPECTED_SIZE_PARAM
 from server.config import (
     Settings,
     clamp_concurrent_fragments,
@@ -720,6 +721,8 @@ class _DownloadJob:
         self.staging = str(Path(staging_dir(download_dir)).absolute())
         # Kept from an earlier run when a later pre-extraction yields no estimate.
         self.space_estimate: SpaceEstimate | None = None
+        # The length the browser saw for the selected file, when it is that very file.
+        self.expected_size: int | None = None
 
     def run_with_tls_fallback(self, opts: dict[str, Any]) -> None:
         """Run the download; on a certificate failure apply the configured TLS mode.
@@ -796,8 +799,10 @@ class _DownloadJob:
         with open_ydl(opts, self.url, self.headers) as ydl:
             extracted = self._prepare(ydl)
             raise_if_interrupted(task)
+            # yt-dlp keeps the dict it is given, so its downloaders see this.
+            opts[EXPECTED_SIZE_PARAM] = self.expected_size
 
-            # Keep the same naming policy even if metadata pre-extraction failed.
+            # Keep the same naming policy even if no name could be planned.
             if not task.output_template:
                 task.output_template = opts["outtmpl"]
 
@@ -811,18 +816,13 @@ class _DownloadJob:
             _reject_text_output(task)
 
     def _download(self, ydl: Any, extracted: dict[str, Any] | None) -> Any:
-        """Download from the pre-extraction result; extract again only when there is none.
+        """Download from the pre-extraction result; extract again only when it cannot be used.
 
         Extracting again would repeat every page and manifest request, which hosts that
         rate-limit count against the download. The result is reused the way yt-dlp's
         --load-info-json does: without its selection keys, so the formats are selected again
         from the stored list, against the output template _prepare pinned.
         """
-        if extracted is None:
-            # The pre-extraction failed. Extract first here too, to refuse a playlist before saving anything.
-            extracted = ydl.extract_info(self.url, download=False)
-            if extracted:
-                _require_single_video(extracted)
         if extracted and extracted.get("_type", "video") == "video":
             reusable = ydl.sanitize_info(dict(extracted), remove_private_keys=True)
             try:
@@ -833,32 +833,49 @@ class _DownloadJob:
         return ydl.extract_info(self.url, download=True)
 
     def _prepare(self, ydl: Any) -> dict[str, Any] | None:
-        """Extract metadata without downloading: title, thumbnail, space estimate and name.
+        """Extract the metadata before downloading; try again if that fails or finds nothing.
 
-        Returns the extraction result for the download to reuse, or None when it failed.
+        A playlist found by the second attempt is refused too, before anything is saved. The
+        second attempt's error ends the run. No name has been settled by then, so a later
+        retry of the task still claims one.
         """
-        task = self.task
         try:
-            info = ydl.extract_info(self.url, download=False)
+            info = self._extract(ydl)
             if info:
-                apply_info_metadata(task, info)
-                _require_single_video(info)
-                # Only yt-dlp's own estimate counts towards the disk-space check.
-                estimate = estimate_task_space(task, info)
-                if estimate is not None:
-                    self.space_estimate = estimate
-                for found in (estimate, hinted_estimate(task, info)):
-                    if found is not None:
-                        task.offer_estimate(found.download, found.kind)
-                task.size_checked = True
-                self._claim_planned_name(ydl, info)
-            return info or None
+                return info
+            logger.warning("Task %s metadata pre-extraction found nothing; trying again", self.task.id)
         except (DownloadCancelledError, DownloadPausedError, NotASingleVideoError):
             # A cancel or pause while a request waited for a host's cooldown, or a playlist.
             raise
-        except Exception as extract_err:  # noqa: BLE001 - non-fatal pre-extraction failure should not abort download
-            logger.warning("Task %s metadata pre-extraction failed; retrying download: %s", task.id, redact_message(str(extract_err)))
+        except Exception as extract_err:  # noqa: BLE001 - any failed first attempt is worth a second one
+            logger.warning(
+                "Task %s metadata pre-extraction failed; trying again: %s", self.task.id, redact_message(str(extract_err)),
+            )
+        return self._extract(ydl)
+
+    def _extract(self, ydl: Any) -> dict[str, Any] | None:
+        """Extract metadata without downloading: title, thumbnail, space estimate and name.
+
+        Returns the extraction result for the download to reuse, or None when there is none.
+        """
+        task = self.task
+        info = ydl.extract_info(self.url, download=False)
+        if not info:
             return None
+        apply_info_metadata(task, info)
+        _require_single_video(info)
+        # Only yt-dlp's own estimate counts towards the disk-space check.
+        estimate = estimate_task_space(task, info)
+        if estimate is not None:
+            self.space_estimate = estimate
+        hint = hinted_estimate(task, info)
+        self.expected_size = hint.download if hint else None
+        for found in (estimate, hint):
+            if found is not None:
+                task.offer_estimate(found.download, found.kind)
+        task.size_checked = True
+        self._claim_planned_name(ydl, info)
+        return info
 
     def _claim_planned_name(self, ydl: Any, info: Mapping[str, Any]) -> None:
         """Claim a collision-free name for the planned file and pin it in the output template."""

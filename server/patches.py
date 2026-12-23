@@ -18,7 +18,9 @@ from yt_dlp.downloader.hls import HlsFD
 from yt_dlp.networking.common import Request, RequestHandler, Response
 from yt_dlp.networking.exceptions import HTTPError
 
+from server.completeness import apply_completeness_checks
 from server.diagnostics import redact_url, summarize_cookies, summarize_headers
+from server.ffmpeg_guard import apply_ffmpeg_guard
 from server.ratelimit import REQUEST_GATE_PARAM, RequestGate
 from server.stream_guard import apply_stream_guard
 
@@ -100,6 +102,14 @@ def apply_ytdlp_patches() -> None:
     7. Stream guard:
        A partial file is only continued from the stream it came from, and a text reply to a
        fragment request is retried instead of saved as media (see server/stream_guard.py).
+
+    8. Completeness:
+       A transfer that ended early is noticed even when the server stated no length, and a
+       fragment whose server ignored its byte range fails (see server/completeness.py).
+
+    9. ffmpeg downloads:
+       A playlist that only lacks its end marker is not treated as live, and a download fails
+       when ffmpeg skipped segments of it (see server/ffmpeg_guard.py).
     """
     _patch_determine_ext()
     _patch_http_headers()
@@ -108,7 +118,9 @@ def apply_ytdlp_patches() -> None:
     _patch_fragment_output()
     _patch_hls_live_warning()
     # After the other fragment patches: these wrap them.
+    patch_once(apply_completeness_checks)()
     patch_once(apply_stream_guard)()
+    patch_once(apply_ffmpeg_guard)()
 
 
 def _media_ext_from_query(url: str, determine_ext: Callable[..., str | None]) -> str | None:
