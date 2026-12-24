@@ -185,7 +185,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     pageUrl.title = activeTab.url || "";
 
     if (activeTab.title && inputVideoTitle) {
-      inputVideoTitle.value = cleanVideoTitle(activeTab.title);
+      inputVideoTitle.value = cleanVideoTitle(activeTab.title, activeTab.url);
     }
   }
 
