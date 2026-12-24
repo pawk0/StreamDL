@@ -26,7 +26,7 @@ jobs:
           playwright: "true"
           ffmpeg: "true"
       - name: Upgrade yt-dlp (as setup.bat does)
-        run: uv pip install --upgrade yt-dlp
+        run: uv pip install --upgrade-package yt-dlp -r pyproject.toml
       - name: Show yt-dlp version
         run: uv run --no-sync yt-dlp --version
       # --no-sync keeps uv from reverting yt-dlp to the locked version.
@@ -50,6 +50,6 @@ jobs:
           # Real HLS downloads are remuxed to mp4.
           ffmpeg: "true"
       - name: Upgrade yt-dlp (as setup.bat does)
-        run: uv pip install --upgrade yt-dlp
+        run: uv pip install --upgrade-package yt-dlp -r pyproject.toml
       - name: Pytest (live)
         run: uv run --no-sync pytest -m live -ra

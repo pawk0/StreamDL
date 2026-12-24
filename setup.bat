@@ -25,9 +25,10 @@ if "%DEV%"=="1" (
 if errorlevel 1 goto install_failed
 
 rem Sites change often, so yt-dlp is always moved to its newest release
-rem instead of staying on the version pinned in uv.lock.
+rem instead of staying on the version pinned in uv.lock. Reading pyproject.toml
+rem keeps its extras, whose YouTube scripts must match the yt-dlp version.
 echo [*] Updating yt-dlp to the latest release...
-uv pip install --python ".venv\Scripts\python.exe" --upgrade yt-dlp
+uv pip install --python ".venv\Scripts\python.exe" --upgrade-package yt-dlp -r pyproject.toml
 if errorlevel 1 goto install_failed
 
 if not "%DEV%"=="1" goto done
