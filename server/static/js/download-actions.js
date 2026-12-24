@@ -27,6 +27,10 @@ export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilt
   const selectQuality = document.getElementById('select-quality');
   const selectFormat = document.getElementById('select-format');
 
+  const downloadAgain = document.getElementById('download-again');
+  const downloadAgainText = document.getElementById('download-again-text');
+  const btnDownloadAgain = document.getElementById('btn-download-again');
+
   const tasksContainer = document.getElementById('tasks-container');
   let lastMove = null;
   const btnClearCompleted = document.getElementById('btn-clear-completed');
@@ -35,6 +39,7 @@ export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilt
   // Preselect the saved default quality/format. On load a choice the user already
   // changed wins; after a settings save (force) the new defaults always apply.
   function applyDefaults(settings, { force = false } = {}) {
+    if (force) downloadAgain.hidden = true;
     [[selectQuality, settings?.default_quality], [selectFormat, settings?.default_format]].forEach(([select, value]) => {
       if (!select || typeof value !== 'string') return;
       if (!force && select.dataset.userChanged) return;
@@ -145,19 +150,20 @@ export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilt
     }
   });
 
-  // Add Download Form
-  formDownload.addEventListener('submit', async (e) => {
-    e.preventDefault();
+  // Queues what the form holds. With `warn`, the server refuses a download that has already
+  // finished and is still on disk, and the notice under the form offers to download it again.
+  async function submitDownload({ warn }) {
     const url = inputUrl.value.trim();
     if (!url) return;
 
     const payload = {
       url: url,
       quality: selectQuality.value,
-      format: selectFormat.value
+      format: selectFormat.value,
+      warn_if_downloaded: warn
     };
 
-    await withDisabled([btnSubmitDownload], async () => {
+    await withDisabled([btnSubmitDownload, btnDownloadAgain], async () => {
       let res;
       try {
         res = await fetch('/api/download', {
@@ -171,6 +177,12 @@ export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilt
       }
       // An unhandled server error answers in plain text, not JSON.
       const data = await res.json().catch(() => null);
+      if (data?.already_downloaded) {
+        downloadAgainText.textContent = apiError(data, 'You already downloaded this');
+        downloadAgain.hidden = false;
+        return;
+      }
+      downloadAgain.hidden = true;
       if (!res.ok || !data?.success) {
         showToast(apiError(data, 'Failed to queue download'), 'error');
         return;
@@ -179,7 +191,20 @@ export function initDownloadActions({ refresh: fetchQueue, openMapModal, setFilt
       inputUrl.value = '';
       fetchQueue();
     });
+  }
+
+  // Add Download Form
+  formDownload.addEventListener('submit', (e) => {
+    e.preventDefault();
+    submitDownload({ warn: true });
   });
+  btnDownloadAgain.addEventListener('click', async () => {
+    await submitDownload({ warn: false });
+    // The button is hidden now unless the server could not be reached.
+    if (downloadAgain.hidden) inputUrl.focus({ preventScroll: true });
+  });
+  // The notice is about the link, quality and format that were sent, not about edited ones.
+  formDownload.addEventListener('input', () => { downloadAgain.hidden = true; });
 
   // Open Downloads Folder Button
   btnOpenFolder.addEventListener('click', () => {

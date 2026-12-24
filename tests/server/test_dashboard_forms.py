@@ -132,6 +132,77 @@ def test_submit_buttons_ignore_a_second_click_while_saving(browser, opener, butt
         page.close()
 
 
+ALREADY_DOWNLOADED = "You already downloaded this in the same quality and format"
+
+
+def open_with_download_warning(browser):
+    """The dashboard after submitting a link that was already downloaded, and the requests it sent."""
+    page = open_rendered_dashboard(browser, [], styled=True)
+    sent = []
+
+    def answer(route):
+        sent.append(route.request.post_data_json)
+        if sent[-1].get("warn_if_downloaded"):
+            route.fulfill(status=409, json={
+                "success": False, "error": ALREADY_DOWNLOADED, "already_downloaded": True})
+        else:
+            route.fulfill(json={"success": True})
+
+    page.route(f"{BASE_TEST_URL}/api/download", answer)
+    page.goto(f"{BASE_TEST_URL}/")
+    expect(page.locator("#download-again")).to_be_hidden()
+    page.locator("#input-url").fill("https://example.com/v")
+    page.locator("#input-url").press("Enter")
+    expect(page.locator("#download-again")).to_be_visible()
+    return page, sent
+
+
+def test_downloaded_link_can_be_downloaded_again(browser):
+    page, sent = open_with_download_warning(browser)
+    try:
+        notice = page.locator("#download-again")
+        expect(page.locator("#download-again-text")).to_have_text(ALREADY_DOWNLOADED)
+        expect(page.locator("#toast-container .toast")).to_have_count(0)
+        expect(page.locator("#input-url")).to_have_value("https://example.com/v")
+        assert page.locator("#download-again-text").evaluate(CONTRAST_JS) >= 4.5
+
+        page.locator("#btn-download-again").click()
+        expect(page.locator("#toast-container .toast.success")).to_be_visible()
+        expect(notice).to_be_hidden()
+        expect(page.locator("#input-url")).to_have_value("")
+        expect(page.locator("#input-url")).to_be_focused()
+        assert sent == [{**sent[0], "warn_if_downloaded": True}, {**sent[0], "warn_if_downloaded": False}]
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("edit", [
+    lambda page: page.locator("#input-url").fill("https://example.com/other"),
+    lambda page: page.locator("#select-quality").select_option("720p"),
+    lambda page: page.locator("#select-format").select_option("mkv"),
+], ids=["url", "quality", "format"])
+def test_editing_the_form_withdraws_the_download_warning(browser, edit):
+    page, sent = open_with_download_warning(browser)
+    try:
+        edit(page)
+        expect(page.locator("#download-again")).to_be_hidden()
+        assert len(sent) == 1
+    finally:
+        page.close()
+
+
+def test_saving_settings_withdraws_the_download_warning(browser):
+    """Saved defaults replace the form's quality and format, so the warning no longer fits them."""
+    page, _ = open_with_download_warning(browser)
+    try:
+        open_settings(page)
+        page.locator('#form-settings button[type="submit"]').click()
+        expect(page.locator("#toast-container .toast.success")).to_be_visible()
+        expect(page.locator("#download-again")).to_be_hidden()
+    finally:
+        page.close()
+
+
 def test_reopened_mapping_dialog_stays_locked_while_saving(browser):
     """Each save rewrites the whole provider list, so a second one started early would drop the first."""
     settings = saved_settings(providers=[{"id": "site", "name": "Site", "patterns": [], "max_concurrent": None}])

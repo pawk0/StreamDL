@@ -47,9 +47,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   // message's timeout can't hide it early. Plain text wraps to at most three lines;
   // `name` (e.g. a video title) is instead shown on one line between `text` and
   // `suffix`, cut short with an ellipsis so the words around it stay visible.
-  // The full message is always in the tooltip.
+  // The full message is always in the tooltip. With `action` ({ label, run }), the banner
+  // has a button and stays until it is used, dismissed or replaced.
   let bannerTimer = null;
-  function showBanner(text, type = "success", { name, suffix = "" } = {}) {
+  function showBanner(text, type = "success", { name, suffix = "", action } = {}) {
     clearTimeout(bannerTimer);
     messageBanner.className = `message-banner ${type}`;
     messageBanner.replaceChildren();
@@ -66,15 +67,34 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
     messageBanner.appendChild(body);
     messageBanner.title = body.textContent;
-    bannerTimer = setTimeout(() => {
-      messageBanner.className = "message-banner";
-    }, 4500);
+    if (action) {
+      const button = document.createElement("button");
+      button.className = "banner-action";
+      button.textContent = action.label;
+      button.addEventListener("click", (e) => {
+        // The banner stays up, covering what is under it, until the outcome replaces it.
+        e.stopPropagation();
+        button.disabled = true;
+        action.run();
+      });
+      messageBanner.appendChild(button);
+      return;
+    }
+    bannerTimer = setTimeout(hideBanner, 4500);
+  }
+
+  function hideBanner() {
+    clearTimeout(bannerTimer);
+    messageBanner.className = "message-banner";
   }
 
   // Clicking the banner dismisses it, in case it covers a control.
-  messageBanner.addEventListener("click", () => {
-    clearTimeout(bannerTimer);
-    messageBanner.className = "message-banner";
+  messageBanner.addEventListener("click", hideBanner);
+
+  // An offer to download again is about the stream, title, quality and format that were
+  // sent, so changing one of them withdraws it.
+  document.querySelector(".main-body").addEventListener("input", () => {
+    if (messageBanner.classList.contains("warning")) hideBanner();
   });
 
   // Copy Stream URL
@@ -306,7 +326,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Queues a download through the background worker, which fills in Referer, Origin and
   // User-Agent, and a download link's cookies from the active tab. The active tab's URL
   // goes along as page_url for the dashboard.
-  // Resolves once the outcome is shown.
+  // Resolves once the outcome is shown. For a download that already finished and is still on
+  // disk, that is a question; confirming it sends the same payload without the check.
   async function queueDownload({ url, referer, headers, sizeHint, sizeEstimate }) {
     try {
       if (!(await checkServer())) {
@@ -325,11 +346,23 @@ document.addEventListener("DOMContentLoaded", async () => {
         size_hint: sizeHint,
         size_estimate: sizeEstimate,
       };
+      await sendPayload({ ...payload, warn_if_downloaded: true }, () => sendPayload(payload));
+    } catch (err) {
+      showBanner(err.message, "error");
+    }
+  }
+
+  // Sends a download and shows the outcome. `downloadAgain` runs if the user confirms
+  // downloading something they already have.
+  async function sendPayload(payload, downloadAgain) {
+    try {
       const res = await new Promise((resolve) => {
         chrome.runtime.sendMessage({ action: "SEND_DOWNLOAD", payload, tabId: activeTab ? activeTab.id : undefined }, resolve);
       });
       if (res && res.success) {
         showBanner("Queued: ", "success", { name: res.task.title || "Video", suffix: ` (${res.task.status})` });
+      } else if (res?.alreadyDownloaded && downloadAgain) {
+        showBanner(res.error, "warning", { action: { label: "Download again", run: downloadAgain } });
       } else {
         showBanner(res?.error || "Failed to queue download", "error");
       }
