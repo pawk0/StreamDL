@@ -149,8 +149,12 @@ def _read_box(f: BinaryIO, offset: int) -> tuple[int, bytes] | None:
     header = f.read(16)
     if len(header) < 8:
         return None
-    size = int.from_bytes(header[:4], "big")
-    return int.from_bytes(header[8:16], "big") if size == 1 else size, header[4:8]
+    size, kind = int.from_bytes(header[:4], "big"), header[4:8]
+    if size == 1:
+        # A large box states its size after its type. If that is cut off, the box is at least
+        # as long as its header, so it reaches past the end of the file.
+        size = int.from_bytes(header[8:], "big") if len(header) == 16 else 16
+    return size, kind
 
 
 def _index_is_whole(f: BinaryIO, offset: int, box: int, size: int) -> bool:
