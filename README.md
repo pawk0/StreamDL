@@ -138,6 +138,13 @@ uv pip install --upgrade-package yt-dlp -r pyproject.toml
 
 Start the server with `.venv/bin/python` rather than `uv run`: `uv run` re-syncs the environment and would downgrade yt-dlp to the version pinned in `uv.lock`. Use `uv sync --locked` (without `--no-dev`) to also install the development tools.
 
+Deno has no build for Alpine and other musl-based Linux systems, so leave it out there. Everything works but YouTube, which `yt-dlp` then supports only in part:
+
+```bash
+uv sync --locked --no-dev --no-install-package deno
+uv pip install --upgrade "yt-dlp[default]"
+```
+
 For detailed diagnostics, start it with `VIDEO_DL_DEBUG=1 .venv/bin/python run_server.py`.
 
 ---
