@@ -8,11 +8,12 @@ updates:
     # usually yanked first. Security updates are not delayed.
     cooldown:
       default-days: 7
-    # setup.bat always upgrades yt-dlp, and the "Latest yt-dlp" workflow tests it,
-    # so lockfile bumps for it are noise.
-    ignore:
-      - dependency-name: yt-dlp
     groups:
+      # On its own, as the update most likely to break something (server/patches.py), so it
+      # does not hold up the others. A package joins the first group that matches it. Each
+      # yt-dlp release needs one exact yt-dlp-ejs version.
+      yt-dlp:
+        patterns: ["yt-dlp", "yt-dlp-ejs"]
       python-dependencies:
         patterns: ["*"]
     commit-message:
