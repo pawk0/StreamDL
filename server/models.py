@@ -72,6 +72,10 @@ class DownloadRequest(BaseModel):
     # A size the page states for the file, such as a download button's "72.33 Mb": rounded
     # and of unknown units, so it ranks below every other estimate and never counts as measured.
     size_estimate: int | None = None
+    # Answer 409 with `already_downloaded` set, instead of queuing, when a listed completed task
+    # has the same URL, title, quality and format and its file still exists. For clients that can
+    # ask the user; send the request again without it to download anyway.
+    warn_if_downloaded: bool = False
 
     @field_validator("size_hint", "size_estimate", mode="before")
     @classmethod
@@ -252,3 +256,5 @@ class StatusResponse(QueueSummary):
 class DomainError(BaseModel):
     success: bool = False
     error: str
+    # Only sent, as true, when a download was refused because of `warn_if_downloaded`.
+    already_downloaded: bool | None = None

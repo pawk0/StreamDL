@@ -39,7 +39,7 @@ from server.config import (
     save_settings,
 )
 from server.diagnostics import apply_debug_logging, console_safe, debug_forced
-from server.downloader import DownloadManager, DuplicateTaskError, QueueMove
+from server.downloader import AlreadyDownloadedError, DownloadManager, DuplicateTaskError, QueueMove
 from server.events import QueuePublisher
 from server.log_privacy import PrivateLogFormatter, apply_log_redaction, recent_log, redact_handlers
 from server.models import (
@@ -80,9 +80,9 @@ class RevalidatingStaticFiles(StaticFiles):
         response.headers["Cache-Control"] = "no-cache"
         return response
 
-def error_response(message: str, status_code: int) -> JSONResponse:
-    """A DomainError body for a request the server refuses."""
-    return JSONResponse({"success": False, "error": message}, status_code=status_code)
+def error_response(message: str, status_code: int, **fields: Any) -> JSONResponse:
+    """A DomainError body for a request the server refuses; `fields` are its optional fields."""
+    return JSONResponse({"success": False, "error": message, **fields}, status_code=status_code)
 
 
 def error_responses(*status_codes: int) -> dict[int | str, dict[str, Any]]:
@@ -239,12 +239,18 @@ def queue_download(
             page_url=body.page_url,
             size_hint=body.size_hint,
             size_estimate=body.size_estimate,
+            warn_if_downloaded=body.warn_if_downloaded,
         )
     # Exception text stays in the log, redacted and on one line (it can quote the request's
     # title): responses carry only fixed messages.
     except DuplicateTaskError as e:
         logger.info("Refused duplicate download: %s", console_safe(str(e)))
         return error_response("This download is already queued or downloading", 409)
+    except AlreadyDownloadedError as e:
+        logger.info("Asking before downloading again: %s", console_safe(str(e)))
+        return error_response(
+            "You already downloaded this in the same quality and format", 409, already_downloaded=True
+        )
     except ValueError as e:
         logger.warning("Refused download request: %s", console_safe(str(e)))
         return error_response("Invalid download request; see the server log for details", 400)

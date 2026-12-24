@@ -410,6 +410,26 @@ body {
   flex: 1 1 350px;
 }
 
+/* "You already downloaded this", under the form. */
+.download-again {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 12px;
+  padding: 8px 12px;
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  border-radius: var(--radius-md);
+  background: rgba(245, 158, 11, 0.1);
+  color: var(--color-amber);
+  font-size: 0.9rem;
+}
+
+.download-again[hidden] {
+  display: none;
+}
+
 /* :where() keeps number inputs at element specificity so class rules
    (e.g. .provider-limit-input) still override them. */
 input[type="text"], input:where([type="number"]), select {

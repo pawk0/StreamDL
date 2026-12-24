@@ -384,7 +384,7 @@ def test_dashboard_settings_mapping_and_download_workflow(browser):
         page.locator("#input-url").fill("https://example.com/new.mp4")
         page.locator('#form-download button[type="submit"]').click()
         expect(page.locator("#input-url")).to_have_value("")
-        assert downloads == [{"url": "https://example.com/new.mp4", "quality": "best", "format": "mp4"}]
+        assert downloads == [{"url": "https://example.com/new.mp4", "quality": "best", "format": "mp4", "warn_if_downloaded": True}]
     finally:
         page.close()
 
@@ -407,7 +407,7 @@ def test_dashboard_download_form_uses_saved_default_quality_and_format(browser):
         page.locator("#input-url").fill("https://example.com/a.mp4")
         page.locator('#form-download button[type="submit"]').click()
         expect(page.locator("#input-url")).to_have_value("")
-        assert downloads[-1] == {"url": "https://example.com/a.mp4", "quality": "720p", "format": "mkv"}
+        assert downloads[-1] == {"url": "https://example.com/a.mp4", "quality": "720p", "format": "mkv", "warn_if_downloaded": True}
 
         # Saving new defaults in the settings modal updates the download form.
         page.locator("#select-quality").select_option("best")

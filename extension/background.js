@@ -428,7 +428,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     withDownloadLinkCookies(message.payload, message.tabId)
       .then(sendDownloadRequest)
       .then((res) => sendResponse(res))
-      .catch((err) => sendResponse({ success: false, error: err.message }));
+      .catch((err) => sendResponse({
+        success: false, error: err.message, alreadyDownloaded: Boolean(err.alreadyDownloaded),
+      }));
     return true;
   } else if (
     ["REGISTER_DOM_MEDIA", "REGISTER_PLAYER_SOURCE", "REGISTER_EMBED", "REGISTER_DOWNLOAD_LINK"].includes(message.action)
@@ -501,9 +503,13 @@ async function withDownloadLinkCookies(payload, tabId) {
 // Send download command to the local StreamDL server. The popup and the context menu both
 // come through here, so this is the one place request headers are filled in.
 // quality/format left undefined are dropped by JSON.stringify, so the server applies its defaults.
+// With warn_if_downloaded, a download that already finished and is still on disk is refused
+// with an error that has `alreadyDownloaded` set. Only the popup sends it: the context menu has
+// no way to ask, so it always downloads.
 async function sendDownloadRequest({
   url, title, referer, page_url: pageUrl, headers: customHeaders, provider, quality, format,
   size_hint: sizeHint, size_estimate: sizeEstimate,
+  warn_if_downloaded: warnIfDownloaded,
 }) {
   const serverUrl = await getServerUrl();
   // The worker's navigator.userAgent is the browser's real one, as in the popup.
@@ -527,7 +533,8 @@ async function sendDownloadRequest({
         // Total length the browser saw for this URL; the server only displays it.
         size_hint: sizeHint,
         // A size the page states, such as a download button's; ranks below any other size.
-        size_estimate: sizeEstimate
+        size_estimate: sizeEstimate,
+        warn_if_downloaded: warnIfDownloaded
       })
     });
   } catch (netErr) {
@@ -545,7 +552,9 @@ async function sendDownloadRequest({
   }
 
   if (!res.ok) {
-    throw new Error(StreamDLUtils.apiErrorMessage(data, `Server returned status ${res.status}`));
+    const error = new Error(StreamDLUtils.apiErrorMessage(data, `Server returned status ${res.status}`));
+    error.alreadyDownloaded = data?.already_downloaded === true;
+    throw error;
   }
 
   return data;

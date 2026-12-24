@@ -3,7 +3,7 @@ import logging
 import threading
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -30,6 +30,10 @@ logger = logging.getLogger("video_dl.downloader")
 
 class DuplicateTaskError(ValueError):
     """Raised when an equivalent task (see _raise_if_duplicate_locked) is already queued or downloading."""
+
+
+class AlreadyDownloadedError(ValueError):
+    """Raised when add_task was asked to warn and an equivalent task's finished file still exists."""
 
 
 def _title_key(title: str | None) -> str | None:
@@ -124,18 +128,42 @@ class DownloadManager:
         if any(thread.is_alive() for thread in threads):
             logger.warning("Download shutdown timed out; partial files retained")
 
-    def _raise_if_duplicate_locked(self, url: str, titles: set[str | None], exclude_id: str | None = None) -> None:
-        """Reject a task that has the URL and one of the title keys of a live task (call under the lock).
+    def _equivalent_tasks_locked(
+        self, url: str, titles: set[str | None], exclude_id: str | None = None
+    ) -> Iterator[DownloadTask]:
+        """The other tasks, in any status, with this URL and one of these title keys (call under the lock).
 
         `titles` holds _title_key values; None matches a task added without a usable title.
         """
         norm_url = normalize_url(url)
         for existing in self.tasks.values():
-            if existing.id == exclude_id or existing.status not in LIVE_STATUSES:
-                continue
-            if normalize_url(existing.url) != norm_url or titles.isdisjoint(_task_title_keys(existing)):
-                continue
-            raise DuplicateTaskError(f"Task '{existing.title}' for '{url}' is already queued or downloading")
+            if (
+                existing.id != exclude_id
+                and normalize_url(existing.url) == norm_url
+                and not titles.isdisjoint(_task_title_keys(existing))
+            ):
+                yield existing
+
+    def _raise_if_duplicate_locked(self, url: str, titles: set[str | None], exclude_id: str | None = None) -> None:
+        """Reject a task equivalent to a live one (call under the lock)."""
+        for existing in self._equivalent_tasks_locked(url, titles, exclude_id):
+            if existing.status in LIVE_STATUSES:
+                raise DuplicateTaskError(f"Task '{existing.title}' for '{url}' is already queued or downloading")
+
+    def _raise_if_downloaded_locked(self, url: str, title: str | None, quality: str, fmt: str) -> None:
+        """Reject a task whose result is already on disk, as far as the listed tasks show (call under the lock).
+
+        A different quality or format gives a different file, and a deleted or moved file is
+        a reason to download again, so neither counts.
+        """
+        for existing in self._equivalent_tasks_locked(url, {_title_key(title)}):
+            if (
+                existing.status == "completed"
+                and (existing.quality, existing.format) == (quality, fmt)
+                and existing.filepath
+                and Path(existing.filepath).is_file()
+            ):
+                raise AlreadyDownloadedError(f"Task {existing.id} already downloaded this")
 
     def add_task(
         self,
@@ -148,11 +176,19 @@ class DownloadManager:
         page_url: str | None = None,
         size_hint: int | None = None,
         size_estimate: int | None = None,
+        warn_if_downloaded: bool = False,
     ) -> DownloadTask:
+        """Queue a download.
+
+        Raises DuplicateTaskError if an equivalent task is live and, only with
+        `warn_if_downloaded`, AlreadyDownloadedError if one completed and its file still exists.
+        """
         task_id = str(uuid.uuid4())[:8]
 
         with self._lock:
             self._raise_if_duplicate_locked(url, {_title_key(title)})
+            if warn_if_downloaded:
+                self._raise_if_downloaded_locked(url, title, quality, fmt)
 
             # A placeholder title reserves nothing; the worker claims the extracted name.
             final_title = title

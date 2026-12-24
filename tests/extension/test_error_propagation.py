@@ -554,6 +554,26 @@ def test_send_download_message_listener_error_propagation(extension_page):
     assert custom_error in result["error"]
 
 
+def test_already_downloaded_answer_reaches_popup_and_menu_never_asks(fresh_worker):
+    page = fresh_worker()
+    sent = []
+
+    def answer(route):
+        sent.append(route.request.post_data_json)
+        route.fulfill(status=409, json={"success": False, "error": "Already there", "already_downloaded": True})
+
+    page.route("**/api/download", answer)
+    payload = {"url": "https://example.com/v.mp4", "warn_if_downloaded": True}
+    result = page.evaluate("""payload => new Promise(resolve =>
+        window.__messageListeners[0]({action: "SEND_DOWNLOAD", payload}, window.__POPUP_SENDER, resolve))""", payload)
+    assert result == {"success": False, "error": "Already there", "alreadyDownloaded": True}
+
+    page.evaluate("""() => window.__menuClickListeners[0](
+        {menuItemId: "streamdl-download", linkUrl: "https://example.com/v.mp4"},
+        {id: 7, title: "V", url: "https://example.com/"}).catch(() => {})""")
+    assert ["warn_if_downloaded" in body for body in sent] == [True, False]
+
+
 @pytest.mark.parametrize(("detail", "expected"), [("Invalid request", "Invalid request"), ([{"loc": ["body", "quality"], "msg": "Invalid", "input": "secret-cookie", "ctx": {"value": "secret-cookie"}}], "quality: Invalid")])
 def test_fastapi_error_detail_never_echoes_raw_inputs(extension_page, detail, expected):
     extension_page.route("**/api/download", lambda route: route.fulfill(status=422, json={"detail": detail}))

@@ -44,7 +44,7 @@ MOCK_CHROME_JS = """
                 } else if (message.action === "SEND_DOWNLOAD") {
                     window.__sentDownloads.push(message.payload);
                     window.__sentTabIds.push(message.tabId);
-                    cb(config.sendResponse || { success: true, task: { title: "Video", status: "queued" } });
+                    cb((message.payload.warn_if_downloaded && config.warnResponse) || config.sendResponse || { success: true, task: { title: "Video", status: "queued" } });
                 } else if (message.action === "CLEAR_TAB_STREAMS") {
                     window.__clearedTabs.push(message.tabId);
                     cb({ success: true });
@@ -277,6 +277,54 @@ def test_long_error_banner_wraps_to_three_lines(any_browser):
         page.close()
 
 
+ALREADY_DOWNLOADED = {
+    "success": False, "error": "You already downloaded this in the same quality and format", "alreadyDownloaded": True,
+}
+
+
+@pytest.mark.parametrize("button", ["#btn-download-stream", "#btn-download-page"])
+def test_downloaded_stream_can_be_downloaded_again(any_browser, button):
+    page = open_popup(any_browser, [], paused_clock=True, warnResponse=ALREADY_DOWNLOADED)
+    try:
+        page.set_viewport_size({"width": 430, "height": POPUP_MAX_HEIGHT})
+        page.click(button)
+        banner, again = page.locator("#message-banner"), page.locator(".banner-action")
+        expect(page.locator(".banner-text")).to_have_text(ALREADY_DOWNLOADED["error"])
+        # A question waits for its answer instead of timing out.
+        page.clock.run_for(BANNER_SHOWN_MS * 2)
+        expect(again).to_be_visible()
+        banner_box(page)
+        box = again.bounding_box()
+        assert box is not None
+        assert min(box["width"], box["height"]) >= 24
+
+        again.click()
+        expect(banner).to_have_text("Queued: Video (queued)")
+        first, second = page.evaluate("window.__sentDownloads")
+        assert first == {**second, "warn_if_downloaded": True}
+        assert "warn_if_downloaded" not in second
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("withdraw", [
+    lambda page: page.select_option("#select-stream-choice", STREAMS[1]["url"]),
+    lambda page: page.fill("#input-video-title", "Other"),
+    lambda page: page.select_option("#select-quality", "720p"),
+    lambda page: page.locator(".banner-text").click(),
+], ids=["stream", "title", "quality", "dismissed"])
+def test_download_again_offer_is_withdrawn(browser, withdraw):
+    page = open_popup(browser, [], warnResponse=ALREADY_DOWNLOADED)
+    try:
+        page.click("#btn-download-stream")
+        expect(page.locator(".banner-action")).to_be_visible()
+        withdraw(page)
+        expect(page.locator("#message-banner")).to_be_hidden()
+        assert page.evaluate("window.__sentDownloads.length") == 1
+    finally:
+        page.close()
+
+
 def test_clear_button_forgets_tab_streams(browser):
     page = open_popup(browser, [])
     try:
@@ -403,7 +451,7 @@ def test_small_text_contrast(browser):
         for state in ("checking", "online", "offline"):
             ratios[state] = page.locator("#server-status").evaluate(
                 f"(el, _) => {{ el.className = 'server-status {state}'; return ({CONTRAST_JS})(el); }}")
-        for kind in ("success", "error"):
+        for kind in ("success", "error", "warning"):
             ratios[f"{kind} banner"] = page.locator("#message-banner").evaluate(
                 f"(el, _) => {{ el.className = 'message-banner {kind}'; return ({CONTRAST_JS})(el); }}")
         assert {name: round(ratio, 2) for name, ratio in ratios.items() if ratio < 4.5} == {}

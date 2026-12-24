@@ -1,4 +1,5 @@
 import concurrent.futures
+import contextlib
 import http.server
 import json
 import logging
@@ -9,7 +10,7 @@ from typing import override
 
 import pytest
 
-from server.downloader import DuplicateTaskError
+from server.downloader import AlreadyDownloadedError, DuplicateTaskError
 from server.engine import apply_info_metadata, execute_download
 from server.task import DownloadTask
 from server.utils import get_unique_base, sanitize_filename, title_stem
@@ -164,6 +165,79 @@ def test_refused_download_log_stays_on_one_line(client, caplog):
     assert len(refused) == 1
     assert "\n" not in refused[0]
     assert "forged entry" in refused[0]
+
+
+def finish(task, download_dir):
+    """Settle a task as its worker would, with its file on disk."""
+    path = download_dir / f"{task.title}.mp4"
+    path.write_bytes(b"data")
+    task.set_output(str(path))
+    task.status = "completed"
+    return path
+
+
+def test_downloaded_link_is_refused_only_on_request(client, manager, isolated_env):
+    """With warn_if_downloaded a finished download answers 409; without it, it is queued again."""
+    body = {"url": "https://example.com/v.mp4", "title": "Clip"}
+    warn = {**body, "warn_if_downloaded": True}
+    assert client.post("/api/download", json=warn).status_code == 200
+    # A live duplicate cannot be downloaded again, so it is not offered.
+    live = client.post("/api/download", json=warn)
+    assert live.json() == {"success": False, "error": "This download is already queued or downloading"}
+    (task,) = manager.tasks.values()
+    finish(task, isolated_env["download_dir"])
+
+    refused = client.post("/api/download", json=warn)
+    assert refused.status_code == 409
+    assert refused.json() == {
+        "success": False,
+        "error": "You already downloaded this in the same quality and format",
+        "already_downloaded": True,
+    }
+    assert len(manager.tasks) == 1
+
+    again = client.post("/api/download", json=body)
+    assert again.status_code == 200
+    assert again.json()["task"]["title"] == "Clip (1)"
+
+
+@pytest.mark.parametrize(
+    ("request_changes", "status", "keep_file", "refused"),
+    [
+        ({}, "completed", True, True),
+        ({"url": "HTTPS://Example.com/v.mp4/"}, "completed", True, True),
+        ({"title": "clip"}, "completed", True, True),
+        ({"url": "https://example.com/other.mp4"}, "completed", True, False),
+        ({"title": "Other"}, "completed", True, False),
+        ({"quality": "720p"}, "completed", True, False),
+        ({"fmt": "mkv"}, "completed", True, False),
+        ({}, "completed", False, False),
+        ({}, "failed", True, False),
+        ({}, "cancelled", True, False),
+    ],
+    ids=["same", "same-normalized-url", "same-title-other-case", "other-url", "other-title", "other-quality",
+         "other-format", "file-deleted", "failed", "cancelled"],
+)
+def test_what_counts_as_already_downloaded(manager, isolated_env, request_changes, status, keep_file, refused):
+    request = {"url": "https://example.com/v.mp4", "title": "Clip", "quality": "best", "fmt": "mp4"}
+    task = manager.add_task(**request)
+    path = finish(task, isolated_env["download_dir"])
+    task.status = status
+    if not keep_file:
+        path.unlink()
+
+    with pytest.raises(AlreadyDownloadedError) if refused else contextlib.nullcontext():
+        manager.add_task(**{**request, **request_changes}, warn_if_downloaded=True)
+    assert len(manager.tasks) == (1 if refused else 2)
+
+
+def test_untitled_link_is_recognized_after_its_title_was_extracted(manager, isolated_env):
+    """The dashboard sends no title, and the finished task has the extracted one."""
+    task = manager.add_task(url="https://example.com/watch")
+    task.title = "Extracted title"
+    finish(task, isolated_env["download_dir"])
+    with pytest.raises(AlreadyDownloadedError):
+        manager.add_task(url="https://example.com/watch", warn_if_downloaded=True)
 
 
 def test_same_name_different_url_disambiguated(manager, client):
