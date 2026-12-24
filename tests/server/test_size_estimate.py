@@ -199,7 +199,7 @@ def test_probe_uses_resolved_stream_task_options_and_format_headers(probe_ydl):
     assert found(probe_download_size(task, resolver=resolver)) == (2048, "measured")
     [(url, _, opts)] = probe_ydl.extractions
     assert url == "https://cdn.example/resolved.mp4"
-    assert "height<=720" in opts["format"]
+    assert "res:720" in opts["format_sort"]
     assert opts["http_headers"]["X-Token"] == "abc"
     assert opts["http_headers"]["Referer"] == "https://site.example/"
     assert probe_ydl.requests[0].headers["Referer"] == "https://cdn.example/"
