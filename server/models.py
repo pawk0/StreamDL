@@ -182,6 +182,8 @@ class TaskResponse(BaseModel):
     # None while unknown.
     stream_type: StreamType | None = None
     error_message: str | None
+    # Why a completed download may still lack part of the video.
+    warning: str | None = None
     filename: str | None
     filepath: str | None
     file_size: int | None

@@ -24,6 +24,7 @@ from yt_dlp.utils.networking import HTTPHeaderDict
 from server.completeness import apply_completeness_checks
 from server.diagnostics import redact_url, summarize_cookies, summarize_headers
 from server.ffmpeg_guard import apply_ffmpeg_guard
+from server.playable import apply_length_checks
 from server.ratelimit import REQUEST_GATE_PARAM, RequestGate
 from server.stream_guard import apply_stream_guard
 
@@ -126,6 +127,11 @@ def apply_ytdlp_patches() -> None:
     12. Request headers:
        Each request gets its own headers, so a file or fragment that was complete when its
        download stopped can be resumed (see _patch_shared_request_headers).
+
+    13. Playable length:
+       The packets of a finished download are counted before and after ffmpeg merges or
+       converts it, as neither a file's header nor ffmpeg shows that media is missing
+       (see server/playable.py).
     """
     _patch_determine_ext()
     _patch_http_headers()
@@ -140,6 +146,7 @@ def apply_ytdlp_patches() -> None:
     patch_once(apply_completeness_checks)()
     patch_once(apply_stream_guard)()
     patch_once(apply_ffmpeg_guard)()
+    patch_once(apply_length_checks)()
 
 
 def _media_ext_from_query(url: str, determine_ext: Callable[..., str | None]) -> str | None:

@@ -155,6 +155,8 @@ class DownloadTask:
         # yt-dlp selects (see server/streams.py). None while unknown. Display only.
         self.stream_type: StreamType | None = stream_type_from_url(url)
         self.error_message: str | None = None
+        # Why a download that completed may still lack part of the video (see server/playable.py).
+        self.warning: str | None = None
         self.filepath: str | None = None
         self.filename: str | None = None
         # Size of the finished file on disk; set once the download completes.
@@ -223,6 +225,7 @@ class DownloadTask:
         self.clear_pause_requests()
         self.cancel_requested = False
         self.error_message = None
+        self.warning = None
         self.progress = 0.0
         self.reset_transfer_stats()
         self.started_at = None
@@ -274,6 +277,7 @@ class DownloadTask:
             "post_processing": self.post_processing,
             "stream_type": self.stream_type,
             "error_message": self.error_message,
+            "warning": self.warning,
             "filename": self.filename,
             "filepath": self.filepath,
             "file_size": self.file_size,

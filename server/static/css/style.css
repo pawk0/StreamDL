@@ -901,8 +901,10 @@ a.task-url-text:focus-visible {
   color: var(--text-dim);
 }
 
-.task-error-text {
-  color: var(--color-rose-text);
+.task-error-text { color: var(--color-rose-text); }
+.task-warning-text { color: var(--color-amber); }
+
+.task-message {
   font-size: 0.78rem;
   margin-top: 6px;
   font-family: 'JetBrains Mono', monospace;

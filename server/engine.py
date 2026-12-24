@@ -49,6 +49,7 @@ from server.diskspace import (
 )
 from server.log_privacy import remember_title
 from server.patches import apply_ytdlp_patches
+from server.playable import LENGTH_WARNING_PARAM
 from server.providers import resolve_url
 from server.ratelimit import REQUEST_GATE_PARAM, WAIT_POLL_SECONDS, RequestGate, group_held, parse_retry_after
 from server.remux import MKV, MKV_REMUXER, MkvRemuxerPP, needs_mkv_remux
@@ -870,6 +871,8 @@ class _DownloadJob:
         )
         # A run repeated after a failure extracts and downloads again.
         task.post_processing = False
+        task.warning = None
+        opts[LENGTH_WARNING_PARAM] = self._warn
         with open_ydl(opts, self.url, self.headers) as ydl:
             if wants_mkv(task):
                 ydl.add_post_processor(MkvRemuxerPP())
@@ -891,6 +894,10 @@ class _DownloadJob:
                 _settle_output(task, info, self.staging)
             _reject_text_output(task)
             _name_by_container(task)
+
+    def _warn(self, message: str) -> None:
+        """Show a warning on the finished task. The first one is the most specific."""
+        self.task.warning = self.task.warning or message
 
     def _download(self, ydl: Any, extracted: dict[str, Any] | None) -> Any:
         """Download from the pre-extraction result; extract again only when it cannot be used.
