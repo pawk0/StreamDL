@@ -51,6 +51,7 @@ from server.log_privacy import remember_title
 from server.patches import apply_ytdlp_patches
 from server.providers import resolve_url
 from server.ratelimit import REQUEST_GATE_PARAM, WAIT_POLL_SECONDS, RequestGate, group_held, parse_retry_after
+from server.remux import MKV, MKV_REMUXER, MkvRemuxerPP, needs_mkv_remux
 from server.resolvers import UrlResolver
 from server.stream_guard import FINISHED_STREAMS_PARAM, quote_text_response
 from server.streams import stream_type_from_info
@@ -335,9 +336,18 @@ def apply_info_metadata(task: DownloadTask, info: Mapping[str, Any]) -> None:
     task.stream_type = stream_type_from_info(info) or task.stream_type
 
 
+def wants_mkv(task: DownloadTask) -> bool:
+    """Whether the task's video is to be saved as MKV; audio-only downloads become MP3."""
+    return task.format.lower() == MKV and task.quality.lower() != "audio"
+
+
 def estimate_task_space(task: DownloadTask, info: Any) -> SpaceEstimate | None:
-    """The disk space yt-dlp's selected format(s) need for this task's quality."""
-    return estimate_required_space(info, MP3_QUALITY_KBPS if task.quality.lower() == "audio" else None)
+    """The disk space yt-dlp's selected format(s) need for this task's quality and format."""
+    return estimate_required_space(
+        info,
+        MP3_QUALITY_KBPS if task.quality.lower() == "audio" else None,
+        remux=wants_mkv(task) and isinstance(info, dict) and needs_mkv_remux(info.get("ext")),
+    )
 
 
 def _single_http_format_url(info: Mapping[str, Any]) -> str | None:
@@ -530,11 +540,11 @@ class ProgressTracker:
         with self._lock:
             if isinstance(fn, str):
                 task.track(fn)
-                if d.get("status") == "started" and d.get("postprocessor") == "ExtractAudio":
+                converted_ext = {"ExtractAudio": AUDIO_CODEC, MKV_REMUXER: MKV}.get(str(d.get("postprocessor")))
+                if d.get("status") == "started" and converted_ext:
                     # ffmpeg writes the converted file in place and leaves it half-written if it
                     # fails, so track it before it exists for cleanup to find.
-                    converted = replace_extension(fn, AUDIO_CODEC, info.get("ext"))
-                    task.track(converted)
+                    task.track(replace_extension(fn, converted_ext, info.get("ext")))
 
             # Too late to pause: the download is complete, so the task finishes instead.
             raise_if_cancelled(task)
@@ -858,6 +868,8 @@ class _DownloadJob:
         # A run repeated after a failure extracts and downloads again.
         task.post_processing = False
         with open_ydl(opts, self.url, self.headers) as ydl:
+            if wants_mkv(task):
+                ydl.add_post_processor(MkvRemuxerPP())
             extracted = self._prepare(ydl)
             raise_if_interrupted(task)
             # yt-dlp keeps the dict it is given, so its downloaders see this.

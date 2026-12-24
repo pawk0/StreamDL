@@ -22,6 +22,7 @@ class MockYoutubeDL(ReplaysExtraction):
 
     def __init__(self, opts=None):
         self.opts = opts or {}
+        self.added_postprocessors: list[str] = []
         MockYoutubeDL.last_instance = self
         MockYoutubeDL.all_instances.append(self)
 
@@ -33,6 +34,9 @@ class MockYoutubeDL(ReplaysExtraction):
 
     def __exit__(self, exc_type, exc_val, exc_tb):
         pass
+
+    def add_post_processor(self, pp, when="post_process"):
+        self.added_postprocessors.append(pp.pp_key())
 
     def extract_info(self, url, download=True) -> dict[str, Any]:
         if getattr(self, "simulate_error", None):
@@ -341,6 +345,7 @@ def test_mock_ytdlp_quality_options(manager, monkeypatch, quality, fmt, expected
     assert instance.opts["format"] == expected_format
     assert instance.opts.get("format_sort") == expected_sort
     assert instance.opts.get("merge_output_format") == expected_merge_fmt
+    assert instance.added_postprocessors == (["MkvRemuxer"] if expected_merge_fmt == "mkv" else [])
     if expected_postproc:
         assert instance.opts["postprocessors"][0]["key"] == expected_postproc
 

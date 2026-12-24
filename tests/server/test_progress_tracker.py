@@ -11,6 +11,7 @@ from server.engine import (
     ProgressTracker,
     _show_cooldown,
 )
+from server.remux import MkvRemuxerPP
 from server.task import DownloadTask, WorkerStatus
 
 
@@ -294,16 +295,19 @@ def test_completed_stream_and_post_processing_stop_only_for_a_cancel(task):
     assert reports.reports == ["processing", "processing"]
 
 
-def test_audio_extraction_tracks_converted_file_before_it_exists(task, tmp_path):
+@pytest.mark.parametrize(("postprocessor", "converted"), [
+    ("ExtractAudio", "song.mp3"), (MkvRemuxerPP.pp_key(), "song.mkv"),
+])
+def test_conversion_tracks_converted_file_before_it_exists(task, tmp_path, postprocessor, converted):
     tracker = ProgressTracker(task, StatusLog())
     source = str(tmp_path / "song.webm")
 
     tracker.on_postprocess({
-        "status": "started", "postprocessor": "ExtractAudio",
+        "status": "started", "postprocessor": postprocessor,
         "info_dict": {"filepath": source, "ext": "webm"},
     })
 
-    assert task.tracked_files == {source, str(tmp_path / "song.mp3")}
+    assert task.tracked_files == {source, str(tmp_path / converted)}
 
 
 def test_post_processing_starts_with_the_first_postprocessor_and_ends_on_new_downloads(task):
