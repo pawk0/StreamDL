@@ -13,6 +13,7 @@ from typing import Any, cast
 import yt_dlp
 import yt_dlp.utils
 import yt_dlp.utils._utils
+from yt_dlp.downloader.common import FileDownloader
 from yt_dlp.downloader.fragment import FragmentFD
 from yt_dlp.downloader.hls import HlsFD
 from yt_dlp.networking.common import Request, RequestHandler, Response
@@ -111,6 +112,10 @@ def apply_ytdlp_patches() -> None:
     9. ffmpeg downloads:
        A playlist that only lacks its end marker is not treated as live, and a download fails
        when ffmpeg skipped segments of it (see server/ffmpeg_guard.py).
+
+    10. Failed requests:
+       The response to a request that failed with an HTTP error is closed before the retry
+       (see _patch_failed_responses).
     """
     _patch_determine_ext()
     _patch_http_headers()
@@ -118,6 +123,7 @@ def apply_ytdlp_patches() -> None:
     _patch_fragment_resume_point()
     _patch_fragment_output()
     _patch_hls_live_warning()
+    _patch_failed_responses()
     # After the other fragment patches: these wrap them.
     patch_once(apply_completeness_checks)()
     patch_once(apply_stream_guard)()
@@ -494,6 +500,27 @@ def _patch_fragment_output() -> None:
     fragment_type._prepare_frag_download = prepare_frag_download
     fragment_type.download_and_append_fragments = download_and_append_fragments
     fragment_type._write_ytdl_file = write_ytdl_file
+
+
+@patch_once
+def _patch_failed_responses() -> None:
+    """Close the response of a failed download request once it is retried or given up.
+
+    yt-dlp's downloaders only look at its status and leave it open, with its connection, until
+    Python's garbage collector finds it. The collector may then finalize the response's file
+    first, which makes closing the response fail with "I/O operation on closed file".
+    """
+    downloader_type = cast(Any, FileDownloader)
+    original = downloader_type.report_retry
+
+    @wraps(original)
+    def report_retry(self: Any, err: Any, *args: Any, **kwargs: Any) -> Any:
+        if isinstance(err, HTTPError):
+            # Its status and headers stay readable.
+            err.response.close()
+        return original(self, err, *args, **kwargs)
+
+    downloader_type.report_retry = report_retry
 
 
 _HLS_LIVE_WARNING = "Live HLS streams are not supported by the native downloader"
