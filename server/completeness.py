@@ -13,6 +13,10 @@ it reports success for (applied by server/patches.py):
 
 3. An HLS playlist that was cut off, which reads as a shorter video. One without its end marker
    is requested again; if the marker never comes, the video must be as long as it should be.
+
+4. A whole copy of a file the site itself has not finished: an MP4 whose index (moov) is missing
+   or cut off, because the site is still recording or converting it or was interrupted. No player
+   can open it. That fails the download, and the copy is deleted so a retry starts over.
 """
 
 import logging
@@ -46,6 +50,11 @@ EXPECTED_SIZE_PARAM = "video_dl_expected_size"
 
 # Set on a fragment downloader once its server could not tell a fragment's size.
 _SIZE_UNKNOWN_ATTR = "_video_dl_size_unknown"
+
+UNFINISHED_MP4_MESSAGE = (
+    "The video file on the site is unfinished: its index is missing or incomplete, so no player can open it. "
+    "The site may still be processing it; retry the download later"
+)
 
 _TS_PACKET_BYTES = 188
 _MP4_FIRST_BOXES = frozenset({b"ftyp", b"styp", b"moof", b"moov", b"sidx", b"emsg", b"prft"})
@@ -128,19 +137,68 @@ def looks_cut_short(path: Path) -> bool | None:
         return _mp4_looks_cut_short(f, size)
 
 
+def _read_box(f: BinaryIO, offset: int) -> tuple[int, bytes] | None:
+    """The stated size and the type of the MP4 box at `offset`; None if its header is cut off."""
+    f.seek(offset)
+    header = f.read(16)
+    if len(header) < 8:
+        return None
+    size = int.from_bytes(header[:4], "big")
+    return int.from_bytes(header[8:16], "big") if size == 1 else size, header[4:8]
+
+
+def _index_is_whole(f: BinaryIO, offset: int, box: int, size: int) -> bool:
+    """Whether the index box at `offset`, with the stated size `box`, is all there."""
+    if box:
+        return offset + box <= size
+    # It runs to the end of the file, or its writer stopped before filling in the size. In
+    # that case a box inside it has no size either, or is cut off.
+    offset += 8
+    while offset < size:
+        found = _read_box(f, offset)
+        if found is None or found[0] < 8:
+            return False
+        offset += found[0]
+    return offset == size
+
+
+def lacks_mp4_index(path: Path) -> bool:
+    """Whether a file is an MP4 without a whole index, which its writer adds last.
+
+    A fragment's header (moof) counts as an index, and so does the one of an image (meta).
+    An MP4 with neither index nor media is not judged.
+    """
+    size = path.stat().st_size
+    offset = 0
+    has_media = False
+    with path.open("rb") as f:
+        while offset < size and (found := _read_box(f, offset)) is not None:
+            box, kind = found
+            if offset == 0 and kind != b"ftyp":
+                return False
+            if kind == b"moov":
+                return not _index_is_whole(f, offset, box, size)
+            if kind in (b"moof", b"meta"):
+                return False
+            has_media = has_media or kind == b"mdat"
+            if box < 8:
+                # 0 is a last box that runs to the end of the file; ffmpeg fills in the real
+                # size of the media once it has all of it.
+                break
+            offset += box
+    return has_media
+
+
 def _mp4_looks_cut_short(f: BinaryIO, size: int) -> bool | None:
     kinds: set[bytes] = set()
     # A fragment's header (moof) whose media (mdat) has not come yet.
     awaits_media = False
     offset = 0
     while offset < size:
-        f.seek(offset)
-        header = f.read(16)
-        if len(header) < 8:
+        found = _read_box(f, offset)
+        if found is None:
             return True
-        box, kind = int.from_bytes(header[:4], "big"), header[4:8]
-        if box == 1:
-            box = int.from_bytes(header[8:16], "big")
+        box, kind = found
         if box < 8:
             # 0 is a last box that runs to the end of the file, wherever that is.
             return None
@@ -237,7 +295,8 @@ def _check_file(downloader: Any, info: Mapping[str, Any], path: Path, served: _S
 
 
 def _patch_file_download() -> None:
-    """Continue a single file that ended early, as yt-dlp does when the length was stated."""
+    """Continue a single file that ended early, as yt-dlp does when the length was stated, and
+    fail one that the site has not finished."""
     http_type = cast(Any, HttpFD)
     original = http_type.real_download
 
@@ -263,7 +322,12 @@ def _patch_file_download() -> None:
                 return result
             error, confirmed = _check_file(self, info_dict, path, served)
             if error is None:
-                return result
+                if not lacks_mp4_index(path):
+                    return result
+                # A later run would take the copy as it is, or continue it with its bad header.
+                path.unlink()
+                self.report_error(UNFINISHED_MP4_MESSAGE)
+                return False
             size = path.stat().st_size
             # Unfinish it, so that this or a later run continues it.
             path.replace(self.temp_name(filename))

@@ -105,7 +105,8 @@ def apply_ytdlp_patches() -> None:
 
     8. Completeness:
        A transfer that ended early is noticed even when the server stated no length, and a
-       fragment whose server ignored its byte range fails (see server/completeness.py).
+       fragment whose server ignored its byte range fails. So does an MP4 file the site has
+       not finished, whose index is missing or cut off (see server/completeness.py).
 
     9. ffmpeg downloads:
        A playlist that only lacks its end marker is not treated as live, and a download fails
