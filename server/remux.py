@@ -5,6 +5,7 @@ so without this step an HLS stream or a direct file keeps the container the site
 """
 
 import logging
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, override
 
@@ -28,16 +29,28 @@ def needs_mkv_remux(ext: object) -> bool:
     return str(ext or "").lower() not in KEPT_EXTENSIONS
 
 
+def _needs_repair(info: Mapping[str, Any]) -> bool:
+    """Whether a finished file only plays reliably once ffmpeg has rewritten it.
+
+    That is MPEG-TS data under another name, as HLS leaves it, and a live or multi-period
+    DASH file, which can hold the MP4 header (moov) of every period.
+    """
+    if info["ext"] != "ts" and read_media_container_ext(info["filepath"]) == "ts":
+        return True
+    is_dash = str(info.get("protocol") or "").startswith("http_dash_segments")
+    return is_dash and bool(info.get("is_live") or info.get("is_dash_periods"))
+
+
 class MkvRemuxerPP(FFmpegVideoRemuxerPP):
     """Copies the streams of a finished video into an MKV file, without re-encoding.
 
     A file ffmpeg cannot remux is delivered in its original container: the download itself is
-    complete. The exception is MPEG-TS data under another name, as HLS leaves it, which many
-    players refuse. yt-dlp skips its own HLS fixup when a remuxer like this one follows.
+    complete. The exception is a file many players refuse as downloaded (see _needs_repair).
+    yt-dlp skips its own fixups for those when a remuxer like this one follows.
     """
 
     def __init__(self, downloader: Any = None) -> None:
-        # yt-dlp reads this mapping to tell whether the HLS fixup is still needed.
+        # yt-dlp reads this mapping to tell whether its HLS and DASH fixups are still needed.
         super().__init__(downloader, "/".join([*(f"{ext}>{ext}" for ext in sorted(KEPT_EXTENSIONS)), MKV]))
 
     # info is Any: yt-dlp's info dict type does not list the keys post-processors use.
@@ -58,7 +71,7 @@ class MkvRemuxerPP(FFmpegVideoRemuxerPP):
         target = replace_extension(source, MKV, ext)
         failure = self._remux(source, target)
         if failure is not None:
-            if ext != "ts" and read_media_container_ext(source) == "ts":
+            if _needs_repair(info):
                 raise failure
             logger.warning("Could not make an MKV; keeping the .%s file: %s", ext, redact_message(str(failure)))
             return unchanged

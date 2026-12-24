@@ -125,6 +125,31 @@ def test_file_ffmpeg_cannot_remux_keeps_its_container(download, isolated_env, mo
 
 
 @needs_ffmpeg
+@pytest.mark.parametrize(("details", "kept"), [
+    pytest.param({"protocol": "http_dash_segments"}, True, id="one-period"),
+    pytest.param({"protocol": "http_dash_segments", "is_dash_periods": True}, False, id="several-periods"),
+    pytest.param({"protocol": "http_dash_segments", "is_live": True}, False, id="live"),
+    pytest.param({"protocol": "https", "is_live": True}, True, id="not-dash"),
+])
+def test_failed_remux_never_delivers_an_unrepaired_dash_file(tmp_path, monkeypatch, details, kept):
+    """yt-dlp leaves repairing these files to the remuxer, so without it they are not complete."""
+    folder = tmp_path / "staging"
+    folder.mkdir()
+    source = folder / "Clip.mp4"
+    source.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64)
+    monkeypatch.setattr(MkvRemuxerPP, "run_ffmpeg", fail_remux)
+    info = {"filepath": str(source), "ext": "mp4", **details}
+
+    if kept:
+        assert MkvRemuxerPP().run(info) == ([], info)
+    else:
+        with pytest.raises(FFmpegPostProcessorError, match="Conversion failed!"):
+            MkvRemuxerPP().run(info)
+    # The download stays for a retry; the half-written MKV does not.
+    assert files_in(folder) == [source]
+
+
+@needs_ffmpeg
 def test_failed_hls_remux_fails_and_a_retry_completes_it(isolated_env, media_url, monkeypatch):
     """The HLS download is MPEG-TS data named .mp4, which must not be delivered."""
     download_dir = isolated_env["download_dir"]
