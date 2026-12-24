@@ -12,7 +12,7 @@ import shutil
 import threading
 import time
 from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -171,16 +171,22 @@ def _writes_copy(fmt: Mapping[str, Any]) -> bool:
     return str(fmt.get("protocol") or "").startswith("m3u8")
 
 
-def estimate_required_space(info: Any, extract_audio_kbps: float | None = None) -> SpaceEstimate | None:
+def estimate_required_space(
+    info: Any, extract_audio_kbps: float | None = None, remux: bool = False,
+) -> SpaceEstimate | None:
     """Estimate the disk space a download of yt-dlp's selected format(s) needs at peak.
 
     Merging separate video and audio streams, and remuxing HLS, write the output while
     the downloaded parts still exist, so those cases need the output size again.
     Audio extraction (`extract_audio_kbps`, the target bitrate) likewise writes the
     converted file next to the source: bitrate x duration, or the source size when the
-    duration is unknown. Returns None when the size cannot be estimated.
+    duration is unknown. So does moving a single file into another container (`remux`);
+    a merge or an HLS remux writes that container directly, so its copy is not counted twice.
+    Returns None when the size cannot be estimated.
     """
     estimate = _estimate_download(info)
+    if estimate is not None and remux and not estimate.peak_extra:
+        estimate = replace(estimate, peak_extra=estimate.download)
     if estimate is None or not extract_audio_kbps:
         return estimate
     duration = _number(info.get("duration")) if isinstance(info, dict) else None
