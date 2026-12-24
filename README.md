@@ -54,7 +54,7 @@ A modern, robust personal media archiving solution that captures video streams d
 - **Stream Type on Each Task**: Each task shows a small badge for how it is delivered: **HLS** or **DASH** (fragmented streams, which *Parallel Fragments per Download* speeds up) or **File** (one direct file, no fragments). The type is guessed from the link's extension (`.m3u8`, `.mpd`, `.mp4`, ...) when the task is queued, then replaced by the format yt-dlp actually picks once it has looked the source up. Page links show no badge until then.
 - **Modern Web Dashboard**: Real-time progress tracking, live download speed, ETA, progress bars, cancellation, download history, and settings at `http://localhost:7921`.
 - **Referer & Header Passing**: Automatically passes the browser's `Referer`, `User-Agent` and `Accept-Language` headers, including for streams you queue before pressing play, to prevent HTTP 403 Forbidden errors from CDN token checkers.
-- **Quality & Format Controls**: Download in Best Available, 1080p FHD, 720p HD, 480p SD, or extract pure audio as MP3.
+- **Quality & Format Controls**: Download in Best Available, 1080p FHD, 720p HD, 480p SD, or extract pure audio as MP3. A resolution preset picks the best version up to that size, or the smallest one above it if the site offers nothing smaller. Portrait videos count by their width, so 720x1280 is 720p.
 - **Streaming Provider Mapping**: Map rotating CDN domains to custom provider concurrency limits directly from the dashboard via the quick `+` button next to detected domains.
 - **1-Click Folder & File Access**: Direct buttons to open the download folder in your file manager (Explorer, Finder, or the Linux default via `xdg-open`) or play the completed media file in its default app.
 

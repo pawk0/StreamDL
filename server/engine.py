@@ -88,8 +88,8 @@ DEFAULT_HTTP_HEADERS: dict[str, str] = {
     "Sec-Fetch-Site": "cross-site",
 }
 
-# Height caps for the capped video quality presets; any other video quality means "best".
-MAX_HEIGHT_BY_QUALITY: dict[str, int] = {"1080p": 1080, "720p": 720, "480p": 480}
+# Resolution caps for the capped video quality presets; any other video quality means "best".
+MAX_RESOLUTION_BY_QUALITY: dict[str, int] = {"1080p": 1080, "720p": 720, "480p": 480}
 
 # yt-dlp's CLI defaults to 10 retries, but the embedded API defaults to 0, so a
 # single dropped connection would abort a large download instead of resuming it.
@@ -249,13 +249,14 @@ def build_ydl_options(
             "preferredquality": str(MP3_QUALITY_KBPS),
         }]
     else:
-        max_height = MAX_HEIGHT_BY_QUALITY.get(q)
-        if max_height is None:  # "best"
-            ydl_opts["format"] = "bestvideo*+bestaudio/best"
-        else:
-            ydl_opts["format"] = (
-                f"bestvideo[height<={max_height}]+bestaudio/best[height<={max_height}]/best"
-            )
+        ydl_opts["format"] = "bestvideo*+bestaudio/best"
+        max_resolution = MAX_RESOLUTION_BY_QUALITY.get(q)
+        if max_resolution is not None:
+            # Sorting prefers the best format within the cap, then the smallest above it, so a
+            # preset never leaves nothing to download, as a height filter does. "res" is the
+            # smaller dimension: a portrait 720x1280 video counts as 720p. "lang" stays ahead of
+            # it, as in yt-dlp's default order, so the cap does not switch to a dubbed version.
+            ydl_opts["format_sort"] = ["lang", f"res:{max_resolution}"]
         if target_fmt in ["mp4", "mkv"]:
             ydl_opts["merge_output_format"] = target_fmt
 
