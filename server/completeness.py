@@ -14,8 +14,8 @@ it reports success for (applied by server/patches.py):
 3. An HLS playlist that was cut off, which reads as a shorter video. One without its end marker
    is requested again; if the marker never comes, the video must be as long as it should be.
 
-4. A whole copy of a file the site itself has not finished: an MP4 whose index (moov) was never
-   written, because the site is still recording or converting it or was interrupted. No player
+4. A whole copy of a file the site itself has not finished: an MP4 whose index (moov) is missing
+   or cut off, because the site is still recording or converting it or was interrupted. No player
    can open it. That fails the download, and the copy is deleted so a retry starts over.
 """
 
@@ -52,7 +52,7 @@ EXPECTED_SIZE_PARAM = "video_dl_expected_size"
 _SIZE_UNKNOWN_ATTR = "_video_dl_size_unknown"
 
 UNFINISHED_MP4_MESSAGE = (
-    "The video file on the site is unfinished: it has no index, so no player can open it. "
+    "The video file on the site is unfinished: its index is missing or incomplete, so no player can open it. "
     "The site may still be processing it; retry the download later"
 )
 
@@ -147,10 +147,26 @@ def _read_box(f: BinaryIO, offset: int) -> tuple[int, bytes] | None:
     return int.from_bytes(header[8:16], "big") if size == 1 else size, header[4:8]
 
 
+def _index_is_whole(f: BinaryIO, offset: int, box: int, size: int) -> bool:
+    """Whether the index box at `offset`, with the stated size `box`, is all there."""
+    if box:
+        return offset + box <= size
+    # It runs to the end of the file, or its writer stopped before filling in the size. In
+    # that case a box inside it has no size either, or is cut off.
+    offset += 8
+    while offset < size:
+        found = _read_box(f, offset)
+        if found is None or found[0] < 8:
+            return False
+        offset += found[0]
+    return offset == size
+
+
 def lacks_mp4_index(path: Path) -> bool:
-    """Whether a file is an MP4 with media but no index, which its writer adds last.
+    """Whether a file is an MP4 without a whole index, which its writer adds last.
 
     A fragment's header (moof) counts as an index, and so does the one of an image (meta).
+    An MP4 with neither index nor media is not judged.
     """
     size = path.stat().st_size
     offset = 0
@@ -160,7 +176,9 @@ def lacks_mp4_index(path: Path) -> bool:
             box, kind = found
             if offset == 0 and kind != b"ftyp":
                 return False
-            if kind in (b"moov", b"moof", b"meta"):
+            if kind == b"moov":
+                return not _index_is_whole(f, offset, box, size)
+            if kind in (b"moof", b"meta"):
                 return False
             has_media = has_media or kind == b"mdat"
             if box < 8:

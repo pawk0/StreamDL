@@ -40,6 +40,8 @@ FRAGMENTS = [STYP + _box(b"moof", bytes([i]) * 100) + _box(b"mdat", bytes([i]) *
 AFTER_MOOF = len(STYP) + 108
 FTYP = _box(b"ftyp", b"isom" + bytes(4))
 MP4 = FTYP + _box(b"moov", bytes(500)) + _box(b"mdat", bytes(range(256)) * 400)
+MEDIA = FTYP + _box(b"mdat", bytes(50))
+OPEN_MOOV = bytes(4) + b"moov"
 # What ffmpeg leaves when it is stopped while writing: the size of the media is still 0.
 UNFINISHED_MP4 = FTYP + _box(b"free", b"") + bytes(4) + b"mdat" + bytes(range(256)) * 400
 
@@ -336,11 +338,15 @@ def test_resumed_file_served_in_windows_is_completed(site, tmp_path):
     ("data", "expected"),
     [
         pytest.param(UNFINISHED_MP4, True, id="media-size-not-filled-in"),
-        pytest.param(FTYP + _box(b"mdat", bytes(50)), True, id="media-only"),
-        pytest.param(FTYP + _box(b"mdat", bytes(50))[:-10], True, id="media-cut-off"),
+        pytest.param(MEDIA, True, id="media-only"),
+        pytest.param(MEDIA[:-10], True, id="media-cut-off"),
         pytest.param(FTYP + b"\x00\x00\x00\x01mdat" + (66).to_bytes(8, "big") + bytes(50), True, id="large-box"),
+        pytest.param(MEDIA + _box(b"moov", bytes(50))[:-1], True, id="index-cut-off"),
+        pytest.param(MEDIA + OPEN_MOOV + _box(b"mvhd", bytes(50)) + bytes(4) + b"trak" + bytes(50), True, id="index-size-not-filled-in"),
+        pytest.param(MEDIA + OPEN_MOOV + _box(b"mvhd", bytes(50))[:-1], True, id="open-ended-index-cut-in-box"),
+        pytest.param(MEDIA + OPEN_MOOV + _box(b"mvhd", bytes(50)) + _box(b"trak", bytes(50)), False, id="open-ended-index"),
         pytest.param(MP4, False, id="index-first"),
-        pytest.param(FTYP + _box(b"mdat", bytes(50)) + _box(b"moov", bytes(50)), False, id="index-last"),
+        pytest.param(MEDIA + _box(b"moov", bytes(50)), False, id="index-last"),
         pytest.param(FTYP + _box(b"moov", bytes(50)) + bytes(4) + b"mdat" + bytes(50), False, id="index-then-open-ended"),
         pytest.param(INIT + b"".join(FRAGMENTS), False, id="fragmented"),
         pytest.param(FRAGMENTS[0], False, id="segment"),
