@@ -12,10 +12,10 @@ from typing import Any, override
 import pytest
 from Cryptodome.Cipher import AES
 from Cryptodome.Util.Padding import pad
-from yt_dlp.postprocessor.ffmpeg import FFmpegFixupM3u8PP
+from yt_dlp.postprocessor.ffmpeg import FFmpegExtractAudioPP, FFmpegFixupM3u8PP
 
 from server import engine, ffmpeg_guard
-from server.completeness import looks_cut_short, playlist_state
+from server.completeness import UNFINISHED_MP4_MESSAGE, lacks_mp4_index, looks_cut_short, playlist_state
 from server.engine import execute_download
 from server.task import DownloadTask
 from tests.media import needs_ffmpeg
@@ -38,7 +38,10 @@ INIT = _box(b"ftyp", b"iso5" + bytes(4)) + _box(b"moov", bytes(200))
 STYP = _box(b"styp", b"msdh" + bytes(4))
 FRAGMENTS = [STYP + _box(b"moof", bytes([i]) * 100) + _box(b"mdat", bytes([i]) * 4000) for i in range(1, 5)]
 AFTER_MOOF = len(STYP) + 108
-MP4 = _box(b"ftyp", b"isom" + bytes(4)) + _box(b"moov", bytes(500)) + _box(b"mdat", bytes(range(256)) * 400)
+FTYP = _box(b"ftyp", b"isom" + bytes(4))
+MP4 = FTYP + _box(b"moov", bytes(500)) + _box(b"mdat", bytes(range(256)) * 400)
+# What ffmpeg leaves when it is stopped while writing: the size of the media is still 0.
+UNFINISHED_MP4 = FTYP + _box(b"free", b"") + bytes(4) + b"mdat" + bytes(range(256)) * 400
 
 Body = bytes | int
 
@@ -327,6 +330,52 @@ def test_resumed_file_served_in_windows_is_completed(site, tmp_path):
     site.unsized["/clip.mp4"] = lambda hit: 30_000
     site.window["/clip.mp4"] = 40_000
     assert _output(_download(site.base + "/clip.mp4", tmp_path)) == MP4
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        pytest.param(UNFINISHED_MP4, True, id="media-size-not-filled-in"),
+        pytest.param(FTYP + _box(b"mdat", bytes(50)), True, id="media-only"),
+        pytest.param(FTYP + _box(b"mdat", bytes(50))[:-10], True, id="media-cut-off"),
+        pytest.param(FTYP + b"\x00\x00\x00\x01mdat" + (66).to_bytes(8, "big") + bytes(50), True, id="large-box"),
+        pytest.param(MP4, False, id="index-first"),
+        pytest.param(FTYP + _box(b"mdat", bytes(50)) + _box(b"moov", bytes(50)), False, id="index-last"),
+        pytest.param(FTYP + _box(b"moov", bytes(50)) + bytes(4) + b"mdat" + bytes(50), False, id="index-then-open-ended"),
+        pytest.param(INIT + b"".join(FRAGMENTS), False, id="fragmented"),
+        pytest.param(FRAGMENTS[0], False, id="segment"),
+        pytest.param(_box(b"ftyp", b"avif" + bytes(4)) + _box(b"meta", bytes(50)) + _box(b"mdat", bytes(50)), False, id="image"),
+        pytest.param(FTYP, False, id="no-media"),
+        pytest.param(FTYP + bytes(300), False, id="unknown-boxes"),
+        pytest.param(SEGMENTS[0], False, id="ts"),
+        pytest.param(b"", False, id="empty"),
+    ],
+)
+def test_lacks_mp4_index(tmp_path, data, expected):
+    path = tmp_path / "clip.mp4"
+    path.write_bytes(data)
+    assert lacks_mp4_index(path) is expected
+
+
+@pytest.mark.parametrize("quality", ["best", "audio"])
+@pytest.mark.parametrize("sized", [True, False], ids=["length", "no-length"])
+def test_file_the_site_has_not_finished_fails_until_it_has(site, tmp_path, monkeypatch, quality, sized):
+    monkeypatch.setattr(FFmpegExtractAudioPP, "run", lambda self, info: ([], info))
+    site.routes["/clip.mp4"] = UNFINISHED_MP4
+    if not sized:
+        site.unsized["/clip.mp4"] = lambda hit: None
+    task = DownloadTask("whole", site.base + "/clip.mp4", title="Clip", quality=quality)
+    execute_download(task, str(tmp_path), resolver=lambda *_: None)
+
+    assert UNFINISHED_MP4_MESSAGE in _failure(task, tmp_path)
+    # Nothing is left for a retry to continue, and the whole file is not fetched over and over.
+    assert not [p for p in tmp_path.rglob("Clip*") if p.is_file()]
+    assert site.hits["/clip.mp4"] <= 3
+
+    site.routes["/clip.mp4"] = MP4
+    task.status = "queued"
+    execute_download(task, str(tmp_path), resolver=lambda *_: None)
+    assert _output(task) == MP4
 
 
 # --- Downloads through ffmpeg ----------------------------------------------------------------
