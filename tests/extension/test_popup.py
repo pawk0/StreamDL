@@ -147,6 +147,22 @@ def test_popup_preselects_server_default_quality_and_format(browser):
         page.close()
 
 
+@pytest.mark.parametrize(
+    ("tab_title", "expected"),
+    [("Spider-Man - Example", "Spider-Man"), ("Show - S01E02", "Show - S01E02")],
+    ids=["site-name-removed", "episode-kept"],
+)
+def test_file_name_drops_only_the_tabs_site_name(browser, tab_title, expected):
+    page = open_popup(browser, [], tabTitle=tab_title)
+    try:
+        assert page.input_value("#input-video-title") == expected
+        page.click("#btn-download-stream")
+        page.wait_for_function("window.__sentDownloads.length === 1")
+        assert page.evaluate("window.__sentDownloads[0].title") == expected
+    finally:
+        page.close()
+
+
 def test_page_download_leaves_header_filling_to_background(browser):
     page = open_popup(browser, [])
     try:

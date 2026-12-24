@@ -509,23 +509,44 @@ def test_doodstream_domains_match_server(browser_page):
 
 
 @pytest.mark.parametrize(
-    ("raw_title", "expected_clean"),
+    ("raw_title", "page_url", "expected_clean"),
     [
-        ("Awesome Movie - SiteName", "Awesome Movie"),
-        ("Documentary Part 1 | VideoHost", "Documentary Part 1"),
-        ("Just A Normal Title", "Just A Normal Title"),
-        ("Movie Night \u2013 Brand", "Movie Night"),
-        ("Movie Night \u2014 Brand", "Movie Night"),
-        ("Trailer - www.example.com", "Trailer"),
-        ("Part One - A Rather Long Subtitle Kept Intact", "Part One - A Rather Long Subtitle Kept Intact"),
-        ("  Padded Title  ", "Padded Title"),
-        ("", ""),
-        (None, ""),
+        # The page's own site name or address, however it is written
+        ("Awesome Movie - SiteName", "https://www.sitename.com/watch", "Awesome Movie"),
+        ("Documentary Part 1 | VideoHost", "https://videohost.co.uk/v/1", "Documentary Part 1"),
+        ("Documentary Part 1|VideoHost", "https://videohost.com/v/1", "Documentary Part 1"),
+        ("Movie Night \u2013 Site Name", "https://site-name.com/", "Movie Night"),
+        ("Movie Night \u2014 Sit\u00e9name", "https://sitename.com/", "Movie Night"),
+        ("Trailer - Example.com", "https://m.example.com/", "Trailer"),
+        ("Trailer - www.example.com", None, "Trailer"),
+        ("Artist - Song Name - SiteName", "https://sitename.com/", "Artist - Song Name"),
+        ("Catch-22 | SiteName", "https://sitename.com/", "Catch-22"),
+        # Hyphens inside words and numbers are not separators
+        ("Spider-Man", "https://sitename.com/", "Spider-Man"),
+        ("Movie (Blu-ray)", "https://sitename.com/", "Movie (Blu-ray)"),
+        ("News 2024-05-12", "https://sitename.com/", "News 2024-05-12"),
+        ("Visit-SiteName", "https://sitename.com/", "Visit-SiteName"),
+        # Endings that belong to the title
+        ("Show - S01E02", "https://sitename.com/", "Show - S01E02"),
+        ("Artist - Song Name", "https://sitename.com/", "Artist - Song Name"),
+        ("Talk | Node.js", "https://sitename.com/", "Talk | Node.js"),
+        ("Part One - A Rather Long Subtitle Kept Intact", "https://sitename.com/",
+         "Part One - A Rather Long Subtitle Kept Intact"),
+        ("Movie - \u2605", "https://192.168.0.1/", "Movie - \u2605"),
+        ("Movie - SiteName", None, "Movie - SiteName"),
+        ("Movie - SiteName", "not a url", "Movie - SiteName"),
+        # Nothing to remove
+        ("Just A Normal Title", "https://sitename.com/", "Just A Normal Title"),
+        ("SiteName", "https://sitename.com/", "SiteName"),
+        ("- SiteName", "https://sitename.com/", "- SiteName"),
+        ("  Padded Title  ", "https://sitename.com/", "Padded Title"),
+        ("", "https://sitename.com/", ""),
+        (None, None, ""),
     ],
 )
-def test_clean_video_title(browser_page, raw_title: str, expected_clean: str):
+def test_clean_video_title(browser_page, raw_title: str | None, page_url: str | None, expected_clean: str):
     res = browser_page.evaluate(
-        "(t) => StreamDLUtils.cleanVideoTitle(t)", raw_title
+        "([title, url]) => StreamDLUtils.cleanVideoTitle(title, url)", [raw_title, page_url]
     )
     assert res == expected_clean
 

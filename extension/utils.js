@@ -591,17 +591,29 @@ function extractFilename(url) {
   }
 }
 
+/** Letters and digits only, lowercase and without accents, so "Daily-Motion" equals "dailymotion". */
+function comparableName(text) {
+  return text.normalize("NFKD").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+
 /**
- * Sanitizes page titles by stripping trailing site branding / suffixes.
+ * A page title without the site name at its end: "Movie - SiteName" on sitename.com gives "Movie".
+ * Only the page's own site or a "www." address is removed. Any other ending may belong to the
+ * title, such as an episode, a song name or "Node.js". Dashes separate only between spaces,
+ * so "Spider-Man" stays whole.
  */
-function cleanVideoTitle(rawTitle) {
+function cleanVideoTitle(rawTitle, pageUrl) {
   if (!rawTitle || typeof rawTitle !== "string") return "";
-  let cleanTitle = rawTitle.trim();
-  cleanTitle = cleanTitle.replace(/\s*[-–—|]\s*([^|–—-]+)$/i, (match, suffix) => {
-    if (suffix.includes(".") || suffix.length < 25) return "";
-    return match;
-  }).trim();
-  return cleanTitle || rawTitle.trim();
+  const title = rawTitle.trim();
+  // The greedy first group makes this the last separator.
+  const match = title.match(/^(.*\S)(?:\s+[-–—]\s+|\s*\|\s*)(\S.*)$/);
+  if (!match) return title;
+  const [, name, ending] = match;
+  if (/^www\.\S+$/i.test(ending)) return name;
+
+  const host = urlHostname(pageUrl);
+  const siteNames = [siteLabel(host), registrableDomain(host)].map(comparableName).filter(Boolean);
+  return siteNames.includes(comparableName(ending)) ? name : title;
 }
 
 /**
