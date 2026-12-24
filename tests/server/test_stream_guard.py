@@ -30,6 +30,7 @@ from server.utils import (
     staging_dir,
     text_payload,
 )
+from tests.media import wrap_hooks
 
 RETRIES = 2
 ERROR_PAGE = b"<!DOCTYPE html><html><body>Link expired</body></html>"
@@ -217,6 +218,50 @@ def test_direct_file_continues_only_the_same_file(site, tmp_path, same, size):
 
     assert _output(task) == new
     assert (("/b.mp4?sig=2", f"bytes={saved}-") in site.log) is same
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_whole_but_unfinished_fragment_can_be_resumed(site, tmp_path, threads):
+    """A pause can stop a fragment after its last byte arrived, but before it counts as finished."""
+    save_settings({"concurrent_fragment_downloads": threads})
+    site.page(site.hls("a", OLD))
+    site.routes["/a/2.ts"] = 404
+    task = _task(site)
+    _run(task, tmp_path)
+    assert task.status == "failed"
+    partial = _staged(tmp_path, "*.part")[0]
+    assert partial.stat().st_size == len(OLD[0] + OLD[1])
+    # yt-dlp numbers fragments from 1.
+    partial.with_name(f"{partial.name}-Frag3.part").write_bytes(OLD[2])
+
+    site.routes["/a/2.ts"] = OLD[2]
+    _retry(task, tmp_path)
+
+    assert _output(task) == b"".join(OLD)
+    assert ("/a/2.ts", f"bytes={len(OLD[2])}-") in site.log
+
+
+def test_pause_after_a_whole_file_arrived_can_be_resumed(site, tmp_path):
+    media = _media("whole")
+    site.routes["/a.mp4"] = media
+    site.page("/a.mp4")
+    task = _task(site)
+
+    def pause_at_the_end(d) -> None:
+        if d["status"] == "downloading" and d["downloaded_bytes"] == len(media):
+            task.pause_requested = True
+
+    with pytest.MonkeyPatch.context() as patch:
+        wrap_hooks(patch, on_progress=pause_at_the_end)
+        _run(task, tmp_path)
+    assert task.status == "pausing", task.error_message
+    assert _staged(tmp_path, "*.part")[0].stat().st_size == len(media)
+
+    task.clear_pause_requests()
+    task.status = "queued"
+    _run(task, tmp_path)
+
+    assert _output(task) == media
 
 
 def _failed_direct_download(site: Site, directory: Path) -> tuple[DownloadTask, bytes, Path]:

@@ -1,3 +1,4 @@
+import importlib
 import json
 import logging
 import os
@@ -17,7 +18,8 @@ from yt_dlp.downloader.common import FileDownloader
 from yt_dlp.downloader.fragment import FragmentFD
 from yt_dlp.downloader.hls import HlsFD
 from yt_dlp.networking.common import Request, RequestHandler, Response
-from yt_dlp.networking.exceptions import HTTPError
+from yt_dlp.networking.exceptions import HTTPError, TransportError
+from yt_dlp.utils.networking import HTTPHeaderDict
 
 from server.completeness import apply_completeness_checks
 from server.diagnostics import redact_url, summarize_cookies, summarize_headers
@@ -116,6 +118,14 @@ def apply_ytdlp_patches() -> None:
     10. Failed requests:
        The response to a request that failed with an HTTP error is closed before the retry
        (see _patch_failed_responses).
+
+    11. Interrupted reads:
+       Data that arrived before a connection dropped is kept, so the retry continues after it
+       (see _patch_interrupted_reads).
+
+    12. Request headers:
+       Each request gets its own headers, so a file or fragment that was complete when its
+       download stopped can be resumed (see _patch_shared_request_headers).
     """
     _patch_determine_ext()
     _patch_http_headers()
@@ -124,6 +134,8 @@ def apply_ytdlp_patches() -> None:
     _patch_fragment_output()
     _patch_hls_live_warning()
     _patch_failed_responses()
+    _patch_interrupted_reads()
+    _patch_shared_request_headers()
     # After the other fragment patches: these wrap them.
     patch_once(apply_completeness_checks)()
     patch_once(apply_stream_guard)()
@@ -521,6 +533,64 @@ def _patch_failed_responses() -> None:
         return original(self, err, *args, **kwargs)
 
     downloader_type.report_retry = report_retry
+
+
+@patch_once
+def _patch_interrupted_reads() -> None:
+    """Return the data that arrived before a connection dropped, and raise the error after it.
+
+    yt-dlp reads files in blocks of up to 4 MB. When the connection closes within a block, its
+    requests handler raises and drops the part of the block it already had, which the retry
+    then downloads again. Its urllib handler returns that part, and so does this.
+    """
+    try:
+        # Not in the third-party type stubs.
+        handler_module = cast(Any, importlib.import_module("yt_dlp.networking._requests"))
+    except ImportError as err:
+        logger.debug("yt-dlp cannot use requests, so its responses are not patched: %s", err)
+        return
+    response_type = handler_module.RequestsResponseAdapter
+    original = response_type.read
+
+    @wraps(original)
+    def read(self: Any, amt: int | None = None) -> bytes:
+        interrupted = getattr(self, "_video_dl_interrupted", None)
+        if interrupted is not None:
+            raise interrupted
+        try:
+            return original(self, amt)
+        except TransportError as err:
+            # Where urllib3 collects a block; private, so it may be gone in a later version.
+            received = getattr(self.fp, "_decoded_buffer", None)
+            if not amt or not received:
+                raise
+            data = received.get(len(received))
+            self._video_dl_interrupted = err
+            return data
+
+    response_type.read = read
+
+
+@patch_once
+def _patch_shared_request_headers() -> None:
+    """Give each request its own copy of the headers it is created with.
+
+    A download that stopped with all its data saved, but not yet marked as finished, asks for
+    the bytes after the end when resumed, and the server answers HTTP 416. yt-dlp then asks for
+    the whole file to compare its size, with the headers it created the first request from.
+    That request had added its Range to them, so the second one failed with a 416 as well, and
+    so did every retry. Pausing parallel fragments often leaves fragments in that state.
+    """
+    request_type = cast(Any, Request)
+    original = request_type.__init__
+
+    @wraps(original)
+    def init(self: Any, url: str, data: Any = None, headers: Any = None, *args: Any, **kwargs: Any) -> None:
+        if isinstance(headers, HTTPHeaderDict):
+            headers = headers.copy()
+        original(self, url, data, headers, *args, **kwargs)
+
+    request_type.__init__ = init
 
 
 _HLS_LIVE_WARNING = "Live HLS streams are not supported by the native downloader"
