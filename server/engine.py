@@ -221,6 +221,9 @@ def build_ydl_options(
         "windowsfilenames": True,
         "restrictfilenames": False,
         "nocheckcertificate": nocheckcertificate,
+        # Trust the system's certificates, as browsers do, not the list in the certifi package: a
+        # company network or virus scanner that inspects HTTPS adds its own certificate only there.
+        "compat_opts": ["no-certifi"],
         "overwrites": False,
         "continuedl": True,
         # A task saves one file. A link that names both a video and a playlist means the video;

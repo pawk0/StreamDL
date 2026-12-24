@@ -10,7 +10,10 @@ dependencies = [
     "uvicorn>=0.41.0",
     "pydantic>=2.0",
     "jinja2>=3.1",
-    "yt-dlp>=2024.12.23",
+    # default: connection reuse, more decoders and the scripts yt-dlp solves YouTube's challenges with.
+    "yt-dlp[default]>=2026.1.29",
+    # deno: the JavaScript runtime for those scripts, on the platforms it has builds for.
+    "yt-dlp[deno]>=2026.1.29; platform_machine == 'AMD64' or platform_machine == 'x86_64' or (sys_platform != 'win32' and (platform_machine == 'arm64' or platform_machine == 'aarch64'))",
     "pycryptodomex>=3.20.0",
 ]
 

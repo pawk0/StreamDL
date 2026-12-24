@@ -79,7 +79,7 @@ We provide automated 1-click Windows batch scripts:
    ```powershell
    .\setup.bat
    ```
-   *This automatically creates the `.venv` virtual environment and installs `fastapi`, `uvicorn`, `pydantic`, `jinja2`, `yt-dlp`, and `pycryptodomex`.*
+   *This automatically creates the `.venv` virtual environment and installs `fastapi`, `uvicorn`, `pydantic`, `jinja2`, `yt-dlp`, and `pycryptodomex`, plus Deno, the JavaScript runtime `yt-dlp` needs for full YouTube support (about 100 MB). Deno has no build for Windows on ARM, so it is left out there.*
    Setup needs `uv` on `PATH`. It installs the exact versions pinned in `uv.lock` (`uv sync --locked`), then upgrades `yt-dlp` to its newest release, because sites change often; re-run `setup.bat` to pick up a new yt-dlp.
 
    To also install the test, lint and type-check tools (pytest, httpx2, Playwright with Chromium and Firefox, ruff, pyrefly), run `.\setup.bat --dev`.
@@ -130,13 +130,20 @@ There are no shell wrappers; run the same steps as `setup.bat` and `run_server.b
 ```bash
 # One-time setup: locked dependencies, then the newest yt-dlp (re-run the second line to update it)
 uv sync --locked --no-dev
-uv pip install --upgrade yt-dlp
+uv pip install --upgrade-package yt-dlp -r pyproject.toml
 
 # Start the server on http://localhost:7921
 .venv/bin/python run_server.py
 ```
 
 Start the server with `.venv/bin/python` rather than `uv run`: `uv run` re-syncs the environment and would downgrade yt-dlp to the version pinned in `uv.lock`. Use `uv sync --locked` (without `--no-dev`) to also install the development tools.
+
+Deno has no build for Alpine and other musl-based Linux systems, so leave it out there. Everything works but YouTube, which `yt-dlp` then supports only in part:
+
+```bash
+uv sync --locked --no-dev --no-install-package deno
+uv pip install --upgrade "yt-dlp[default]"
+```
 
 For detailed diagnostics, start it with `VIDEO_DL_DEBUG=1 .venv/bin/python run_server.py`.
 
