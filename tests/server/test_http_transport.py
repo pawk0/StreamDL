@@ -8,7 +8,8 @@ from typing import Any, cast, override
 import pytest
 from yt_dlp import YoutubeDL
 from yt_dlp.networking.common import Request
-from yt_dlp.networking.exceptions import HTTPError
+from yt_dlp.networking.exceptions import HTTPError, IncompleteRead
+from yt_dlp.utils.networking import HTTPHeaderDict
 
 from server.diagnostics import (
     YtdlpLogger,
@@ -97,6 +98,61 @@ def test_language_header_on_wire(media_server, tmp_path, path, headers, request_
         assert actual["Referer"] == base + "/player"
         assert actual["Origin"] == base
         assert actual["User-Agent"] == "CapturedBrowser/1.0"
+
+
+@pytest.fixture
+def dropping_server():
+    """Serves half of the body its Content-Length promises, then closes the connection."""
+    body = bytes(range(256)) * 400
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(2 * len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        @override
+        def log_message(self, format, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/clip.mp4", body
+        finally:
+            server.shutdown()
+            worker.join(timeout=2)
+
+
+@pytest.mark.parametrize("block", [1024, 70_000, 4 * 1024 * 1024], ids=["small", "partly-filled", "larger-than-body"])
+def test_data_received_before_a_drop_is_returned(dropping_server, block):
+    """Reading in blocks loses nothing, and the drop is still reported, however often it is read on."""
+    url, body = dropping_server
+    with YoutubeDL(cast(Any, {"quiet": True, "proxy": ""})) as ydl:
+        handler = cast(Any, ydl)._request_director.handlers["Requests"]
+        with handler.send(Request(url)) as response:
+            received = b""
+            while len(received) < len(body):
+                received += response.read(block)
+            for _ in range(2):
+                with pytest.raises(IncompleteRead):
+                    response.read(block)
+        # A page read in one go is unusable when it is cut off.
+        with handler.send(Request(url)) as response, pytest.raises(IncompleteRead):
+            response.read()
+    assert received == body
+
+
+def test_request_does_not_share_its_headers():
+    """yt-dlp adds a Range to one request, then sends another without it from the same headers."""
+    headers = HTTPHeaderDict({"X-Token": "a"})
+    ranged = Request("https://site.example/a.mp4", headers=headers)
+    ranged.headers["Range"] = "bytes=10-"
+
+    assert "Range" not in headers
+    assert cast(Any, ranged.headers).sensitive() == {"X-Token": "a", "Range": "bytes=10-"}
 
 
 def test_unpatched_empty_header_is_transmitted(media_server, tmp_path, monkeypatch):

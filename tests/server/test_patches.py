@@ -9,7 +9,7 @@ from yt_dlp.downloader.external import FFmpegFD
 from yt_dlp.downloader.fragment import FragmentFD
 from yt_dlp.downloader.hls import HlsFD
 from yt_dlp.downloader.http import HttpFD
-from yt_dlp.networking.common import RequestHandler
+from yt_dlp.networking.common import Request, RequestHandler
 
 from server import patches
 from server.patches import apply_ytdlp_patches, patch_once
@@ -18,6 +18,7 @@ PATCHED_METHODS = [
     (yt_dlp.YoutubeDL, "urlopen"),
     (RequestHandler, "_get_headers"),
     (RequestHandler, "send"),
+    (Request, "__init__"),
     (FragmentFD, "_start_frag_download"),
     (FragmentFD, "_download_fragment"),
     (FragmentFD, "_prepare_frag_download"),
