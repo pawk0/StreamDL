@@ -6,7 +6,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from yt_dlp import YoutubeDL
 from yt_dlp.postprocessor.ffmpeg import FFmpegMergerPP
+from yt_dlp.postprocessor.movefilesafterdownload import MoveFilesAfterDownloadPP
+from yt_dlp.utils import DownloadError
 
 from server import playable
 from server.engine import execute_download
@@ -221,7 +224,7 @@ def test_trimmed_mp4_is_whole(media, download):
 def test_without_ffprobe_nothing_is_checked(media, download, monkeypatch):
     site, run = download
     (site / "a.webm").write_bytes(b"\x1a\x45\xdf\xa3" + bytes(5000))
-    monkeypatch.setattr(playable.PlayableLengthPP, "probe_available", False)
+    monkeypatch.setattr(playable.DownloadCheckPP, "probe_available", False)
     task = run("a.webm")
     assert (task.status, task.warning) == ("completed", None), task.error_message
 
@@ -237,6 +240,40 @@ def test_stream_joined_from_several_recordings_is_whole(download, quality, fmt):
     (site / "index.m3u8").write_text(f"#EXTM3U\n#EXT-X-TARGETDURATION:8\n{entries}#EXT-X-ENDLIST\n")
     task = run("index.m3u8", quality=quality, fmt=fmt)
     assert (task.status, task.warning) == ("completed", None), task.error_message
+
+
+# --- Text instead of media -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("quality", "fmt"), [("best", "mp4"), ("best", "mkv"), ("audio", "mp3")])
+def test_text_reply_never_reaches_the_download_folder(download, isolated_env, monkeypatch, quality, fmt):
+    site, run = download
+    (site / "a.mp4").write_text("File not found")
+    moved = []
+    original = MoveFilesAfterDownloadPP.run
+    monkeypatch.setattr(MoveFilesAfterDownloadPP, "run", lambda self, info: (moved.append(info["filepath"]), original(self, info))[1])
+
+    task = run("a.mp4", quality=quality, fmt=fmt)
+
+    assert task.status == "failed"
+    assert "14.0 B text response instead of the video: 'File not found'" in (task.error_message or "")
+    assert moved == []
+    assert _files(isolated_env["download_dir"]) == []
+
+
+def test_text_reply_in_place_of_one_stream_is_found_before_the_merge(tmp_path):
+    video, audio = tmp_path / "v.f1.mp4", tmp_path / "v.f2.m4a"
+    video.write_bytes(b"\x00\x00\x00\x18ftypmp42" + bytes(64))
+    audio.write_text("link expired")
+    info = {
+        "filepath": str(tmp_path / "v.mp4"),
+        "__files_to_merge": [str(video), str(audio)],
+        "requested_formats": [{"filepath": str(video)}, {"filepath": str(audio)}],
+    }
+    with YoutubeDL({"quiet": True}) as ydl, pytest.raises(DownloadError, match="'link expired'"):
+        playable.DownloadCheckPP(ydl).run(info)
+    # A retry keeps the good stream and downloads the other one again.
+    assert (video.exists(), audio.exists()) == (True, False)
 
 
 # --- Merging and converting ------------------------------------------------------------------

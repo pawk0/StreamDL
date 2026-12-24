@@ -13,7 +13,7 @@ from yt_dlp.postprocessor.ffmpeg import FFmpegPostProcessorError, FFmpegVideoRem
 from yt_dlp.utils import MEDIA_EXTENSIONS, replace_extension
 
 from server.diagnostics import redact_message
-from server.utils import read_media_container_ext, read_text_payload
+from server.utils import read_media_container_ext
 
 logger = logging.getLogger("video_dl.remux")
 
@@ -63,9 +63,6 @@ class MkvRemuxerPP(FFmpegVideoRemuxerPP):
             return unchanged
         if not self.available:
             logger.warning("ffmpeg not found; keeping the .%s file instead of making an MKV", ext)
-            return unchanged
-        if read_text_payload(source) is not None:
-            # Not media: the engine rejects the file and quotes the server's message.
             return unchanged
 
         target = replace_extension(source, MKV, ext)

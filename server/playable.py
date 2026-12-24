@@ -2,7 +2,7 @@
 
 A media file states its length in a header that stays as it was when the media after it is cut
 off or damaged, and ffmpeg merges and converts such a file and reports success. So the packets
-themselves are read, with ffprobe; without ffprobe nothing here runs.
+themselves are read, with ffprobe; without ffprobe no length is checked.
 
 1. Before anything is merged or converted, each downloaded file is measured. A single file that
    ends before its own header says is damaged on the site: the download fails, and the copy is
@@ -14,6 +14,8 @@ themselves are read, with ffprobe; without ffprobe nothing here runs.
 
 3. After ffmpeg has written a file, that file must hold what its source did, or the step fails.
    This happens before yt-dlp deletes the source.
+
+The files are still in the staging folder at every step: yt-dlp moves the result last.
 """
 
 import logging
@@ -29,6 +31,7 @@ import yt_dlp
 from yt_dlp.postprocessor.ffmpeg import FFmpegExtractAudioPP, FFmpegPostProcessor, FFmpegPostProcessorError
 from yt_dlp.utils import Popen, float_or_none
 
+from server.stream_guard import reject_text_file
 from server.utils import format_eta
 
 logger = logging.getLogger("video_dl.playable")
@@ -220,8 +223,8 @@ def _measure(processor: Any, path: Path) -> MediaLength | None:
     return known[key]
 
 
-class PlayableLengthPP(FFmpegPostProcessor):
-    """Measures the files of a download before yt-dlp's own post-processors change them.
+class DownloadCheckPP(FFmpegPostProcessor):
+    """Checks the downloaded files, for text and for their length, before yt-dlp changes them.
 
     As a post-processor, it runs once the task has handed its provider slot on.
     """
@@ -235,8 +238,11 @@ class PlayableLengthPP(FFmpegPostProcessor):
         to_merge = info.get("__files_to_merge")
         formats = info.get("requested_formats") or ()
         files = [(Path(f["filepath"]), f) for f in formats if f.get("filepath")] if to_merge else []
+        files = files or [(Path(info["filepath"]), info)]
+        for path, _ in files:
+            reject_text_file(cast(Any, self)._downloader, path)
         measured: list[MediaLength] = []
-        for path, source in files or [(Path(info["filepath"]), info)]:
+        for path, source in files:
             media = _measure(self, path)
             if media is None:
                 continue
@@ -308,13 +314,13 @@ def _lost_seconds(sources: Sequence[MediaLength], result: MediaLength, *, copied
 
 
 def _patch_post_process() -> None:
-    """Measure the downloaded files before the first post-processor runs."""
+    """Check the downloaded files before the first post-processor runs."""
     ydl_type = cast(Any, yt_dlp.YoutubeDL)
     original = ydl_type.post_process
 
     @wraps(original)
     def post_process(self: Any, filename: str, info: Any, files_to_move: Any = None) -> Any:
-        info["__postprocessors"] = [PlayableLengthPP(self), *(info.get("__postprocessors") or ())]
+        info["__postprocessors"] = [DownloadCheckPP(self), *(info.get("__postprocessors") or ())]
         return original(self, filename, info, files_to_move)
 
     ydl_type.post_process = post_process
