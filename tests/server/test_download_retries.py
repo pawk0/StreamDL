@@ -11,8 +11,10 @@ import pytest
 from yt_dlp import YoutubeDL
 from yt_dlp.downloader.fragment import FragmentFD
 from yt_dlp.downloader.http import HttpFD
+from yt_dlp.networking.common import RequestHandler
 from yt_dlp.networking.exceptions import (
     CertificateVerifyError,
+    HTTPError,
     IncompleteRead,
     SSLError,
 )
@@ -230,6 +232,30 @@ def test_gives_up_after_run_without_progress(chunking_server, ydl_runs, tmp_path
     # The partial file waits in the staging folder, out of sight of finished downloads.
     assert list(Path(staging_dir(str(tmp_path))).glob("*.part"))
     assert not list(tmp_path.glob("*.part"))
+
+
+def test_error_responses_are_closed_before_a_retry(chunking_server, ydl_runs, tmp_path, monkeypatch):
+    """Left open, each keeps its connection until the garbage collector finds it."""
+    base, state = chunking_server
+    state["stall_at"] = CHUNK
+    errors: list[HTTPError] = []
+    send = RequestHandler.send
+
+    def remember_errors(self, request):
+        try:
+            return send(self, request)
+        except HTTPError as err:
+            errors.append(err)
+            raise
+
+    monkeypatch.setattr(RequestHandler, "send", remember_errors)
+    task = DownloadTask("refused-task", base + "/video.mp4", title="Refused Video")
+
+    execute_download(task, str(tmp_path))
+
+    assert task.status == "failed"
+    assert {err.status for err in errors} == {503}
+    assert all(err.response.closed for err in errors)
 
 
 def test_non_transfer_error_is_not_rerun(chunking_server, ydl_runs, tmp_path):
