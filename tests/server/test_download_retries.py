@@ -1,5 +1,8 @@
+import errno
+import os
 import re
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, ClassVar, cast, override
@@ -7,6 +10,7 @@ from typing import Any, ClassVar, cast, override
 import pytest
 from yt_dlp import YoutubeDL
 from yt_dlp.downloader.fragment import FragmentFD
+from yt_dlp.downloader.http import HttpFD
 from yt_dlp.networking.exceptions import (
     CertificateVerifyError,
     IncompleteRead,
@@ -81,6 +85,31 @@ def test_build_ydl_options_enables_retries(tmp_path):
 @pytest.mark.parametrize(("attempt", "expected"), [(0, 1.0), (1, 2.0), (3, 8.0), (4, 16.0), (5, 30.0), (20, 30.0)])
 def test_retry_backoff(attempt, expected):
     assert retry_backoff(attempt) == expected
+
+
+def test_finished_file_held_by_another_program_is_renamed(tmp_path, monkeypatch):
+    """A virus scanner can hold a finished file for a while, which Windows reports as EACCES."""
+    waited: list[float] = []
+    rename = os.replace
+
+    def held_for_two_seconds(src, dst):
+        if sum(waited) < 2:
+            raise PermissionError(errno.EACCES, "file in use")
+        rename(src, dst)
+
+    opts = build_ydl_options(
+        DownloadTask("held-file", "https://example.com/v.mp4"), str(tmp_path), lambda d: None, lambda d: None,
+    )
+    part, final = tmp_path / "clip.mp4.part", tmp_path / "clip.mp4"
+    part.write_bytes(PAYLOAD)
+    monkeypatch.setattr(os, "replace", held_for_two_seconds)
+    monkeypatch.setattr(time, "sleep", waited.append)
+
+    with YoutubeDL(cast(Any, opts)) as ydl:
+        cast(Any, HttpFD(ydl, cast(Any, opts))).try_rename(str(part), str(final))
+
+    assert final.read_bytes() == PAYLOAD
+    assert not part.exists()
 
 
 def test_truncated_response_resumes(truncating_server, tmp_path, monkeypatch):

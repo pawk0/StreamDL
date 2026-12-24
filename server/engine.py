@@ -95,6 +95,9 @@ MAX_RESOLUTION_BY_QUALITY: dict[str, int] = {"1080p": 1080, "720p": 720, "480p":
 # single dropped connection would abort a large download instead of resuming it.
 DOWNLOAD_RETRIES = 10
 MAX_RETRY_SLEEP_SECONDS = 30.0
+# Retries for a file another program holds open, such as a virus scanner on Windows. With
+# file_access_backoff they wait about 3 seconds in total.
+FILE_ACCESS_RETRIES = 5
 # Extra attempts at reading the metadata while the server answers HTTP 5xx, and the longest
 # wait its Retry-After header can ask for between two of them.
 EXTRACTION_RETRIES = 4
@@ -111,6 +114,11 @@ DISK_CHECK_INTERVAL_SECONDS = 2.0
 def retry_backoff(n: int) -> float:
     """Exponential backoff for the n-th (0-based) retry, capped at MAX_RETRY_SLEEP_SECONDS."""
     return min(float(2 ** n), MAX_RETRY_SLEEP_SECONDS)
+
+
+def file_access_backoff(n: int) -> float:
+    """Seconds before the n-th (0-based) retry at opening, renaming or removing a file in use."""
+    return 0.1 * float(2 ** n)
 
 
 def find_server_error(err: BaseException) -> HTTPError | None:
@@ -229,8 +237,11 @@ def build_ydl_options(
         # HLS remux finds the whole file on disk, so it would deliver MPEG-TS data named .mp4.
         # A file that needs no remux is left alone (FFmpegFixupM3u8PP checks its container).
         "fixup": "force",
-        "file_access_retries": 3,
-        "retry_sleep_functions": {"http": retry_backoff, "fragment": retry_backoff},
+        # Without a sleep function yt-dlp uses up its file retries within a few hundredths of a second.
+        "file_access_retries": FILE_ACCESS_RETRIES,
+        "retry_sleep_functions": {
+            "http": retry_backoff, "fragment": retry_backoff, "file_access": file_access_backoff,
+        },
     }
     ydl_opts["logger"] = YtdlpLogger(task.id)
     ydl_opts["verbose"] = verbose_ytdlp()
