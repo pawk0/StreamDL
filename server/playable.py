@@ -10,7 +10,7 @@ themselves are read, with ffprobe; without ffprobe no length is checked.
    describe a longer video the stream is a part of; their fragments were checked one by one.
 
 2. What may be the site's intention is a warning, not a failure: a file shorter than the site
-   says, a jump in the timestamps, a video and an audio stream of different lengths.
+   says, a jump in the timestamps, picture and sound of different lengths.
 
 3. After ffmpeg has written a file, that file must hold what its source did, or the step fails.
    This happens before yt-dlp deletes the source.
@@ -53,6 +53,8 @@ _LOOSE_TOLERANCE_SECONDS = 5.0
 # both have one. A picture alone may also be a still image, up to the second limit.
 _GAP_SECONDS = 2.0
 _STILL_IMAGE_SECONDS = 10.0
+# A video with fewer frames than this, or than one a second, shows still images.
+_STILL_IMAGE_FRAMES = 10
 
 _PROBED_ENTRIES = (
     "packet=stream_index,pts_time,dts_time,duration_time,flags"
@@ -76,6 +78,11 @@ class StreamLength:
     # When the first packet is shown, and when the last one ends.
     first: float = 0.0
     end: float = 0.0
+
+    @property
+    def is_still(self) -> bool:
+        """Whether this is a video of still images, whose few frames do not tell how long it is shown."""
+        return self.kind == "video" and self.packets < max(_STILL_IMAGE_FRAMES, self.end - self.first)
 
 
 class _Counter:
@@ -274,19 +281,17 @@ class DownloadCheckPP(FFmpegPostProcessor):
                 f"This video is only {format_eta(played)} long, but the site says {format_eta(expected)}. "
                 "It may be a preview or incomplete."
             )
-        if len(measured) < 2:
-            return
-        lengths = {
-            kind: max(stream.played for media in measured for stream in media.of_kind(kind))
-            for kind in ("video", "audio")
-            if any(media.of_kind(kind) for media in measured)
-        }
+        lengths: dict[str, float] = {}
+        for stream in (stream for media in measured for stream in media.streams):
+            if not stream.is_still:
+                lengths[stream.kind] = max(lengths.get(stream.kind, 0.0), stream.played)
         if len(lengths) == 2:
             short, long = sorted(lengths, key=lengths.__getitem__)
             if _is_shorter(lengths[short], lengths[long], _LOOSE_TOLERANCE_SECONDS):
+                names = {"video": "picture", "audio": "sound"}
                 self._warn(
-                    f"The {short} of this video ends early: it is {format_eta(lengths[short])} long, "
-                    f"and the {long} {format_eta(lengths[long])}."
+                    f"The {names[short]} of this video ends early: it is {format_eta(lengths[short])} long, "
+                    f"and the {names[long]} {format_eta(lengths[long])}."
                 )
 
     def _warn(self, message: str) -> None:

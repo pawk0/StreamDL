@@ -210,6 +210,24 @@ def test_length_the_site_states(media, download, stated, warning):
 
 
 @needs_ffmpeg
+@pytest.mark.parametrize(("inputs", "warning"), [
+    pytest.param((*VIDEO, "-t", "8", *AUDIO), "The sound of this video ends early: it is 00:08 long, and the picture 00:20.",
+                 id="short-audio"),
+    pytest.param(("-t", "8", *VIDEO, *AUDIO), "The picture of this video ends early: it is 00:08 long, and the sound 00:20.",
+                 id="short-video"),
+    pytest.param((*VIDEO, "-t", "17", *AUDIO), None, id="slightly-shorter-audio"),
+    # Music with a cover image: one frame, however long the player shows it.
+    pytest.param(("-t", "0.1", *VIDEO, *AUDIO), None, id="still-image"),
+])
+@pytest.mark.parametrize("name", ["a.mp4", "a.webm"])
+def test_picture_and_sound_of_one_file_are_compared(download, name, inputs, warning):
+    site, run = download
+    ffmpeg(*inputs, *CODECS.get(Path(name).suffix, ("-c:v", "mpeg4", "-c:a", "aac")), site / name)
+    task = run(name)
+    assert (task.status, task.warning) == ("completed", warning), task.error_message
+
+
+@needs_ffmpeg
 def test_trimmed_mp4_is_whole(media, download):
     """Its edit list hides the media before the cut, which starts at the keyframe before it."""
     site, run = download
@@ -294,7 +312,7 @@ def _dash(site: Path, *, audio_seconds: int = 20) -> None:
 @pytest.mark.parametrize(("audio_seconds", "warning"), [
     pytest.param(20, None, id="whole"),
     pytest.param(17, None, id="slightly-shorter-audio"),
-    pytest.param(8, "The audio of this video ends early: it is 00:08 long, and the video 00:20.", id="short-audio"),
+    pytest.param(8, "The sound of this video ends early: it is 00:08 long, and the picture 00:20.", id="short-audio"),
 ])
 def test_merged_streams(download, isolated_env, audio_seconds, warning):
     site, run = download
