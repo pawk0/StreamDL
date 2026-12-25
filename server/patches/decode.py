@@ -12,12 +12,14 @@ The files are checked as downloaded, before they are merged or converted: an MP3
 damaged audio decodes without an error.
 """
 
+import contextlib
 import logging
+import os
 import re
 import subprocess
 import threading
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import wraps
 from pathlib import Path
 from typing import Any, cast, override
@@ -48,6 +50,10 @@ _ERROR = re.compile(r"(?P<source>(?:\[[^\]]*\]\s*)*)\[(?:error|fatal|panic)\]\s*
 # What ffmpeg's output side reports is not about the file: it objects to the timestamps of a
 # stream that was joined from several recordings, for one.
 _OUTPUT_SOURCE = re.compile(r"\[(?:null|out#|[av]ost#)")
+# ffmpeg 8's Opus parser reports this once at the end of every stream in a WebM or MKV file, as if
+# a packet were broken. A packet that really is broken makes the same parser report it once more.
+_OPUS_PARSER = "[opus @"
+_OPUS_END = "Error parsing Opus packet header."
 _NO_DECODER = re.compile(r"Decoder \(codec .*not found|no decoder found|hardware accelerated", re.IGNORECASE)
 
 
@@ -68,15 +74,37 @@ class DecodeErrors:
     count: int = 0
     first: str = ""
     no_decoder: bool = False
+    # The Opus parsers that have reported _OPUS_END.
+    _ended: set[str] = field(default_factory=set)
 
     def read(self, lines: Iterable[str]) -> None:
         for line in lines:
             message = _ERROR.match(line)
             if message is None or _OUTPUT_SOURCE.match(message["source"]):
                 continue
+            text = message["text"].strip()
+            source = message["source"]
+            if text == _OPUS_END and source.startswith(_OPUS_PARSER) and source not in self._ended:
+                self._ended.add(source)
+                continue
             self.count += 1
-            self.first = self.first or message["text"].strip()
-            self.no_decoder = self.no_decoder or _NO_DECODER.search(message["text"]) is not None
+            self.first = self.first or text
+            self.no_decoder = self.no_decoder or _NO_DECODER.search(text) is not None
+
+
+def _stop(process: subprocess.Popen[str]) -> None:
+    """End ffmpeg at once."""
+    if os.name == "nt":
+        # Chocolatey and Scoop install a launcher that runs the real ffmpeg as its child. Killing
+        # only the launcher would leave ffmpeg running, with the file and our pipe still open.
+        taskkill = Path(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", "taskkill.exe")
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run(  # noqa: S603 - a system tool, given only a process ID
+                [str(taskkill), "/F", "/T", "/PID", str(process.pid)], check=False, timeout=10,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+    process.kill()
 
 
 class DecodeCheckPP(FFmpegPostProcessor):
@@ -124,7 +152,7 @@ class DecodeCheckPP(FFmpegPostProcessor):
         """Decode the picture and sound of a file; ffmpeg's exit code and the errors it reported."""
         streams = ["-map", "0:a?"] if self._makes_audio_file() else ["-map", "0:v?", "-map", "0:a?"]
         command = [
-            cast(str, self.executable), "-nostdin", "-loglevel", "level+error",
+            cast(str, self.executable), "-nostdin", "-loglevel", "repeat+level+error",
             "-i", cast(Any, self)._ffmpeg_filename_argument(str(path)), *streams, "-f", "null", "-",
         ]
         errors = DecodeErrors()
@@ -143,7 +171,7 @@ class DecodeCheckPP(FFmpegPostProcessor):
                     except subprocess.TimeoutExpired:
                         continue
             except BaseException:
-                process.kill()
+                _stop(process)
                 raise
             finally:
                 # Ends with ffmpeg, which closes the pipe.

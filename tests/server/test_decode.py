@@ -62,6 +62,9 @@ def _files(folder: Path) -> list[str]:
     ("[null @ 0x55d0] [error] Application provided invalid, non monotonically increasing dts to muxer", 0, "", False),
     ("[aost#0:1/pcm_s16le @ 0x1] [error] Non-monotonic DTS", 0, "", False),
     ("[mpegts @ 0x55d0] [warning] Packet corrupt (stream = 0, dts = 1)", 0, "", False),
+    ("[opus @ 0x55d0] [error] Error parsing Opus packet header.", 0, "", False),
+    # An older ffmpeg reports it only for a broken packet.
+    ("[NULL @ 0x55d0] [error] Error parsing Opus packet header.", 1, "Error parsing Opus packet header.", False),
     ("    Last message repeated 3 times", 0, "", False),
     ("[error] Decoder (codec av1) not found for input stream #0:0", 1,
      "Decoder (codec av1) not found for input stream #0:0", True),
@@ -72,6 +75,33 @@ def test_ffmpeg_messages(line, count, first, no_decoder):
     errors = DecodeErrors()
     errors.read([line + "\n"])
     assert (errors.count, errors.first, errors.no_decoder) == (count, first, no_decoder)
+
+
+def test_opus_parser_reports_the_end_of_each_stream_once():
+    end = "[opus @ {}] [error] Error parsing Opus packet header.\n"
+    errors = DecodeErrors()
+    errors.read([end.format("0x1"), end.format("0x2")])
+    assert errors.count == 0
+    errors.read([end.format("0x1")])
+    assert errors.count == 1
+
+
+@needs_ffmpeg
+def test_single_broken_opus_packet_is_found(download):
+    site, run = download
+    ffmpeg(*AUDIO, "-c:a", "libopus", site / "a.webm")
+    listing = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "packet=pos", "-of", "csv=p=0", site / "a.webm"],
+        check=True, capture_output=True, text=True, timeout=60,
+    ).stdout.split()
+    data = bytearray((site / "a.webm").read_bytes())
+    # The packet follows its block's track number, time and flags. "Code 3" with no frames is invalid.
+    packet = int(listing[len(listing) // 2].strip(",")) + 4
+    data[packet] |= 3
+    data[packet + 1] = 0
+    (site / "a.webm").write_bytes(data)
+    task = run("a.webm")
+    assert (task.status, task.warning) == ("completed", DAMAGED_WARNING), task.error_message
 
 
 @needs_ffmpeg
