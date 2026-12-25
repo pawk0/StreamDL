@@ -23,7 +23,7 @@ from dataclasses import dataclass
 
 logger = logging.getLogger("video_dl.ratelimit")
 
-# Key in a YoutubeDL's params under which its RequestGate is stored (see server/patches/__init__.py).
+# Key in a YoutubeDL's params under which its RequestGate is stored (see server/patches/http.py).
 REQUEST_GATE_PARAM = "streamdl_request_gate"
 
 # Cooldown after a 429 without Retry-After: doubled for each 429 in a row, up to the maximum.

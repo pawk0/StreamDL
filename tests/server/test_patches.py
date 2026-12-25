@@ -11,8 +11,8 @@ from yt_dlp.downloader.hls import HlsFD
 from yt_dlp.downloader.http import HttpFD
 from yt_dlp.networking.common import Request, RequestHandler
 
-from server import patches
-from server.patches import apply_ytdlp_patches, patch_once
+from server.patches import apply_ytdlp_patches, once
+from server.patches.once import patch_once
 
 PATCHED_METHODS = [
     (yt_dlp.YoutubeDL, "urlopen"),
@@ -37,7 +37,7 @@ PATCHED_METHODS = [
 
 @pytest.fixture
 def no_patches_recorded(monkeypatch):
-    monkeypatch.setattr(yt_dlp, patches._APPLIED_ATTR, set(), raising=False)
+    monkeypatch.setattr(yt_dlp, once._APPLIED_ATTR, set(), raising=False)
 
 
 @pytest.mark.parametrize(("owner", "name"), PATCHED_METHODS)
