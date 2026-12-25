@@ -242,13 +242,21 @@ class DownloadTask:
         self.filename = Path(path).name
         remember_file(self, path)
 
-    def record_file_size(self) -> None:
-        """Store the size of the finished output file, or None when it cannot be read."""
+    def record_file_size(self) -> bool:
+        """Store the size of the finished output file; False when there is no such file.
+
+        A file whose size cannot be read for another reason counts as there, with no size.
+        """
+        self.file_size = None
+        if not self.filepath:
+            return False
         try:
-            self.file_size = Path(self.filepath).stat().st_size if self.filepath else None
+            self.file_size = Path(self.filepath).stat().st_size
+        except FileNotFoundError:
+            return False
         except OSError as err:
             logger.debug("Could not read size of %s: %s", self.filepath, err)
-            self.file_size = None
+        return True
 
     def to_dict(self) -> dict[str, Any]:
         with self._estimate_lock:

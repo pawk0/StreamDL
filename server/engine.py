@@ -644,6 +644,16 @@ def _is_staged(path: str, staging: str) -> bool:
     return Path(path).absolute().parent == Path(staging)
 
 
+def _only_video(info: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The result of the one video in a finished run; many extractors wrap it in a playlist."""
+    while info.get("_type", "video") in {"playlist", "multi_video"}:
+        entry = next(iter(info.get("entries") or ()), None)
+        if not entry:
+            break
+        info = entry
+    return info
+
+
 def _settle_output(task: DownloadTask, info: Mapping[str, Any], staging: str) -> None:
     """Track the files a finished run reports and point the task at its final output.
 
@@ -864,7 +874,7 @@ class _DownloadJob:
             info = self._download(ydl, extracted)
             if info:
                 apply_info_metadata(task, info)
-                _settle_output(task, info, self.staging)
+                _settle_output(task, _only_video(info), self.staging)
             _name_by_container(task)
 
     def _warn(self, message: str) -> None:
@@ -1162,12 +1172,19 @@ def probe_download_size(task: DownloadTask, resolver: UrlResolver | None = None)
 
 
 def _report_completed(task: DownloadTask, report_status: StatusReporter) -> None:
-    """Fill in the finished task's final stats and report it completed, even if a pause came late."""
+    """Fill in the finished task's final stats and report it completed, even if a pause came late.
+
+    Raises DownloadError when the output file is not there, whatever yt-dlp reported.
+    """
     raise_if_cancelled(task)
+    if not task.record_file_size():
+        raise DownloadError(
+            f"The download finished, but its file is missing: {task.filepath or 'no file was saved'}. "
+            "Another program, such as antivirus software, may have moved or deleted it. Retry the download."
+        )
     if is_generic_title(task.title):
         task.title = task.filename or f"Video {time.strftime('%Y-%m-%d %H:%M')}"
 
-    task.record_file_size()
     task.progress = 100.0
     task.speed = "0 B/s"
     task.eta = "00:00"

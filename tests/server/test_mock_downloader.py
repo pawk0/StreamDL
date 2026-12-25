@@ -1,4 +1,4 @@
-import os
+from pathlib import Path
 from typing import Any, ClassVar, override
 
 import pytest
@@ -28,6 +28,8 @@ class MockYoutubeDL(ReplaysExtraction):
 
     all_instances: ClassVar[list["MockYoutubeDL"]] = []
     last_instance: ClassVar["MockYoutubeDL | None"] = None
+    # The file a download writes; set per test.
+    output: ClassVar[str] = ""
 
     def __enter__(self):
         return self
@@ -55,14 +57,14 @@ class MockYoutubeDL(ReplaysExtraction):
                     "total_bytes": 10000000,
                     "speed": 1048576,
                     "eta": 5,
-                    "filename": "mock_video.mp4",
+                    "filename": self.output,
                 })
 
             # 2. finished progress hook
             for hook in progress_hooks:
                 hook({
                     "status": "finished",
-                    "filename": "mock_video.mp4",
+                    "filename": self.output,
                 })
 
             # 3. finished postprocessor hook (yt-dlp passes the file in info_dict)
@@ -71,15 +73,16 @@ class MockYoutubeDL(ReplaysExtraction):
                     "status": "finished",
                     "postprocessor": "MoveFiles",
                     "info_dict": {
-                        "filepath": "C:\\downloads\\mock_video.mp4" if os.name == "nt" else "/downloads/mock_video.mp4",
+                        "filepath": self.output,
                     },
                 })
 
+            Path(self.output).write_bytes(b"video")
             return {
                 "id": "123",
                 "title": "Mock Video Title",
                 "thumbnail": "https://example.com/thumb.jpg",
-                "_filename": "C:\\downloads\\mock_video.mp4" if os.name == "nt" else "/downloads/mock_video.mp4",
+                "_filename": self.output,
             }
         return {
             "id": "123",
@@ -89,7 +92,8 @@ class MockYoutubeDL(ReplaysExtraction):
 
 
 @pytest.fixture(autouse=True)
-def reset_mock_ydl():
+def reset_mock_ydl(tmp_path, monkeypatch):
+    monkeypatch.setattr(MockYoutubeDL, "output", str(tmp_path / "mock_video.mp4"))
     MockYoutubeDL.all_instances.clear()
     MockYoutubeDL.last_instance = None
 
@@ -291,16 +295,37 @@ def test_mock_ytdlp_completed_download_records_file_size(manager, monkeypatch, i
 
 
 @pytest.mark.manual_dispatch
-def test_mock_ytdlp_missing_output_file_leaves_size_unknown(manager, monkeypatch):
-    monkeypatch.setattr("yt_dlp.YoutubeDL", MockYoutubeDL)
+@pytest.mark.parametrize("info", [{"_filename": "gone.mp4"}, {}], ids=["deleted", "never-named"])
+def test_mock_ytdlp_missing_output_file_fails(manager, monkeypatch, tmp_path, info):
+    """yt-dlp reports success, but the file is not there."""
+    class NoFileYDL(MockYoutubeDL):
+        @override
+        def extract_info(self, url, download=True):
+            return {"title": "Gone", **{key: str(tmp_path / name) for key, name in info.items()}}
+
+    monkeypatch.setattr("yt_dlp.YoutubeDL", NoFileYDL)
     task = DownloadTask(task_id="unsized", url="https://example.com/unsized")
 
     manager._execute_download(task)
 
     data = task.to_dict()
-    assert data["status"] == "completed"
+    assert data["status"] == "failed"
+    assert "its file is missing" in data["error_message"]
+    assert info.get("_filename", "no file was saved") in data["error_message"]
     assert data["file_size"] is None
-    assert data["file_size_str"] is None
+
+
+def test_unreadable_size_does_not_make_a_file_missing(monkeypatch, tmp_path):
+    task = DownloadTask(task_id="locked", url="https://example.com/locked")
+    task.set_output(str(tmp_path / "locked.mp4"))
+
+    def denied(*_args, **_kwargs):
+        raise PermissionError("denied")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", denied)
+        assert task.record_file_size()
+    assert task.file_size is None
 
 
 @pytest.mark.manual_dispatch
@@ -370,7 +395,7 @@ def test_mock_ytdlp_custom_headers(manager, monkeypatch):
 
 
 @pytest.mark.manual_dispatch
-def test_mock_ytdlp_hls_fragments_progress(manager, monkeypatch):
+def test_mock_ytdlp_hls_fragments_progress(manager, monkeypatch, tmp_path):
     class FragmentMockYDL(MockYoutubeDL):
         @override
         def extract_info(self, url, download=True):
@@ -389,7 +414,8 @@ def test_mock_ytdlp_hls_fragments_progress(manager, monkeypatch):
                         "speed": 524288,
                         "eta": 12,
                     })
-            return {"title": "Fragment Video", "_filename": "fragment.mp4"}
+            (tmp_path / "fragment.mp4").write_bytes(b"video")
+            return {"title": "Fragment Video", "_filename": str(tmp_path / "fragment.mp4")}
 
     monkeypatch.setattr("yt_dlp.YoutubeDL", FragmentMockYDL)
 
@@ -439,14 +465,15 @@ def test_mock_ytdlp_cancellation_during_download(manager, monkeypatch):
 
 
 @pytest.mark.manual_dispatch
-def test_mock_ytdlp_requested_downloads_filename_detection(manager, monkeypatch):
+def test_mock_ytdlp_requested_downloads_filename_detection(manager, monkeypatch, tmp_path):
     class RequestedDownloadsYDL(MockYoutubeDL):
         @override
         def extract_info(self, url, download=True):
             if download:
+                (tmp_path / "output_merged.mp4").write_bytes(b"video")
                 return {
                     "title": "Multi Format",
-                    "requested_downloads": [{"_filename": "output_merged.mp4"}],
+                    "requested_downloads": [{"_filename": str(tmp_path / "output_merged.mp4")}],
                 }
             return {"title": "Multi Format"}
 
@@ -555,11 +582,12 @@ def test_mock_ytdlp_postprocessor_cancellation(manager, monkeypatch):
 
 
 @pytest.mark.manual_dispatch
-def test_mock_ytdlp_generic_title_fallback(manager, monkeypatch):
+def test_mock_ytdlp_generic_title_fallback(manager, monkeypatch, tmp_path):
     class GenericTitleYDL(MockYoutubeDL):
         @override
         def extract_info(self, url, download=True):
-            return {"title": "master", "_filename": "generic_output.mp4"}
+            (tmp_path / "generic_output.mp4").write_bytes(b"video")
+            return {"title": "master", "_filename": str(tmp_path / "generic_output.mp4")}
 
     monkeypatch.setattr("yt_dlp.YoutubeDL", GenericTitleYDL)
 
@@ -575,14 +603,15 @@ def test_cancel_nonexistent_task(manager):
 
 
 @pytest.mark.manual_dispatch
-def test_mock_ytdlp_percent_str_exception(manager, monkeypatch):
+def test_mock_ytdlp_percent_str_exception(manager, monkeypatch, tmp_path):
     class MalformedPercentYDL(MockYoutubeDL):
         @override
         def extract_info(self, url, download=True):
             if download:
                 for hook in self.opts.get("progress_hooks", []):
                     hook({"status": "downloading", "_percent_str": "invalid_number%"})
-            return {"_filename": "done.mp4"}
+            (tmp_path / "done.mp4").write_bytes(b"video")
+            return {"_filename": str(tmp_path / "done.mp4")}
 
     monkeypatch.setattr("yt_dlp.YoutubeDL", MalformedPercentYDL)
 

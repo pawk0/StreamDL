@@ -2,6 +2,7 @@ import json
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import ClassVar, override
 
 import pytest
@@ -263,6 +264,7 @@ class EstimateYDL(ReplaysExtraction):
     events: ClassVar[tuple[tuple[str, int, int], ...]] = ()
     task: ClassVar[DownloadTask]
     recorded: ClassVar[list[float]] = []
+    output: ClassVar[Path]
 
     def __init__(self, opts):
         self.opts = opts
@@ -282,7 +284,8 @@ class EstimateYDL(ReplaysExtraction):
             hook({"status": "downloading", "tmpfilename": stream,
                   "downloaded_bytes": downloaded, "total_bytes_estimate": estimate})
             EstimateYDL.recorded.append(EstimateYDL.task.progress)
-        return {}
+        self.output.write_bytes(b"video")
+        return {"_filename": str(self.output)}
 
 
 def test_progress_floor_is_per_stream(monkeypatch, tmp_path):
@@ -290,6 +293,7 @@ def test_progress_floor_is_per_stream(monkeypatch, tmp_path):
     task = DownloadTask("per-stream", "https://example.com/v.m3u8", title="Split Streams")
     monkeypatch.setattr(EstimateYDL, "task", task, raising=False)
     monkeypatch.setattr(EstimateYDL, "recorded", [])
+    monkeypatch.setattr(EstimateYDL, "output", tmp_path / "v.mp4", raising=False)
     monkeypatch.setattr(EstimateYDL, "events", (
         (video, 100, 1000),
         (video, 300, 1500),
