@@ -1,7 +1,7 @@
 """yt-dlp patches that notice a transfer that ended early or held the wrong bytes.
 
 yt-dlp compares a file or fragment with the reply's Content-Length and with nothing else, so
-it reports success for (applied by server/patches.py):
+it reports success for (applied by server/patches/__init__.py):
 
 1. A byte-range fragment whose server ignored the range and sent the whole file, which was
    appended once per fragment. That fails the download: the server cannot serve the stream.
@@ -42,7 +42,7 @@ from yt_dlp.networking.exceptions import (
 from yt_dlp.utils import DownloadError, RetryManager, int_or_none, parse_http_range
 
 from server.diagnostics import redact_message
-from server.stream_guard import request_sample
+from server.patches.stream_guard import request_sample
 
 logger = logging.getLogger("video_dl.completeness")
 

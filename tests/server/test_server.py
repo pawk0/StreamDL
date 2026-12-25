@@ -481,12 +481,18 @@ def test_dashboard_debug_toggle(client, monkeypatch, debug_env, forced):
     assert ("started with VIDEO_DL_DEBUG" in html) is forced
 
 
-@pytest.mark.parametrize("module_name", [
-    path.stem for path in sorted((Path(__file__).resolve().parents[2] / "server").glob("*.py"))
-    if path.stem != "__init__"
-])
+def _server_modules():
+    """The import name of every module under server/, subpackages included."""
+    root = Path(__file__).resolve().parents[2]
+    return [
+        ".".join(path.relative_to(root).with_suffix("").parts).removesuffix(".__init__")
+        for path in sorted((root / "server").rglob("*.py"))
+    ]
+
+
+@pytest.mark.parametrize("module_name", _server_modules())
 def test_server_loggers_follow_debug_switch(module_name):
     # configure_logging() only raises "video_dl" to DEBUG; loggers outside it ignore VIDEO_DL_DEBUG.
-    module_logger = getattr(importlib.import_module(f"server.{module_name}"), "logger", None)
+    module_logger = getattr(importlib.import_module(module_name), "logger", None)
     if module_logger is not None:
         assert module_logger.name.startswith("video_dl.")

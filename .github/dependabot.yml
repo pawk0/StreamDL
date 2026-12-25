@@ -9,7 +9,7 @@ updates:
     cooldown:
       default-days: 7
     groups:
-      # On its own, as the update most likely to break something (server/patches.py), so it
+      # On its own, as the update most likely to break something (server/patches/), so it
       # does not hold up the others. A package joins the first group that matches it. Each
       # yt-dlp release needs one exact yt-dlp-ejs version.
       yt-dlp:

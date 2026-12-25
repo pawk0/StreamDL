@@ -1,4 +1,4 @@
-"""Downloads never contain another stream's data or a server's text replies (server/stream_guard.py)."""
+"""Downloads never contain another stream's data or a server's text replies (server/patches/stream_guard.py)."""
 
 import random
 import re
@@ -20,7 +20,7 @@ from yt_dlp.postprocessor.ffmpeg import FFmpegMergerPP
 from server import engine
 from server.config import save_settings
 from server.engine import build_ydl_options, execute_download
-from server.stream_guard import SAMPLE_BYTES
+from server.patches.stream_guard import SAMPLE_BYTES
 from server.task import DownloadTask
 from server.utils import (
     _FOREIGN_START_BYTES,

@@ -1,4 +1,4 @@
-"""A download only completes with the whole video: server/completeness.py, server/ffmpeg_guard.py."""
+"""A download only completes with the whole video: server/patches/completeness.py, server/patches/ffmpeg_guard.py."""
 
 import re
 import subprocess
@@ -14,8 +14,10 @@ from Cryptodome.Cipher import AES
 from Cryptodome.Util.Padding import pad
 from yt_dlp.postprocessor.ffmpeg import FFmpegExtractAudioPP, FFmpegFixupM3u8PP
 
-from server import engine, ffmpeg_guard
-from server.completeness import (
+from server import engine
+from server.engine import execute_download
+from server.patches import ffmpeg_guard
+from server.patches.completeness import (
     CUT_SHORT_MP4_MESSAGE,
     UNFINISHED_MP4_MESSAGE,
     lacks_mp4_index,
@@ -23,7 +25,6 @@ from server.completeness import (
     mp4_media_cut_short,
     playlist_state,
 )
-from server.engine import execute_download
 from server.task import DownloadTask
 from tests.media import needs_ffmpeg
 

@@ -21,12 +21,12 @@ from yt_dlp.networking.common import Request, RequestHandler, Response
 from yt_dlp.networking.exceptions import HTTPError, TransportError
 from yt_dlp.utils.networking import HTTPHeaderDict
 
-from server.completeness import apply_completeness_checks
 from server.diagnostics import redact_url, summarize_cookies, summarize_headers
-from server.ffmpeg_guard import apply_ffmpeg_guard
-from server.playable import apply_length_checks
+from server.patches.completeness import apply_completeness_checks
+from server.patches.ffmpeg_guard import apply_ffmpeg_guard
+from server.patches.playable import apply_length_checks
+from server.patches.stream_guard import apply_stream_guard
 from server.ratelimit import REQUEST_GATE_PARAM, RequestGate
-from server.stream_guard import apply_stream_guard
 
 logger = logging.getLogger("video_dl.patches")
 
@@ -105,16 +105,16 @@ def apply_ytdlp_patches() -> None:
 
     7. Stream guard:
        A partial file is only continued from the stream it came from, and a text reply to a
-       fragment request is retried instead of saved as media (see server/stream_guard.py).
+       fragment request is retried instead of saved as media (see server/patches/stream_guard.py).
 
     8. Completeness:
        A transfer that ended early is noticed even when the server stated no length, and a
        fragment whose server ignored its byte range fails. So does an MP4 file the site has
-       not finished, whose index or media is missing or cut off (see server/completeness.py).
+       not finished, whose index or media is missing or cut off (see server/patches/completeness.py).
 
     9. ffmpeg downloads:
        A playlist that only lacks its end marker is not treated as live, and a download fails
-       when ffmpeg skipped segments of it (see server/ffmpeg_guard.py).
+       when ffmpeg skipped segments of it (see server/patches/ffmpeg_guard.py).
 
     10. Failed requests:
        The response to a request that failed with an HTTP error is closed before the retry
@@ -131,7 +131,7 @@ def apply_ytdlp_patches() -> None:
     13. Playable length:
        The packets of a finished download are counted before and after ffmpeg merges or
        converts it, as neither a file's header nor ffmpeg shows that media is missing
-       (see server/playable.py).
+       (see server/patches/playable.py).
     """
     _patch_determine_ext()
     _patch_http_headers()

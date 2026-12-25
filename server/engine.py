@@ -18,7 +18,6 @@ from yt_dlp.networking.exceptions import HTTPError, RequestError, SSLError, Tran
 from yt_dlp.utils import ContentTooShortError, DownloadError, ReExtractInfo, replace_extension
 
 from server.cleanup import release_file_handles
-from server.completeness import EXPECTED_SIZE_PARAM
 from server.config import (
     Settings,
     clamp_concurrent_fragments,
@@ -49,12 +48,13 @@ from server.diskspace import (
 )
 from server.log_privacy import remember_title
 from server.patches import apply_ytdlp_patches
-from server.playable import LENGTH_WARNING_PARAM
+from server.patches.completeness import EXPECTED_SIZE_PARAM
+from server.patches.playable import LENGTH_WARNING_PARAM
+from server.patches.stream_guard import FINISHED_STREAMS_PARAM
 from server.providers import resolve_url
 from server.ratelimit import REQUEST_GATE_PARAM, WAIT_POLL_SECONDS, RequestGate, group_held, parse_retry_after
 from server.remux import MKV, MKV_REMUXER, MkvRemuxerPP, needs_mkv_remux
 from server.resolvers import UrlResolver
-from server.stream_guard import FINISHED_STREAMS_PARAM
 from server.streams import stream_type_from_info
 from server.task import DownloadTask, WorkerStatus, apply_worker_status
 from server.utils import (
@@ -809,7 +809,7 @@ class _DownloadJob:
         """Re-run yt-dlp after retry exhaustion as long as the previous run made progress.
 
         Each run resumes from the .part file (continuedl), or restarts it if the fresh
-        extraction leads to a different stream (server/stream_guard.py), so a flaky server only fails
+        extraction leads to a different stream (server/patches/stream_guard.py), so a flaky server only fails
         the task once a whole run of retries passes without saving any new data: new bytes
         for a single file, a whole new fragment for HLS and DASH (see saved_new_data).
         """

@@ -1,4 +1,4 @@
-"""yt-dlp patches for the streams it hands to ffmpeg (applied by server/patches.py).
+"""yt-dlp patches for the streams it hands to ffmpeg (applied by server/patches/__init__.py).
 
 yt-dlp lets ffmpeg download HLS streams it takes for live and those with encryption it does
 not support. ffmpeg skips a segment it cannot fetch and still reports success, and it starts
@@ -27,8 +27,8 @@ from yt_dlp.downloader.hls import HlsFD
 from yt_dlp.networking.exceptions import CertificateVerifyError, HTTPError, TransportError
 from yt_dlp.utils import Popen
 
-from server.completeness import playlist_state
 from server.diagnostics import redact_message
+from server.patches.completeness import playlist_state
 from server.ratelimit import REQUEST_GATE_PARAM, RequestGate
 
 logger = logging.getLogger("video_dl.ffmpeg_guard")
