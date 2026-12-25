@@ -462,17 +462,19 @@ def test_mapping_starts_over_when_providers_changed_elsewhere(browser, conflicts
         page.close()
 
 
-def test_redact_logs_toggle_loads_and_saves(browser):
-    settings = saved_settings(redact_logs=True)
+@pytest.mark.parametrize("key", ["redact_logs", "deep_verify"])
+def test_toggle_loads_and_saves(browser, key):
+    toggle = f"#setting-{key.replace('_', '-')}"
+    settings = saved_settings(**{key: True})
     page = open_rendered_dashboard(browser, [], settings)
     try:
         page.goto(f"{BASE_TEST_URL}/")
         open_settings(page)
-        expect(page.locator("#setting-redact-logs")).to_be_checked()
-        page.locator("#setting-redact-logs").uncheck()
+        expect(page.locator(toggle)).to_be_checked()
+        page.locator(toggle).uncheck()
         page.locator('#form-settings button[type="submit"]').click()
         expect(page.locator("#toast-container .toast.success")).to_be_visible()
-        assert settings["redact_logs"] is False
+        assert settings[key] is False
     finally:
         page.close()
 

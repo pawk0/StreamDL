@@ -74,6 +74,7 @@
   "tls_mode": "auto",
   "concurrent_fragment_downloads": 1,
   "min_free_space_mb": 500,
+  "deep_verify": false,
   "debug_logging": false,
   "redact_logs": false
 }

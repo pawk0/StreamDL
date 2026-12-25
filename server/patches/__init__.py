@@ -5,6 +5,7 @@ which imports all of them.
 """
 
 from server.patches.completeness import apply_completeness_checks
+from server.patches.decode import apply_decode_check
 from server.patches.extensions import patch_determine_ext
 from server.patches.ffmpeg_guard import apply_ffmpeg_guard
 from server.patches.fragments import patch_fragment_output, patch_fragment_resume_point
@@ -87,6 +88,11 @@ def apply_ytdlp_patches() -> None:
        The packets of a finished download are counted before and after ffmpeg merges or
        converts it, as neither a file's header nor ffmpeg shows that media is missing
        (see server/patches/playable.py).
+
+    14. Damaged data:
+       When the user turned the full check on, a finished download is decoded, as neither its
+       packets nor ffmpeg's exit code show that the data in it is damaged (see
+       server/patches/decode.py).
     """
     patch_determine_ext()
     patch_http_headers()
@@ -102,3 +108,5 @@ def apply_ytdlp_patches() -> None:
     patch_once(apply_stream_guard)()
     patch_once(apply_ffmpeg_guard)()
     patch_once(apply_length_checks)()
+    # Last: the length checks are quick and can fail the download, so they run before this one.
+    patch_once(apply_decode_check)()

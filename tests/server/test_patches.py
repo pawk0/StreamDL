@@ -16,6 +16,7 @@ from server.patches.once import patch_once
 
 PATCHED_METHODS = [
     (yt_dlp.YoutubeDL, "urlopen"),
+    (yt_dlp.YoutubeDL, "post_process"),
     (RequestHandler, "_get_headers"),
     (RequestHandler, "send"),
     (Request, "__init__"),

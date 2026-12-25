@@ -145,6 +145,8 @@ class SettingsPatch(BaseModel):
     )
     # Free space (MB) every download must leave in the download folder; 0 disables the reserve.
     min_free_space_mb: int = Field(default=DEFAULT_MIN_FREE_SPACE_MB, ge=MIN_FREE_SPACE_MB, le=MAX_FREE_SPACE_MB)
+    # Decode every finished download to find damaged data; applies to downloads that start later.
+    deep_verify: StrictBool = False
     # Takes effect at once; VIDEO_DL_DEBUG keeps debug logging on whatever this says.
     debug_logging: StrictBool = False
     # Takes effect for the next log line; earlier lines are not changed.
@@ -183,10 +185,12 @@ class TaskResponse(BaseModel):
     active_fragments: int | None = None
     # True while finished streams are merged or converted; the task cannot be paused then.
     post_processing: bool = False
+    # True while a finished download is decoded to find damaged data (the deep_verify setting).
+    verifying: bool = False
     # None while unknown.
     stream_type: StreamType | None = None
     error_message: str | None
-    # Why a completed download may still lack part of the video.
+    # Why a completed download may still lack part of the video or be damaged.
     warning: str | None = None
     filename: str | None
     filepath: str | None

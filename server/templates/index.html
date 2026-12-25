@@ -291,6 +291,14 @@
             </div>
 
             <div class="form-group">
+              <label for="setting-deep-verify" class="toggle-label">
+                <span>Check Downloads for Damaged Data</span>
+                <input type="checkbox" id="setting-deep-verify" role="switch" aria-describedby="hint-deep-verify">
+              </label>
+              <small class="form-hint" id="hint-deep-verify">Plays every finished download through ffmpeg once and shows a warning if parts of it are damaged. This is slow and uses a lot of processor time: a long video can take several minutes. Applies to downloads that start after you save.</small>
+            </div>
+
+            <div class="form-group">
               <label for="setting-debug-logging" class="toggle-label">
                 <span>Debug Logging</span>
                 <input type="checkbox" id="setting-debug-logging" role="switch"{% if debug_forced %} checked disabled{% endif %} aria-describedby="hint-debug-logging">

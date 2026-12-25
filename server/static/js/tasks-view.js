@@ -310,6 +310,9 @@ function downloadingMetricsHtml(task) {
 // cancelled tasks have none. `busy` comes from slotUsage().
 function metricsHtml(task, busy) {
   if (task.status === 'downloading') return downloadingMetricsHtml(task);
+  if (task.status === 'processing' && task.verifying) {
+    return `<span>${ICONS.film}Checking for damaged data...</span>`;
+  }
   if (task.status === 'processing') return `<span>${ICONS.film}Finalizing & muxing audio/video...</span>`;
   if (task.status === 'pausing') return '<span>Stopping download safely...</span>';
   if (task.status === 'resuming') return '<span>Returning to the queue once the previous worker stops...</span>';

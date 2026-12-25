@@ -230,6 +230,13 @@ def _measure(processor: Any, path: Path) -> MediaLength | None:
     return known[key]
 
 
+def downloaded_files(info: Mapping[str, Any]) -> list[tuple[Path, Mapping[str, Any]]]:
+    """The files yt-dlp downloaded and the format of each, before any post-processor ran."""
+    formats = (info.get("requested_formats") or ()) if info.get("__files_to_merge") else ()
+    files = [(Path(f["filepath"]), f) for f in formats if f.get("filepath")]
+    return files or [(Path(info["filepath"]), info)]
+
+
 class DownloadCheckPP(FFmpegPostProcessor):
     """Checks the downloaded files, for text and for their length, before yt-dlp changes them.
 
@@ -242,10 +249,7 @@ class DownloadCheckPP(FFmpegPostProcessor):
         info = information
         # Nothing for yt-dlp to delete.
         unchanged: tuple[list[str], Any] = ([], info)
-        to_merge = info.get("__files_to_merge")
-        formats = info.get("requested_formats") or ()
-        files = [(Path(f["filepath"]), f) for f in formats if f.get("filepath")] if to_merge else []
-        files = files or [(Path(info["filepath"]), info)]
+        files = downloaded_files(info)
         for path, _ in files:
             reject_text_file(cast(Any, self)._downloader, path)
         measured: list[MediaLength] = []

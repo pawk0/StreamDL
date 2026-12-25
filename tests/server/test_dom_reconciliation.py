@@ -289,6 +289,11 @@ def test_pause_button_goes_away_once_post_processing(browser):
         expect(pause).to_have_count(0)
         expect(page.get_by_role("button", name="Resume download", exact=True)).to_have_count(0)
         expect(page.get_by_role("button", name="Cancel download", exact=True)).to_be_visible()
+
+        expect(page.get_by_text("Finalizing & muxing audio/video...")).to_be_visible()
+        task["verifying"] = True
+        page.evaluate("window.__testFetchQueue()")
+        expect(page.get_by_text("Checking for damaged data...")).to_be_visible()
     finally:
         page.close()
 
