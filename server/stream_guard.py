@@ -1,6 +1,6 @@
 """yt-dlp patches that keep foreign data out of a download's file.
 
-Two things yt-dlp does not check are checked here (applied by server/patches.py):
+Three things yt-dlp does not check are checked here (applied by server/patches.py):
 
 1. A partial file is only continued from the stream it came from. yt-dlp resumes by position
    alone, a byte offset or a fragment index, so after a fresh extraction it would join
@@ -11,6 +11,8 @@ Two things yt-dlp does not check are checked here (applied by server/patches.py)
 2. A reply to a fragment request that is not media (an error page or a placeholder image sent
    with HTTP 200) is a failed fragment, so the usual fragment retries apply, instead of being
    appended as if it were media.
+
+3. A finished file that holds a server's text reply fails the download (see reject_text_file).
 """
 
 import glob
@@ -37,7 +39,7 @@ from yt_dlp.networking.exceptions import (
 from yt_dlp.utils import DownloadError, RetryManager, int_or_none, parse_http_range
 
 from server.diagnostics import redact_message
-from server.utils import foreign_payload, read_foreign_payload, read_text_payload, text_payload
+from server.utils import foreign_payload, format_bytes, read_foreign_payload, read_text_payload, text_payload
 
 logger = logging.getLogger("video_dl.stream_guard")
 
@@ -68,6 +70,29 @@ def quote_text_response(text: str) -> str:
     """The start of a server's text response, redacted, as the end of an error message."""
     quote = " ".join(text.split())[:TEXT_RESPONSE_QUOTE_CHARS]
     return f": {redact_message(quote)!r}" if quote else ""
+
+
+def reject_text_file(downloader: Any, path: Path) -> None:
+    """Fail a download whose finished file is a server's text reply instead of media, and delete it.
+
+    yt-dlp saves any response it cannot recognize as a "direct video link", so a dead stream
+    URL that answers 200 with an error message (e.g. after a connection drop) would otherwise
+    become a tiny file marked completed. Called before the file is merged, converted or moved
+    into the download folder (see server/playable.py).
+    """
+    try:
+        text = read_text_payload(path)
+        size = path.stat().st_size
+    except OSError as err:
+        logger.debug("Could not inspect finished file %s: %s", path, err)
+        return
+    if text is None:
+        return
+    path.unlink()
+    downloader.report_error(
+        f"The server sent a {format_bytes(size)} text response instead of the video{quote_text_response(text)}. "
+        "The stream link has probably expired; retry the download to fetch a fresh one."
+    )
 
 
 class NotMediaError(IncompleteRead):

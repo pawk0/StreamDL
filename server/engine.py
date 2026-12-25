@@ -49,11 +49,12 @@ from server.diskspace import (
 )
 from server.log_privacy import remember_title
 from server.patches import apply_ytdlp_patches
+from server.playable import LENGTH_WARNING_PARAM
 from server.providers import resolve_url
 from server.ratelimit import REQUEST_GATE_PARAM, WAIT_POLL_SECONDS, RequestGate, group_held, parse_retry_after
 from server.remux import MKV, MKV_REMUXER, MkvRemuxerPP, needs_mkv_remux
 from server.resolvers import UrlResolver
-from server.stream_guard import FINISHED_STREAMS_PARAM, quote_text_response
+from server.stream_guard import FINISHED_STREAMS_PARAM
 from server.streams import stream_type_from_info
 from server.task import DownloadTask, WorkerStatus, apply_worker_status
 from server.utils import (
@@ -67,7 +68,6 @@ from server.utils import (
     is_tls_cert_error,
     normalize_url,
     read_media_container_ext,
-    read_text_payload,
     sanitize_filename,
     staging_dir,
     title_stem,
@@ -712,32 +712,6 @@ def _require_single_video(info: Mapping[str, Any]) -> None:
         info = entries[0]
 
 
-def _reject_text_output(task: DownloadTask) -> None:
-    """Fail a run whose finished file is a server's text reply instead of media, and delete it.
-
-    yt-dlp saves any response it cannot recognize as a "direct video link", so a dead stream
-    URL that answers 200 with an error message (e.g. after a connection drop) would otherwise
-    become a tiny file marked completed.
-    """
-    if not task.filepath:
-        return
-    path = Path(task.filepath)
-    try:
-        text = read_text_payload(path)
-    except OSError as err:
-        logger.debug("Could not inspect finished file %s: %s", path, err)
-        return
-    if text is None:
-        return
-    size = path.stat().st_size
-    path.unlink()
-    task.filepath = None
-    raise DownloadError(
-        f"The server sent a {format_bytes(size)} text response instead of the video{quote_text_response(text)}. "
-        "The stream link has probably expired; retry the download to fetch a fresh one."
-    )
-
-
 # Extensions that say "video" without naming a container, so players and Open File cannot use them.
 # yt-dlp uses the second when the link names no extension it knows (as for an upper-case .VID).
 _VAGUE_VIDEO_EXTS = frozenset({".vid", ".unknown_video"})
@@ -870,6 +844,8 @@ class _DownloadJob:
         )
         # A run repeated after a failure extracts and downloads again.
         task.post_processing = False
+        task.warning = None
+        opts[LENGTH_WARNING_PARAM] = self._warn
         with open_ydl(opts, self.url, self.headers) as ydl:
             if wants_mkv(task):
                 ydl.add_post_processor(MkvRemuxerPP())
@@ -889,8 +865,11 @@ class _DownloadJob:
             if info:
                 apply_info_metadata(task, info)
                 _settle_output(task, info, self.staging)
-            _reject_text_output(task)
             _name_by_container(task)
+
+    def _warn(self, message: str) -> None:
+        """Show a warning on the finished task. The first one is the most specific."""
+        self.task.warning = self.task.warning or message
 
     def _download(self, ydl: Any, extracted: dict[str, Any] | None) -> Any:
         """Download from the pre-extraction result; extract again only when it cannot be used.

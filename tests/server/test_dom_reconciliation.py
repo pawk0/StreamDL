@@ -4,6 +4,7 @@ import pytest
 from playwright.sync_api import expect
 
 from server.app import FORM_LIMITS
+from tests.contrast import CONTRAST_JS
 from tests.dashboard import BASE_TEST_URL, open_rendered_dashboard, saved_settings
 
 
@@ -160,14 +161,15 @@ def test_dom_reconciliation_task_lifecycle_and_delegation(browser):
     page.close()
 
 
-@pytest.mark.parametrize('selector', ['.task-title', '.task-url', '.task-metrics', '.task-error-text'])
+@pytest.mark.parametrize('selector', ['.task-title', '.task-url', '.task-metrics', '.task-error-text', '.task-warning-text'])
 def test_selection_survives_queue_refresh(browser, selector):
     task = {
         'id': 'selected-task',
         'title': 'A title to copy',
         'url': 'https://example.com/video.mp4',
-        'status': 'failed' if selector == '.task-error-text' else 'downloading',
+        'status': {'.task-error-text': 'failed', '.task-warning-text': 'completed'}.get(selector, 'downloading'),
         'error_message': 'An error to copy',
+        'warning': 'A warning to copy',
         'progress': 10,
         'downloaded_str': '10MB',
     }
@@ -201,7 +203,9 @@ def test_selection_survives_queue_refresh(browser, selector):
         # The selected card catches up on the first refresh after deselection.
         page.evaluate('window.getSelection().removeAllRanges()')
         page.evaluate('window.__testFetchQueue()')
-        assert '85%' in page.locator('[data-id="selected-task"] .progress-bar-fill').get_attribute('style')
+        # A completed task's bar is always full.
+        width = '100%' if task['status'] == 'completed' else '85%'
+        assert width in page.locator('[data-id="selected-task"] .progress-bar-fill').get_attribute('style')
     finally:
         page.close()
 
@@ -552,6 +556,28 @@ def test_retry_failed_task_dashboard_control(browser):
         expect(page.locator('[data-id="broken"] .task-error-text')).to_have_count(0)
         expect(page.locator('.btn-retry')).to_have_count(0)
         assert requests == [(f"{BASE_TEST_URL}/api/retry/broken", "POST")]
+    finally:
+        page.close()
+
+
+def test_completed_task_shows_its_warning(browser):
+    warning = "This video is only 00:20 long <b>"
+    task: dict[str, object] = {"id": "short", "title": "Short", "status": "failed", "error_message": "HTTP 404", "warning": None}
+    page = open_rendered_dashboard(browser, [task, {"id": "busy", "title": "Busy", "status": "downloading", "warning": warning}],
+                                   styled=True)
+    message = page.locator(".task-message")
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        expect(message).to_have_text("HTTP 404")
+        # The same card turns from failed to completed.
+        task.update(status="completed", error_message=None, warning=warning)
+        page.evaluate("window.__testFetchQueue()")
+        expect(message).to_have_text(warning)
+        expect(message).to_have_class("task-message task-warning-text")
+        assert message.evaluate(CONTRAST_JS) >= 4.5
+        task.update(warning=None)
+        page.evaluate("window.__testFetchQueue()")
+        expect(message).to_have_count(0)
     finally:
         page.close()
 

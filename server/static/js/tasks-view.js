@@ -377,9 +377,15 @@ function actionsHtml(task, queuePosition, queuedCount) {
   return buttons.join('');
 }
 
-function errorHtml(task) {
-  if (task.status !== 'failed' || !task.error_message) return '';
-  return `<div class="task-error-text">${ICONS.warning}${escapeHtml(task.error_message)}</div>`;
+// Why a task failed, or why a completed one may lack part of the video.
+function messageHtml(task) {
+  if (task.status === 'failed' && task.error_message) {
+    return `<div class="task-message task-error-text">${ICONS.warning}${escapeHtml(task.error_message)}</div>`;
+  }
+  if (task.status === 'completed' && task.warning) {
+    return `<div class="task-message task-warning-text">${ICONS.warning}${escapeHtml(task.warning)}</div>`;
+  }
+  return '';
 }
 
 // A task card's markup. `queuePosition` is 1-based and only set for queued tasks; `busy`
@@ -408,7 +414,7 @@ function cardHtml(task, { queuePosition, queuedCount, busy, providers }) {
       <div class="task-metrics">${metricsHtml(task, busy)}</div>
       <div class="task-actions">${actionsHtml(task, queuePosition, queuedCount)}</div>
     </div>
-    ${errorHtml(task)}
+    ${messageHtml(task)}
   `;
 }
 
@@ -646,15 +652,16 @@ export function createTasksView() {
       else if (bar.getAttribute(name) !== value) bar.setAttribute(name, value);
     }
 
-    const error = card.querySelector('.task-error-text');
-    const nextError = template.content.querySelector('.task-error-text');
-    if (nextError && error) {
+    const message = card.querySelector('.task-message');
+    const nextMessage = template.content.querySelector('.task-message');
+    if (nextMessage && message) {
+      message.className = nextMessage.className;
       // innerHTML, not textContent: the message starts with an icon.
-      if (error.textContent !== nextError.textContent) error.innerHTML = nextError.innerHTML;
-    } else if (nextError) {
-      card.appendChild(nextError);
-    } else if (error) {
-      error.remove();
+      if (message.textContent !== nextMessage.textContent) message.innerHTML = nextMessage.innerHTML;
+    } else if (nextMessage) {
+      card.appendChild(nextMessage);
+    } else if (message) {
+      message.remove();
     }
   }
 

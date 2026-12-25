@@ -549,10 +549,10 @@ def test_dead_stream_text_reply_fails_instead_of_completing(expiring_hls_server,
     assert task.status == "failed"
     assert "text response instead of the video" in (task.error_message or "")
     assert "'File not found'" in (task.error_message or "")
-    assert task.filepath is None
     # The resumed run saved the 14-byte reply as a "direct video link"; it must not be left behind.
     assert len(ydl_runs) == 2
     assert not list(tmp_path.glob("Dead HLS.*"))
+    assert not list(tmp_path.rglob("*.unknown_video"))
 
 
 def _download_error_caused_by(cause: Exception) -> DownloadError:
