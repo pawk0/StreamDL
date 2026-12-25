@@ -22,6 +22,7 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
   const settingFormat = document.getElementById('setting-format');
   const settingTlsMode = document.getElementById('setting-tls-mode');
   const settingMinFreeSpace = document.getElementById('setting-min-free-space');
+  const settingDeepVerify = document.getElementById('setting-deep-verify');
   // Disabled (and shown on) when VIDEO_DL_DEBUG keeps debug logging on for the whole run.
   const settingDebugLogging = document.getElementById('setting-debug-logging');
   const settingRedactLogs = document.getElementById('setting-redact-logs');
@@ -121,6 +122,7 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
     settingFormat.value = settings.default_format;
     settingTlsMode.value = settings.tls_mode;
     settingMinFreeSpace.value = settings.min_free_space_mb;
+    settingDeepVerify.checked = settings.deep_verify;
     if (!settingDebugLogging.disabled) settingDebugLogging.checked = settings.debug_logging;
     settingRedactLogs.checked = settings.redact_logs;
     renderProviderRows(settings.providers);
@@ -234,6 +236,7 @@ export function initSettings({ refresh: fetchQueue }, { onSaved } = {}) {
       default_quality: settingQuality.value,
       default_format: settingFormat.value,
       tls_mode: settingTlsMode.value,
+      deep_verify: settingDeepVerify.checked,
       redact_logs: settingRedactLogs.checked,
     };
     if (!settingDebugLogging.disabled) updated.debug_logging = settingDebugLogging.checked;

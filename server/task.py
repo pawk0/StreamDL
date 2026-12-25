@@ -151,11 +151,15 @@ class DownloadTask:
         # counting the task against its provider's limit, and the task can no longer be
         # paused. Set by the worker, cleared whenever it downloads again or starts a new run.
         self.post_processing = False
+        # True while that includes decoding the download to find damaged data, which can take
+        # minutes (see server/patches/decode.py). Display only.
+        self.verifying = False
         # HLS, DASH or a direct file: guessed from the URL, then taken from the format(s)
         # yt-dlp selects (see server/streams.py). None while unknown. Display only.
         self.stream_type: StreamType | None = stream_type_from_url(url)
         self.error_message: str | None = None
-        # Why a download that completed may still lack part of the video (see server/patches/playable.py).
+        # Why a download that completed may still lack part of the video or be damaged (see
+        # server/patches/playable.py and server/patches/decode.py).
         self.warning: str | None = None
         self.filepath: str | None = None
         self.filename: str | None = None
@@ -242,13 +246,21 @@ class DownloadTask:
         self.filename = Path(path).name
         remember_file(self, path)
 
-    def record_file_size(self) -> None:
-        """Store the size of the finished output file, or None when it cannot be read."""
+    def record_file_size(self) -> bool:
+        """Store the size of the finished output file; False when there is no such file.
+
+        A file whose size cannot be read for another reason counts as there, with no size.
+        """
+        self.file_size = None
+        if not self.filepath:
+            return False
         try:
-            self.file_size = Path(self.filepath).stat().st_size if self.filepath else None
+            self.file_size = Path(self.filepath).stat().st_size
+        except FileNotFoundError:
+            return False
         except OSError as err:
             logger.debug("Could not read size of %s: %s", self.filepath, err)
-            self.file_size = None
+        return True
 
     def to_dict(self) -> dict[str, Any]:
         with self._estimate_lock:
@@ -275,6 +287,7 @@ class DownloadTask:
             "rate_limited": self.rate_limited,
             "active_fragments": self.active_fragments,
             "post_processing": self.post_processing,
+            "verifying": self.verifying,
             "stream_type": self.stream_type,
             "error_message": self.error_message,
             "warning": self.warning,

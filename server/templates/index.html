@@ -168,6 +168,7 @@
             <button type="button" class="tab-btn active" data-filter="all" aria-pressed="true">All (<span id="count-all">0</span>)</button>
             <button type="button" class="tab-btn" data-filter="active" aria-pressed="false">Active &amp; Queued (<span id="count-active">0</span>)</button>
             <button type="button" class="tab-btn" data-filter="completed" aria-pressed="false">Completed (<span id="count-completed">0</span>)</button>
+            <button type="button" class="tab-btn" data-filter="warnings" aria-pressed="false">Warnings (<span id="count-warnings">0</span>)</button>
             <button type="button" class="tab-btn" data-filter="failed" aria-pressed="false">Failed (<span id="count-failed">0</span>)</button>
             <button type="button" class="tab-btn" data-filter="cancelled" aria-pressed="false">Cancelled (<span id="count-cancelled">0</span>)</button>
           </div>
@@ -288,6 +289,14 @@
                 <option value="permissive">Permissive (Bypass certificate verification)</option>
               </select>
               <small class="form-hint">Controls HTTPS security verification. Automatic verifies all sites while allowing rotating video CDNs to fall back securely.</small>
+            </div>
+
+            <div class="form-group">
+              <label for="setting-deep-verify" class="toggle-label">
+                <span>Check Downloads for Damaged Data</span>
+                <input type="checkbox" id="setting-deep-verify" role="switch" aria-describedby="hint-deep-verify">
+              </label>
+              <small class="form-hint" id="hint-deep-verify">Plays every finished download through ffmpeg once and shows a warning if parts of it are damaged. This is slow and uses a lot of processor time: a long video can take several minutes. Applies to downloads that start after you save.</small>
             </div>
 
             <div class="form-group">

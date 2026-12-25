@@ -201,6 +201,11 @@ function restoreFocus(card, spot) {
   card.focus({ preventScroll: true });
 }
 
+// Whether a finished download may be damaged or lack part of the video.
+function hasWarning(task) {
+  return task.status === 'completed' && Boolean(task.warning);
+}
+
 // Which tasks each filter tab shows, and what its empty list says.
 const FILTERS = {
   all: {
@@ -217,6 +222,12 @@ const FILTERS = {
     matches: t => t.status === 'completed',
     title: 'No completed downloads',
     text: 'Finished downloads appear here, ready to play.',
+  },
+  // These stay in the Completed tab too.
+  warnings: {
+    matches: hasWarning,
+    title: 'No downloads with warnings',
+    text: 'Finished downloads that may be damaged or incomplete appear here.',
   },
   failed: {
     matches: t => t.status === 'failed',
@@ -310,6 +321,9 @@ function downloadingMetricsHtml(task) {
 // cancelled tasks have none. `busy` comes from slotUsage().
 function metricsHtml(task, busy) {
   if (task.status === 'downloading') return downloadingMetricsHtml(task);
+  if (task.status === 'processing' && task.verifying) {
+    return `<span>${ICONS.film}Checking for damaged data...</span>`;
+  }
   if (task.status === 'processing') return `<span>${ICONS.film}Finalizing & muxing audio/video...</span>`;
   if (task.status === 'pausing') return '<span>Stopping download safely...</span>';
   if (task.status === 'resuming') return '<span>Returning to the queue once the previous worker stops...</span>';
@@ -377,12 +391,12 @@ function actionsHtml(task, queuePosition, queuedCount) {
   return buttons.join('');
 }
 
-// Why a task failed, or why a completed one may lack part of the video.
+// Why a task failed, or why a completed one may be damaged or lack part of the video.
 function messageHtml(task) {
   if (task.status === 'failed' && task.error_message) {
     return `<div class="task-message task-error-text">${ICONS.warning}${escapeHtml(task.error_message)}</div>`;
   }
-  if (task.status === 'completed' && task.warning) {
+  if (hasWarning(task)) {
     return `<div class="task-message task-warning-text">${ICONS.warning}${escapeHtml(task.warning)}</div>`;
   }
   return '';
@@ -436,6 +450,7 @@ export function createTasksView() {
   const countAll = document.getElementById('count-all');
   const countActive = document.getElementById('count-active');
   const countCompleted = document.getElementById('count-completed');
+  const countWarnings = document.getElementById('count-warnings');
   const countFailed = document.getElementById('count-failed');
   const countCancelled = document.getElementById('count-cancelled');
 
@@ -522,6 +537,7 @@ export function createTasksView() {
     countAll.textContent = tasks.length;
     countActive.textContent = tasks.filter(t => LIVE_STATUSES.includes(t.status)).length;
     countCompleted.textContent = completedTasks;
+    countWarnings.textContent = tasks.filter(hasWarning).length;
     countFailed.textContent = failedTasks;
     countCancelled.textContent = cancelledTasks;
 

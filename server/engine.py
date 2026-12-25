@@ -49,6 +49,7 @@ from server.diskspace import (
 from server.log_privacy import remember_title
 from server.patches import apply_ytdlp_patches
 from server.patches.completeness import EXPECTED_SIZE_PARAM
+from server.patches.decode import DECODE_CHECK_PARAM, DecodeCheck, DecodeCheckPP
 from server.patches.playable import LENGTH_WARNING_PARAM
 from server.patches.stream_guard import FINISHED_STREAMS_PARAM
 from server.providers import resolve_url
@@ -541,6 +542,7 @@ class ProgressTracker:
         fn = info.get("filepath")
         task = self._task
         with self._lock:
+            task.verifying = d.get("status") == "started" and d.get("postprocessor") == DecodeCheckPP.pp_key()
             if isinstance(fn, str):
                 task.track(fn)
                 converted_ext = {"ExtractAudio": AUDIO_CODEC, MKV_REMUXER: MKV}.get(str(d.get("postprocessor")))
@@ -642,6 +644,16 @@ def _is_staged(path: str, staging: str) -> bool:
     """True when path is directly inside the (absolute) staging folder."""
     # Path equality follows the platform's case rules, as os.path.normcase did.
     return Path(path).absolute().parent == Path(staging)
+
+
+def _only_video(info: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The result of the one video in a finished run; many extractors wrap it in a playlist."""
+    while info.get("_type", "video") in {"playlist", "multi_video"}:
+        entry = next(iter(info.get("entries") or ()), None)
+        if not entry:
+            break
+        info = entry
+    return info
 
 
 def _settle_output(task: DownloadTask, info: Mapping[str, Any], staging: str) -> None:
@@ -844,8 +856,12 @@ class _DownloadJob:
         )
         # A run repeated after a failure extracts and downloads again.
         task.post_processing = False
+        task.verifying = False
         task.warning = None
         opts[LENGTH_WARNING_PARAM] = self._warn
+        if self.settings["deep_verify"]:
+            # Not raise_if_interrupted: post-processing cannot be paused.
+            opts[DECODE_CHECK_PARAM] = DecodeCheck(lambda: raise_if_cancelled(task), self._warn_too)
         with open_ydl(opts, self.url, self.headers) as ydl:
             if wants_mkv(task):
                 ydl.add_post_processor(MkvRemuxerPP())
@@ -864,12 +880,16 @@ class _DownloadJob:
             info = self._download(ydl, extracted)
             if info:
                 apply_info_metadata(task, info)
-                _settle_output(task, info, self.staging)
+                _settle_output(task, _only_video(info), self.staging)
             _name_by_container(task)
 
     def _warn(self, message: str) -> None:
-        """Show a warning on the finished task. The first one is the most specific."""
+        """Show a length warning on the finished task. The first one is the most specific."""
         self.task.warning = self.task.warning or message
+
+    def _warn_too(self, message: str) -> None:
+        """Show a warning on the finished task after the one it may have already."""
+        self.task.warning = f"{self.task.warning} {message}" if self.task.warning else message
 
     def _download(self, ydl: Any, extracted: dict[str, Any] | None) -> Any:
         """Download from the pre-extraction result; extract again only when it cannot be used.
@@ -1162,12 +1182,19 @@ def probe_download_size(task: DownloadTask, resolver: UrlResolver | None = None)
 
 
 def _report_completed(task: DownloadTask, report_status: StatusReporter) -> None:
-    """Fill in the finished task's final stats and report it completed, even if a pause came late."""
+    """Fill in the finished task's final stats and report it completed, even if a pause came late.
+
+    Raises DownloadError when the output file is not there, whatever yt-dlp reported.
+    """
     raise_if_cancelled(task)
+    if not task.record_file_size():
+        raise DownloadError(
+            f"The download finished, but its file is missing: {task.filepath or 'no file was saved'}. "
+            "Another program, such as antivirus software, may have moved or deleted it. Retry the download."
+        )
     if is_generic_title(task.title):
         task.title = task.filename or f"Video {time.strftime('%Y-%m-%d %H:%M')}"
 
-    task.record_file_size()
     task.progress = 100.0
     task.speed = "0 B/s"
     task.eta = "00:00"

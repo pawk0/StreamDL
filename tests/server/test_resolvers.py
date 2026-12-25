@@ -550,6 +550,7 @@ def test_engine_executes_with_generic_resolver_registry(monkeypatch, tmp_path):
 
         def extract_info(self, url, download=True):
             passed_urls.append(url)
+            (tmp_path / "stream.mp4").write_bytes(b"video")
             return {
                 "title": "Resolved Stream Video",
                 "_filename": str(tmp_path / "stream.mp4"),
@@ -592,6 +593,7 @@ def test_engine_custom_resolver_arg(monkeypatch, tmp_path):
             pass
 
         def extract_info(self, url, download=True):
+            (tmp_path / "custom.mp4").write_bytes(b"video")
             return {"title": "Custom Resolver Video", "_filename": str(tmp_path / "custom.mp4")}
 
     monkeypatch.setattr("yt_dlp.YoutubeDL", MockYDL)

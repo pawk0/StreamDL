@@ -62,6 +62,8 @@ class Settings(TypedDict):
     tls_mode: TlsMode
     concurrent_fragment_downloads: int
     min_free_space_mb: int
+    # Decode every finished download to find damaged data, which is slow (see server/patches/decode.py).
+    deep_verify: bool
     # Debug logging and verbose yt-dlp output, switched on and off while the server runs.
     debug_logging: bool
     # Replace hosts, IDs, titles and personal folders in the console log (see server/log_privacy.py).
@@ -330,6 +332,7 @@ DEFAULT_SETTINGS: Settings = {
     "tls_mode": "auto",
     "concurrent_fragment_downloads": DEFAULT_CONCURRENT_FRAGMENTS,
     "min_free_space_mb": DEFAULT_MIN_FREE_SPACE_MB,
+    "deep_verify": False,
     "debug_logging": False,
     "redact_logs": False,
 }
@@ -372,6 +375,10 @@ def _settings_from_stored(stored: Mapping[str, Any], fallback: Settings = DEFAUL
     if not isinstance(providers, list):
         providers = fallback["providers"]
 
+    deep_verify = stored.get("deep_verify")
+    if not isinstance(deep_verify, bool):
+        deep_verify = fallback["deep_verify"]
+
     debug_logging = stored.get("debug_logging")
     if not isinstance(debug_logging, bool):
         debug_logging = fallback["debug_logging"]
@@ -398,6 +405,7 @@ def _settings_from_stored(stored: Mapping[str, Any], fallback: Settings = DEFAUL
             stored.get("concurrent_fragment_downloads"), fallback["concurrent_fragment_downloads"]
         ),
         "min_free_space_mb": clamp_min_free_space_mb(stored.get("min_free_space_mb"), fallback["min_free_space_mb"]),
+        "deep_verify": deep_verify,
         "debug_logging": debug_logging,
         "redact_logs": redact_logs,
     }

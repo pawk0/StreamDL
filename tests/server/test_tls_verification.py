@@ -372,7 +372,7 @@ def no_resolver(url, headers=None):
     """Keep the URL as it is: the Doodstream resolver would fetch the real embed page."""
 
 
-def test_execute_download_provider_ssl_retry_in_auto_mode(monkeypatch, caplog):
+def test_execute_download_provider_ssl_retry_in_auto_mode(monkeypatch, caplog, tmp_path):
     """When a provider download fails with SSL cert error in auto mode, execute_download retries with nocheckcertificate."""
     save_settings({"tls_mode": "auto"})
     task = DownloadTask(task_id="task_ssl_retry", url="https://doodstream.com/e/retry123", title="SSL Video")
@@ -394,16 +394,18 @@ def test_execute_download_provider_ssl_retry_in_auto_mode(monkeypatch, caplog):
             if not self.opts.get("nocheckcertificate"):
                 raise yt_dlp.utils.DownloadError("Unable to download webpage: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: certificate has expired (_ssl.c:1000)")
             # With nocheckcertificate=True, download succeeds
+            output = tmp_path / "SSL Video.mp4"
+            output.write_bytes(b"video")
             return {
                 "title": "SSL Video",
-                "_filename": "C:\\Downloads\\SSL Video.mp4",
-                "requested_downloads": [{"_filename": "C:\\Downloads\\SSL Video.mp4"}],
+                "_filename": str(output),
+                "requested_downloads": [{"_filename": str(output)}],
             }
 
     monkeypatch.setattr("yt_dlp.YoutubeDL", MockYoutubeDL)
 
     with caplog.at_level("WARNING"):
-        execute_download(task, download_dir="C:\\Downloads", resolver=no_resolver)
+        execute_download(task, download_dir=str(tmp_path), resolver=no_resolver)
 
     assert task.status == "completed"
     assert len(attempt_opts) == 2
@@ -414,7 +416,7 @@ def test_execute_download_provider_ssl_retry_in_auto_mode(monkeypatch, caplog):
     assert any("Retrying with TLS verification bypassed" in record.message for record in caplog.records)
 
 
-def test_tls_fallback_warning_redacts_url_query(monkeypatch, caplog):
+def test_tls_fallback_warning_redacts_url_query(monkeypatch, caplog, tmp_path):
     """The fallback warning names the host and path but not query tokens from the URL or error."""
     save_settings({"tls_mode": "auto"})
     url = "https://doodstream.com/e/retry123?token=url-secret"
@@ -436,12 +438,13 @@ def test_tls_fallback_warning_redacts_url_query(monkeypatch, caplog):
                     f"Unable to download webpage {url}?sig=error-secret: "
                     "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed"
                 )
-            return {"title": "SSL Video"}
+            (tmp_path / "SSL Video.mp4").write_bytes(b"video")
+            return {"title": "SSL Video", "_filename": str(tmp_path / "SSL Video.mp4")}
 
     monkeypatch.setattr("yt_dlp.YoutubeDL", MockYoutubeDL)
 
     with caplog.at_level("WARNING"):
-        execute_download(task, download_dir="C:\\Downloads")
+        execute_download(task, download_dir=str(tmp_path))
 
     warnings = [r.getMessage() for r in caplog.records if "Retrying with TLS verification bypassed" in r.getMessage()]
     assert task.status == "completed"

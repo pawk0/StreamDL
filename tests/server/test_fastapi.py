@@ -118,6 +118,7 @@ def test_download_page_url_is_kept_or_dropped(client, manager, page_url, stored)
         ("debug_logging", "yes"),
         ("debug_logging", 1),
         ("redact_logs", 1),
+        ("deep_verify", 1),
     ],
 )
 def test_settings_validation(client, field, value):
@@ -141,6 +142,7 @@ def test_settings_validation(client, field, value):
         ("debug_logging", True),
         ("debug_logging", False),
         ("redact_logs", True),
+        ("deep_verify", True),
     ],
 )
 def test_settings_boundaries(field, value):

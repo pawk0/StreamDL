@@ -118,6 +118,8 @@ def test_playlist_of_one_video_downloads_it(manager, isolated_env, site):
 
     assert task.status == "completed", task.error_message
     assert _files(isolated_env["download_dir"]) == ["Clip.mp4"]
+    assert task.filepath == str(isolated_env["download_dir"] / "Clip.mp4")
+    assert task.file_size == len(VIDEO)
 
 
 @pytest.mark.manual_dispatch

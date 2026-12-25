@@ -195,7 +195,7 @@ def test_dispatcher_applies_global_default_to_provider_without_limit(manager):
 
 @pytest.mark.parametrize(
     "patch",
-    [{"default_quality": "4k"}, {"default_format": "exe"}, {"max_concurrent": True}, {"debug_logging": "yes"}, {"redact_logs": "yes"}],
+    [{"default_quality": "4k"}, {"default_format": "exe"}, {"max_concurrent": True}, {"debug_logging": "yes"}, {"redact_logs": "yes"}, {"deep_verify": "yes"}],
 )
 def test_save_skips_invalid_direct_values(isolated_env, patch):
     before = dict(load_settings())

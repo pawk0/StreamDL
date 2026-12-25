@@ -1562,7 +1562,7 @@ input[type="range"] {
   #btn-open-folder > span {
     display: none;
   }
-  /* Tighter tabs, so the five filters wrap onto as few lines as the width allows. */
+  /* Tighter tabs, so the filters wrap onto as few lines as the width allows. */
   .queue-tabs {
     gap: 4px;
   }

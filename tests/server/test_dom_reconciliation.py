@@ -289,6 +289,11 @@ def test_pause_button_goes_away_once_post_processing(browser):
         expect(pause).to_have_count(0)
         expect(page.get_by_role("button", name="Resume download", exact=True)).to_have_count(0)
         expect(page.get_by_role("button", name="Cancel download", exact=True)).to_be_visible()
+
+        expect(page.get_by_text("Finalizing & muxing audio/video...")).to_be_visible()
+        task["verifying"] = True
+        page.evaluate("window.__testFetchQueue()")
+        expect(page.get_by_text("Checking for damaged data...")).to_be_visible()
     finally:
         page.close()
 
@@ -610,6 +615,37 @@ def test_failed_tab_shows_only_failed_tasks(browser):
         page.locator('.tab-btn[data-filter="cancelled"]').click()
         expect(page.locator(".task-item")).to_have_count(1)
         expect(page.locator('.task-item[data-id="stopped"]')).to_be_visible()
+    finally:
+        page.close()
+
+
+def test_warnings_tab_shows_completed_tasks_with_a_warning(browser):
+    base = {"url": "https://example.com/v.mp4", "quality": "best", "format": "mp4", "progress": 100}
+    tasks = [
+        {**base, "id": "fine", "title": "Fine", "status": "completed", "warning": None},
+        {**base, "id": "damaged", "title": "Damaged", "status": "completed", "warning": "Damaged data"},
+        # Only a completed task's card shows its warning.
+        {**base, "id": "busy", "title": "Busy", "status": "processing", "warning": "Too short"},
+        {**base, "id": "broken", "title": "Broken", "status": "failed", "error_message": "x", "warning": "Too short"},
+    ]
+    page = open_rendered_dashboard(browser, tasks)
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        expect(page.locator("#count-warnings")).to_have_text("1")
+        page.locator('.tab-btn[data-filter="warnings"]').click()
+        expect(page.locator(".task-item")).to_have_count(1)
+        expect(page.locator('.task-item[data-id="damaged"] .task-warning-text')).to_have_text("Damaged data")
+
+        # It is a completed download all the same.
+        expect(page.locator("#count-completed")).to_have_text("2")
+        page.locator('.tab-btn[data-filter="completed"]').click()
+        expect(page.locator(".task-item")).to_have_count(2)
+
+        del tasks[1]
+        page.locator('.tab-btn[data-filter="warnings"]').click()
+        page.evaluate("window.__testFetchQueue()")
+        expect(page.locator("#count-warnings")).to_have_text("0")
+        expect(page.locator("#empty-state-title")).to_have_text("No downloads with warnings")
     finally:
         page.close()
 

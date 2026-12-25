@@ -591,6 +591,7 @@ class ScriptedYDL(ReplaysExtraction):
 
     runs: ClassVar[list[list[tuple[str, int]]]] = []
     started: ClassVar[int] = 0
+    output: ClassVar[Path]
 
     def __init__(self, opts):
         self.opts = opts
@@ -604,7 +605,7 @@ class ScriptedYDL(ReplaysExtraction):
 
     def extract_info(self, url, download=True):
         if not download:
-            return
+            return None
         run = ScriptedYDL.runs[ScriptedYDL.started]
         ScriptedYDL.started += 1
         for stream, downloaded in run:
@@ -612,11 +613,14 @@ class ScriptedYDL(ReplaysExtraction):
                 hook({"status": "downloading", "tmpfilename": stream, "downloaded_bytes": downloaded, "total_bytes": 1000})
         if ScriptedYDL.started < len(ScriptedYDL.runs):
             raise DownloadError("ERROR: [download] Got error: 1 bytes read, 9 more expected. Giving up after 10 retries")
+        self.output.write_bytes(b"video")
+        return {"_filename": str(self.output)}
 
 
 def run_scripted(monkeypatch, tmp_path, runs):
     monkeypatch.setattr(ScriptedYDL, "runs", runs)
     monkeypatch.setattr(ScriptedYDL, "started", 0)
+    monkeypatch.setattr(ScriptedYDL, "output", tmp_path / "v.mp4", raising=False)
     monkeypatch.setattr(engine.yt_dlp, "YoutubeDL", ScriptedYDL)
     task = DownloadTask("split-task", "https://example.com/v.mp4", title="Split Video")
     execute_download(task, str(tmp_path), resolver=lambda url, headers: None)
