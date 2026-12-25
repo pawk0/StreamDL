@@ -1,4 +1,4 @@
-"""A finished download plays as long as it should: server/playable.py."""
+"""A finished download plays as long as it should: server/patches/playable.py."""
 
 import json
 import re
@@ -11,9 +11,9 @@ from yt_dlp.postprocessor.ffmpeg import FFmpegMergerPP
 from yt_dlp.postprocessor.movefilesafterdownload import MoveFilesAfterDownloadPP
 from yt_dlp.utils import DownloadError
 
-from server import playable
 from server.engine import execute_download
-from server.playable import parse_packets
+from server.patches import playable
+from server.patches.playable import parse_packets
 from server.task import DownloadTask
 from tests.media import needs_ffmpeg, serve_directory
 

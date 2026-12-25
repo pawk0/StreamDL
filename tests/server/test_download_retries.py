@@ -28,7 +28,7 @@ from server.engine import (
     execute_download,
     retry_backoff,
 )
-from server.patches import _saved_part_size
+from server.patches.fragments import _saved_part_size
 from server.task import DownloadTask
 from server.utils import read_text_payload, staging_dir
 from tests.ydl_fakes import ReplaysExtraction

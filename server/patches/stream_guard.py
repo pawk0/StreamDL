@@ -1,6 +1,6 @@
 """yt-dlp patches that keep foreign data out of a download's file.
 
-Three things yt-dlp does not check are checked here (applied by server/patches.py):
+Three things yt-dlp does not check are checked here (applied by server/patches/__init__.py):
 
 1. A partial file is only continued from the stream it came from. yt-dlp resumes by position
    alone, a byte offset or a fragment index, so after a fresh extraction it would join
@@ -78,7 +78,7 @@ def reject_text_file(downloader: Any, path: Path) -> None:
     yt-dlp saves any response it cannot recognize as a "direct video link", so a dead stream
     URL that answers 200 with an error message (e.g. after a connection drop) would otherwise
     become a tiny file marked completed. Called before the file is merged, converted or moved
-    into the download folder (see server/playable.py).
+    into the download folder (see server/patches/playable.py).
     """
     try:
         text = read_text_payload(path)

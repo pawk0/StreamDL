@@ -1,4 +1,4 @@
-"""yt-dlp patches that measure how long a finished download really plays (applied by server/patches.py).
+"""yt-dlp patches that measure how long a finished download really plays (applied by server/patches/__init__.py).
 
 A media file states its length in a header that stays as it was when the media after it is cut
 off or damaged, and ffmpeg merges and converts such a file and reports success. So the packets
@@ -31,7 +31,7 @@ import yt_dlp
 from yt_dlp.postprocessor.ffmpeg import FFmpegExtractAudioPP, FFmpegPostProcessor, FFmpegPostProcessorError
 from yt_dlp.utils import Popen, float_or_none
 
-from server.stream_guard import reject_text_file
+from server.patches.stream_guard import reject_text_file
 from server.utils import format_eta
 
 logger = logging.getLogger("video_dl.playable")

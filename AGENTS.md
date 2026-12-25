@@ -26,7 +26,7 @@
 ## Architecture
 
 - Core engines (e.g. `server/engine.py`) are provider-agnostic: no provider domains, URL patterns, or provider-specific headers.
-- Put third-party monkey-patches in compatibility modules (e.g. `server/patches.py`), not in core engines.
+- Put third-party monkey-patches in the compatibility package `server/patches/`, not in core engines.
 - Never weaken yt-dlp's unsafe-extension allowlist. Output files must be validated media types, never executable or shortcut extensions.
 
 ## Git Commit Standards
