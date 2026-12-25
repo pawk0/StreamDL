@@ -440,7 +440,7 @@ wheels = [
 
 [[package]]
 name = "fastapi"
-version = "0.168.2"
+version = "0.168.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-doc" },
@@ -451,9 +451,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/35/69/8da061244fcd8caf452c6e1ad5e42694657ae6f6ea1788403e64d624848f/fastapi-0.168.2.tar.gz", hash = "sha256:dd88e50ac4a628d3a999bcd7ae8f466a222afb1934ec9fea9387dbe846abfe75", size = 567147, upload-time = "2026-12-17T15:18:25.647Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/10/90/26e35edac22d795c259f9c54dc97c28a08b53ec03c35225bfc5426974341/fastapi-0.168.3.tar.gz", hash = "sha256:cf94ae7ed632d1aefcd67c57367eef87550e553be913298775648f731fcc6c02", size = 569014, upload-time = "2026-12-17T21:44:07.009Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/18/89/6da327aa107367459385a5ff0fdb75ae62401fef0b636de650ff35d22214/fastapi-0.168.2-py3-none-any.whl", hash = "sha256:da113b977022dc1deb07335aa10ff1cdd48d2f73a660d76fb85a4830cc5a8877", size = 164614, upload-time = "2026-12-17T15:18:24.11Z" },
+    { url = "https://files.pythonhosted.org/packages/5e/96/f77bb3a0a3fdaa6877bbe4cebf2b9792e495a267c3ded1483fe73f296b58/fastapi-0.168.3-py3-none-any.whl", hash = "sha256:8e53f25ff06f116f30b2478938bce798b8456b2c0ae0d3ef91939ae423226fcb", size = 165471, upload-time = "2026-12-17T21:44:05.508Z" },
 ]
 
 [[package]]
@@ -1096,11 +1096,11 @@ wheels = [
 
 [[package]]
 name = "types-yt-dlp"
-version = "2026.12.12.20261217"
+version = "2026.12.12.20261218"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/56/0d/a767418855b98b804afd00dc85c682d48213568694fddd4af4c7f8b4bcd2/types_yt_dlp-2026.12.12.20261217.tar.gz", hash = "sha256:b772b06f874fd9622664b9b7a940ca32752a735f87be9fc21ab6b0bae1eaca1d", size = 42941, upload-time = "2026-12-17T07:52:25.467Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/04/e7/ed5923b5bc8f3070471dfff9e9669da0462c62870d8c01e040d47106e92a/types_yt_dlp-2026.12.12.20261218.tar.gz", hash = "sha256:be4beb941251f4d0029efac653b1f10ad2278275599867dfc92e178f09d765f1", size = 42983, upload-time = "2026-12-18T07:27:14.706Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6d/16/2f29f24a40aa20271d901ffc5d6eaac220bda1add118255bcf71f0110b0a/types_yt_dlp-2026.12.12.20261217-py3-none-any.whl", hash = "sha256:10611c58c6ee1a2760bdc8472e77358fd815ead458a6c337a4d11d4efcfab927", size = 55503, upload-time = "2026-12-17T07:52:24.701Z" },
+    { url = "https://files.pythonhosted.org/packages/93/71/9e9feedadb765ffa5273d654c9faea3567b890d7dd7eb7dc3f9489512257/types_yt_dlp-2026.12.12.20261218-py3-none-any.whl", hash = "sha256:12e66c56cadcd406225e6114d1d7b493956523b8d37ecb7c0dc6dbc6b3640396", size = 55501, upload-time = "2026-12-18T07:27:13.893Z" },
 ]
 
 [[package]]
