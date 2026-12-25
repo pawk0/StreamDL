@@ -62,9 +62,8 @@ def _files(folder: Path) -> list[str]:
     ("[null @ 0x55d0] [error] Application provided invalid, non monotonically increasing dts to muxer", 0, "", False),
     ("[aost#0:1/pcm_s16le @ 0x1] [error] Non-monotonic DTS", 0, "", False),
     ("[mpegts @ 0x55d0] [warning] Packet corrupt (stream = 0, dts = 1)", 0, "", False),
+    # Counted on its own, as it may only mean the end of the file.
     ("[opus @ 0x55d0] [error] Error parsing Opus packet header.", 0, "", False),
-    # An older ffmpeg reports it only for a broken packet.
-    ("[NULL @ 0x55d0] [error] Error parsing Opus packet header.", 1, "Error parsing Opus packet header.", False),
     ("    Last message repeated 3 times", 0, "", False),
     ("[error] Decoder (codec av1) not found for input stream #0:0", 1,
      "Decoder (codec av1) not found for input stream #0:0", True),
@@ -77,13 +76,23 @@ def test_ffmpeg_messages(line, count, first, no_decoder):
     assert (errors.count, errors.first, errors.no_decoder) == (count, first, no_decoder)
 
 
-def test_opus_parser_reports_the_end_of_each_stream_once():
-    end = "[opus @ {}] [error] Error parsing Opus packet header.\n"
-    errors = DecodeErrors()
-    errors.read([end.format("0x1"), end.format("0x2")])
-    assert errors.count == 0
-    errors.read([end.format("0x1")])
-    assert errors.count == 1
+@needs_ffmpeg
+@pytest.mark.parametrize(("whole_file", "at_end", "warning"), [
+    pytest.param(1, 1, None, id="ffmpeg8-intact"),
+    pytest.param(2, 1, DAMAGED_WARNING, id="ffmpeg8-damaged"),
+    pytest.param(1, 0, DAMAGED_WARNING, id="other-versions-damaged"),
+])
+def test_opus_reports_at_the_end_of_a_file_are_no_damage(download, monkeypatch, whole_file, at_end, warning):
+    """ffmpeg 8 reports a broken Opus packet at the end of every WebM file; other versions do not."""
+    site, run = download
+    build(site / "a.webm")
+
+    def run_ffmpeg(_self, _path, input_options, _output_options):
+        return 0, DecodeErrors(opus_packets=at_end if "-sseof" in input_options else whole_file)
+
+    monkeypatch.setattr(DecodeCheckPP, "_run_ffmpeg", run_ffmpeg)
+    task = run("a.webm")
+    assert (task.status, task.warning) == ("completed", warning), task.error_message
 
 
 @needs_ffmpeg

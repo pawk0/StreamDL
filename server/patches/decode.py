@@ -19,7 +19,7 @@ import re
 import subprocess
 import threading
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import wraps
 from pathlib import Path
 from typing import Any, cast, override
@@ -50,10 +50,9 @@ _ERROR = re.compile(r"(?P<source>(?:\[[^\]]*\]\s*)*)\[(?:error|fatal|panic)\]\s*
 # What ffmpeg's output side reports is not about the file: it objects to the timestamps of a
 # stream that was joined from several recordings, for one.
 _OUTPUT_SOURCE = re.compile(r"\[(?:null|out#|[av]ost#)")
-# ffmpeg 8's Opus parser reports this once at the end of every stream in a WebM or MKV file, as if
-# a packet were broken. A packet that really is broken makes the same parser report it once more.
-_OPUS_PARSER = "[opus @"
-_OPUS_END = "Error parsing Opus packet header."
+# What ffmpeg reports for a broken Opus packet, and nothing else. ffmpeg 8 also reports it at the
+# end of every intact Opus stream in a WebM or MKV file (see DecodeCheckPP._opus_damaged).
+_OPUS_PACKET = "Error parsing Opus packet header."
 _NO_DECODER = re.compile(r"Decoder \(codec .*not found|no decoder found|hardware accelerated", re.IGNORECASE)
 
 
@@ -74,8 +73,8 @@ class DecodeErrors:
     count: int = 0
     first: str = ""
     no_decoder: bool = False
-    # The Opus parsers that have reported _OPUS_END.
-    _ended: set[str] = field(default_factory=set)
+    # Reports of _OPUS_PACKET, which are not in count.
+    opus_packets: int = 0
 
     def read(self, lines: Iterable[str]) -> None:
         for line in lines:
@@ -83,9 +82,8 @@ class DecodeErrors:
             if message is None or _OUTPUT_SOURCE.match(message["source"]):
                 continue
             text = message["text"].strip()
-            source = message["source"]
-            if text == _OPUS_END and source.startswith(_OPUS_PARSER) and source not in self._ended:
-                self._ended.add(source)
+            if text == _OPUS_PACKET:
+                self.opus_packets += 1
                 continue
             self.count += 1
             self.first = self.first or text
@@ -131,6 +129,8 @@ class DecodeCheckPP(FFmpegPostProcessor):
             return UNCHECKED_WARNING.format(reason="ffmpeg was not found")
         try:
             exit_code, errors = self._decode(path)
+            if errors.opus_packets and not errors.count and self._opus_damaged(path, errors.opus_packets):
+                errors.count, errors.first = errors.opus_packets, _OPUS_PACKET
         except OSError as err:
             logger.warning("Could not run ffmpeg to check a download: %s", redact_message(str(err)))
             return UNCHECKED_WARNING.format(reason="ffmpeg could not be started")
@@ -150,10 +150,21 @@ class DecodeCheckPP(FFmpegPostProcessor):
 
     def _decode(self, path: Path) -> tuple[int, DecodeErrors]:
         """Decode the picture and sound of a file; ffmpeg's exit code and the errors it reported."""
-        streams = ["-map", "0:a?"] if self._makes_audio_file() else ["-map", "0:v?", "-map", "0:a?"]
+        return self._run_ffmpeg(path, [], ["-map", "0:a?"] if self._makes_audio_file() else ["-map", "0:v?", "-map", "0:a?"])
+
+    def _opus_damaged(self, path: Path, reports: int) -> bool:
+        """Whether some of the reports of broken Opus packets are about more than the end of the file.
+
+        Copying only the last second, which takes no time, shows how many this ffmpeg makes there.
+        """
+        _, at_end = self._run_ffmpeg(path, ["-sseof", "-1"], ["-map", "0:a?", "-c", "copy"])
+        return reports > at_end.opus_packets
+
+    def _run_ffmpeg(self, path: Path, input_options: list[str], output_options: list[str]) -> tuple[int, DecodeErrors]:
+        """Read a file with ffmpeg and discard the result; its exit code and the errors it reported."""
         command = [
-            cast(str, self.executable), "-nostdin", "-loglevel", "repeat+level+error",
-            "-i", cast(Any, self)._ffmpeg_filename_argument(str(path)), *streams, "-f", "null", "-",
+            cast(str, self.executable), "-nostdin", "-loglevel", "repeat+level+error", *input_options,
+            "-i", cast(Any, self)._ffmpeg_filename_argument(str(path)), *output_options, "-f", "null", "-",
         ]
         errors = DecodeErrors()
         with Popen(
