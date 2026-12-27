@@ -1,6 +1,8 @@
 """The optional full check decodes a finished download to find damaged data: server/patches/decode.py."""
 
+import os
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -285,17 +287,19 @@ def test_check_that_cannot_run_says_so(download, monkeypatch, break_ffmpeg, reas
 @needs_ffmpeg
 @pytest.mark.manual_dispatch
 def test_cancel_stops_a_running_check(manager, isolated_env, tmp_path, monkeypatch):
-    """The check can take minutes, so a cancel ends ffmpeg instead of waiting for it."""
+    """The check can take minutes, so it runs at a low priority, and a cancel ends ffmpeg at once."""
     site = tmp_path / "site"
     site.mkdir()
     build(site / "a.mp4")
     started: list[subprocess.Popen[str]] = []
+    creation_flags: list[int] = []
 
     class SlowPopen(decode.Popen):
         """Reads the file at its playing speed, which takes 20 seconds."""
 
         def __init__(self, args, *remaining, **kwargs):
             super().__init__([args[0], "-re", *args[1:]], *remaining, **kwargs)
+            creation_flags.append(kwargs["creationflags"])
             started.append(self)
 
     monkeypatch.setattr(decode, "Popen", SlowPopen)
@@ -308,6 +312,12 @@ def test_cancel_stops_a_running_check(manager, isolated_env, tmp_path, monkeypat
         assert task.verifying
         wait_until(lambda: task.verify_progress)
         assert 0 < (task.verify_progress or 0) < 50
+        # Downloads and other programs go first.
+        if sys.platform == "win32":
+            assert creation_flags == [subprocess.BELOW_NORMAL_PRIORITY_CLASS]
+        else:
+            nicer = os.getpriority(os.PRIO_PROCESS, started[0].pid) - os.getpriority(os.PRIO_PROCESS, 0)
+            assert nicer == decode._NICENESS
         assert not manager.pause_task(task.id)
         manager.cancel_task(task.id)
         worker.join(timeout=10)
