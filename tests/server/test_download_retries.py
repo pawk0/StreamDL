@@ -610,7 +610,10 @@ class ScriptedYDL(ReplaysExtraction):
         ScriptedYDL.started += 1
         for stream, downloaded in run:
             for hook in self.opts["progress_hooks"]:
-                hook({"status": "downloading", "tmpfilename": stream, "downloaded_bytes": downloaded, "total_bytes": 1000})
+                hook({
+                    "status": "downloading", "tmpfilename": stream, "downloaded_bytes": downloaded,
+                    "total_bytes": 1000, "speed": 500,
+                })
         if ScriptedYDL.started < len(ScriptedYDL.runs):
             raise DownloadError("ERROR: [download] Got error: 1 bytes read, 9 more expected. Giving up after 10 retries")
         self.output.write_bytes(b"video")
@@ -638,6 +641,22 @@ def test_progress_on_second_stream_counts_as_progress(monkeypatch, tmp_path):
 
     assert task.status == "completed", task.error_message
     assert started == 3
+
+
+def test_new_run_starts_without_the_broken_transfers_speed(monkeypatch, tmp_path):
+    speeds = []
+    prepare = engine._DownloadJob._prepare
+
+    def record_speed(job, ydl):
+        speeds.append(job.task.speed_raw)
+        return prepare(job, ydl)
+
+    monkeypatch.setattr(engine._DownloadJob, "_prepare", record_speed)
+    part = str(tmp_path / "v.mp4.part")
+    task, _ = run_scripted(monkeypatch, tmp_path, [[(part, 0), (part, 600)], [(part, 600), (part, 1000)]])
+
+    assert task.status == "completed", task.error_message
+    assert speeds == [0, 0]
 
 
 def test_resumed_offset_alone_is_not_progress(monkeypatch, tmp_path):
