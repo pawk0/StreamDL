@@ -1,6 +1,7 @@
 """The optional full check decodes a finished download to find damaged data: server/patches/decode.py."""
 
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -68,6 +69,9 @@ def _files(folder: Path) -> list[str]:
     ("[mpegts @ 0x55d0] [warning] Packet corrupt (stream = 0, dts = 1)", 0, "", False),
     # Counted on its own, as it may only mean the end of the file.
     ("[opus @ 0x55d0] [error] Error parsing Opus packet header.", 0, "", False),
+    # Timing information ahead of its parameters, which the picture does not need.
+    ("[h264 @ 0x55d0] [error] non-existing SPS 0 referenced in buffering period", 0, "", False),
+    ("[h264 @ 0x55d0] [error] non-existing PPS 0 referenced", 1, "non-existing PPS 0 referenced", False),
     ("    Last message repeated 3 times", 0, "", False),
     ("[error] Decoder (codec av1) not found for input stream #0:0", 1,
      "Decoder (codec av1) not found for input stream #0:0", True),
@@ -222,6 +226,28 @@ def test_stream_joined_from_several_recordings_is_not_damaged(download):
         ffmpeg(*VIDEO, *AUDIO, "-t", "4", "-c:v", "mpeg2video", "-c:a", "aac", "-output_ts_offset", start, site / f"{name}.ts")
     entries = "#EXT-X-DISCONTINUITY\n".join(f"#EXTINF:4,\n{i}.ts\n" for i in range(3))
     (site / "index.m3u8").write_text(f"#EXTM3U\n#EXT-X-TARGETDURATION:4\n{entries}#EXT-X-ENDLIST\n")
+    task = run("index.m3u8")
+    assert (task.status, task.warning) == ("completed", None), task.error_message
+
+
+@needs_ffmpeg
+def test_h264_timing_ahead_of_its_parameters_is_not_damaged(download):
+    """Some streams have the buffering period (SEI) of a picture before its parameters (SPS and PPS)."""
+    site, run = download
+    ffmpeg(*VIDEO, "-c:v", "libx264", "-g", "10", "-bf", "0",
+           "-x264-params", "nal-hrd=vbr:vbv-maxrate=500:vbv-bufsize=500:aud=1", site / "a.h264")
+    # Each unit starts with a byte whose low five bits are its type; type 9 begins a picture.
+    pictures: list[list[bytes]] = []
+    for unit in re.split(rb"\x00\x00\x00?\x01", (site / "a.h264").read_bytes())[1:]:
+        if unit[0] & 31 == 9:
+            pictures.append([])
+        pictures[-1].append(unit)
+    # Type 6 is the timing information, 7 and 8 are the parameters; the picture itself stays last.
+    order = {9: 0, 6: 1, 7: 2, 8: 3}
+    units = [unit for picture in pictures for unit in sorted(picture, key=lambda unit: order.get(unit[0] & 31, 4))]
+    (site / "a.h264").write_bytes(b"".join(b"\0\0\0\1" + unit for unit in units))
+    ffmpeg("-i", site / "a.h264", "-c", "copy", "-bsf:v", "setts=ts=N/10/TB", site / "0.ts")
+    (site / "index.m3u8").write_text("#EXTM3U\n#EXT-X-TARGETDURATION:20\n#EXTINF:20,\n0.ts\n#EXT-X-ENDLIST\n")
     task = run("index.m3u8")
     assert (task.status, task.warning) == ("completed", None), task.error_message
 

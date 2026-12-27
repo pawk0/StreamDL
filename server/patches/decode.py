@@ -58,6 +58,10 @@ _OUTPUT_SOURCE = re.compile(r"\[(?:null|out#|[av]ost#)")
 # What ffmpeg reports for a broken Opus packet, and nothing else. ffmpeg 8 also reports it at the
 # end of every intact Opus stream in a WebM or MKV file (see DecodeCheckPP._opus_damaged).
 _OPUS_PACKET = "Error parsing Opus packet header."
+# What ffmpeg reports for H.264 timing information that comes before the parameters it refers to.
+# Only players that simulate a buffer use it, and the picture decodes the same without it. If the
+# parameters are really missing, ffmpeg reports each picture that needs them as well.
+_BUFFERING_PERIOD = re.compile(r"non-existing SPS \d+ referenced in buffering period")
 _NO_DECODER = re.compile(r"Decoder \(codec .*not found|no decoder found|hardware accelerated", re.IGNORECASE)
 
 
@@ -91,6 +95,8 @@ class DecodeErrors:
             text = message["text"].strip()
             if text == _OPUS_PACKET:
                 self.opus_packets += 1
+                continue
+            if _BUFFERING_PERIOD.fullmatch(text):
                 continue
             self.count += 1
             self.first = self.first or text
