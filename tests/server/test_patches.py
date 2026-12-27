@@ -10,6 +10,7 @@ from yt_dlp.downloader.fragment import FragmentFD
 from yt_dlp.downloader.hls import HlsFD
 from yt_dlp.downloader.http import HttpFD
 from yt_dlp.networking.common import Request, RequestHandler
+from yt_dlp.postprocessor.ffmpeg import FFmpegPostProcessor
 
 from server.patches import apply_ytdlp_patches, once
 from server.patches.once import patch_once
@@ -33,6 +34,7 @@ PATCHED_METHODS = [
     (FileDownloader, "download"),
     (FFmpegFD, "download"),
     (FFmpegFD, "_call_downloader"),
+    (FFmpegPostProcessor, "real_run_ffmpeg"),
 ]
 
 

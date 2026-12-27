@@ -51,13 +51,14 @@ from server.patches import apply_ytdlp_patches
 from server.patches.completeness import EXPECTED_SIZE_PARAM
 from server.patches.decode import DECODE_CHECK_PARAM, DecodeCheck, DecodeCheckPP
 from server.patches.playable import LENGTH_WARNING_PARAM
+from server.patches.progress import FFMPEG_PROGRESS_PARAM
 from server.patches.stream_guard import FINISHED_STREAMS_PARAM
 from server.providers import resolve_url
 from server.ratelimit import REQUEST_GATE_PARAM, WAIT_POLL_SECONDS, RequestGate, group_held, parse_retry_after
 from server.remux import MKV, MKV_REMUXER, MkvRemuxerPP, needs_mkv_remux
 from server.resolvers import UrlResolver
 from server.streams import stream_type_from_info
-from server.task import DownloadTask, WorkerStatus, apply_worker_status
+from server.task import DownloadTask, ProcessingStep, WorkerStatus, apply_worker_status
 from server.utils import (
     FALLBACK_USER_AGENT,
     STAGING_DIR_NAME,
@@ -443,6 +444,11 @@ class DiskReserveCheck:
 # yt-dlp reports each block read; blocks are sized for about a second of transfer.
 ACTIVE_FRAGMENT_WINDOW_SECONDS = 3.0
 
+# yt-dlp's names for the post-processors the dashboard has a text for.
+PROCESSING_STEPS: dict[str, ProcessingStep] = {
+    "Merger": "merging", "ExtractAudio": "converting", MKV_REMUXER: "remuxing",
+}
+
 
 class ProgressTracker:
     """Applies yt-dlp's progress and post-processor hook calls to a task.
@@ -545,6 +551,10 @@ class ProgressTracker:
         with self._lock:
             task.verifying = d.get("status") == "started" and d.get("postprocessor") == DecodeCheckPP.pp_key()
             task.verify_progress = None
+            task.processing_step = (
+                PROCESSING_STEPS.get(str(d.get("postprocessor"))) if d.get("status") == "started" else None
+            )
+            task.processing_progress = None
             if isinstance(fn, str):
                 task.track(fn)
                 converted_ext = {"ExtractAudio": AUDIO_CODEC, MKV_REMUXER: MKV}.get(str(d.get("postprocessor")))
@@ -861,8 +871,11 @@ class _DownloadJob:
         task.post_processing = False
         task.verifying = False
         task.verify_progress = None
+        task.processing_step = None
+        task.processing_progress = None
         task.warning = None
         opts[LENGTH_WARNING_PARAM] = self._warn
+        opts[FFMPEG_PROGRESS_PARAM] = self._report_processed
         if self.settings["deep_verify"]:
             # Not raise_if_interrupted: post-processing cannot be paused.
             opts[DECODE_CHECK_PARAM] = DecodeCheck(
@@ -900,6 +913,10 @@ class _DownloadJob:
     def _report_verified(self, percent: float) -> None:
         """Show how much of the finished download the damage check has decoded."""
         self.task.verify_progress = percent
+
+    def _report_processed(self, percent: float) -> None:
+        """Show how much of the running merge, conversion or remux ffmpeg has done."""
+        self.task.processing_progress = percent
 
     def _download(self, ydl: Any, extracted: dict[str, Any] | None) -> Any:
         """Download from the pre-extraction result; extract again only when it cannot be used.

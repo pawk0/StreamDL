@@ -25,7 +25,7 @@ from server.config import (
 )
 from server.diskspace import EstimateKind
 from server.streams import StreamType
-from server.task import TaskStatus
+from server.task import ProcessingStep, TaskStatus
 from server.utils import is_valid_http_url
 
 # Largest size hint accepted from a client; anything above is not a single video.
@@ -189,6 +189,10 @@ class TaskResponse(BaseModel):
     verifying: bool = False
     # Percentage of it decoded so far; None while unknown.
     verify_progress: float | None = None
+    # What ffmpeg does with the finished streams right now; None if nothing in particular.
+    processing_step: ProcessingStep | None = None
+    # Percentage of that step done so far; None while unknown.
+    processing_progress: float | None = None
     # None while unknown.
     stream_type: StreamType | None = None
     error_message: str | None

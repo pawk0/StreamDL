@@ -322,7 +322,10 @@ def test_post_processing_starts_with_the_first_postprocessor_and_ends_on_new_dow
     assert not task.post_processing
 
     tracker.on_postprocess({"status": "started", "postprocessor": "Merger", "info_dict": {}})
+    assert task.processing_step == "merging"
+    task.processing_progress = 100.0
     tracker.on_postprocess({"status": "finished", "postprocessor": "Merger", "info_dict": {}})
+    assert (task.processing_step, task.processing_progress) == (None, None)
     tracker.on_postprocess({"status": "started", "postprocessor": "MoveFiles", "info_dict": {}})
     assert task.post_processing
     # Reported once, when post-processing begins.
