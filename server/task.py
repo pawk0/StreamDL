@@ -29,6 +29,9 @@ TaskStatus = Literal[
 # Statuses a download worker may report; everything else is set by the manager.
 WorkerStatus = Literal["downloading", "processing", "pausing", "completed", "failed", "cancelled"]
 
+# Steps of post-processing that the dashboard names.
+ProcessingStep = Literal["merging", "converting", "remuxing"]
+
 WORKER_STATUSES: frozenset[WorkerStatus] = frozenset(get_args(WorkerStatus))
 FINAL_STATUSES: frozenset[TaskStatus] = frozenset({"completed", "failed", "cancelled"})
 # Final statuses "Clear Finished" removes; failed tasks stay listed so they can be retried.
@@ -156,6 +159,11 @@ class DownloadTask:
         self.verifying = False
         # Percentage of the download decoded so far (0.0 to 100.0); None while unknown.
         self.verify_progress: float | None = None
+        # What ffmpeg does with the downloaded data right now; None between its steps and for
+        # those without a name of their own. Display only.
+        self.processing_step: ProcessingStep | None = None
+        # Percentage of that step done so far (0.0 to 100.0); None while unknown.
+        self.processing_progress: float | None = None
         # HLS, DASH or a direct file: guessed from the URL, then taken from the format(s)
         # yt-dlp selects (see server/streams.py). None while unknown. Display only.
         self.stream_type: StreamType | None = stream_type_from_url(url)
@@ -291,6 +299,8 @@ class DownloadTask:
             "post_processing": self.post_processing,
             "verifying": self.verifying,
             "verify_progress": self.verify_progress,
+            "processing_step": self.processing_step,
+            "processing_progress": self.processing_progress,
             "stream_type": self.stream_type,
             "error_message": self.error_message,
             "warning": self.warning,

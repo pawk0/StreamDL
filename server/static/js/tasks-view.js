@@ -155,10 +155,34 @@ function isVerifying(task) {
   return task.status === 'processing' && task.verifying === true;
 }
 
-// A running download whose size is still unknown, or a damage check that cannot tell how far
+// Whether every stream is downloaded and only finishing the file is left. The bar then shows
+// how far the running step is, not the download.
+function isPostProcessing(task) {
+  return isVerifying(task) || (task.status === 'processing' && task.post_processing === true);
+}
+
+// The percentage the bar shows; not a number while a step cannot tell how far it is.
+function shownProgress(task) {
+  if (isVerifying(task)) return task.verify_progress;
+  return isPostProcessing(task) ? task.processing_progress : task.progress;
+}
+
+// What a finished download is going through.
+const PROCESSING_TEXTS = {
+  merging: 'Merging audio and video',
+  converting: 'Converting to MP3',
+  remuxing: 'Converting to MKV',
+};
+
+function processingText(task) {
+  if (isVerifying(task)) return 'Checking for damaged data';
+  return PROCESSING_TEXTS[task.processing_step] || 'Finalizing & muxing audio/video';
+}
+
+// A running download whose size is still unknown, or a step after it that cannot tell how far
 // it is: the bar has nothing to fill to.
 function isIndeterminate(task) {
-  if (isVerifying(task)) return typeof task.verify_progress !== 'number';
+  if (isPostProcessing(task)) return typeof shownProgress(task) !== 'number';
   return task.status === 'downloading' && !(task.progress > 0) && !(task.total_bytes > 0);
 }
 
@@ -295,13 +319,12 @@ function progressFillClass(task) {
 }
 
 function progressHtml(task, label) {
-  const verifying = isVerifying(task);
-  const width = task.status === 'completed' ? 100 : ((verifying ? task.verify_progress : task.progress) || 0);
+  const width = task.status === 'completed' ? 100 : (shownProgress(task) || 0);
   const value = Math.round(Math.min(100, Math.max(0, Number(width) || 0)));
   // Without aria-valuenow a progressbar is indeterminate.
   const aria = isIndeterminate(task)
-    ? `aria-valuetext="${verifying ? 'Checking for damaged data' : 'Size unknown'}"`
-    : `aria-valuenow="${value}" aria-valuetext="${value}% ${verifying ? 'checked for damaged data' : escapeHtml(label.toLowerCase())}"`;
+    ? `aria-valuetext="${isPostProcessing(task) ? escapeHtml(processingText(task)) : 'Size unknown'}"`
+    : `aria-valuenow="${value}" aria-valuetext="${value}% ${isVerifying(task) ? 'checked for damaged data' : escapeHtml(label.toLowerCase())}"`;
   return `
     <div class="progress-bar-wrap" role="progressbar" aria-label="Download progress" aria-valuemin="0" aria-valuemax="100" ${aria}>
       <div class="progress-bar-fill ${progressFillClass(task)}" style="width: ${width}%;"></div>
@@ -329,11 +352,10 @@ function downloadingMetricsHtml(task) {
 // cancelled tasks have none. `busy` comes from slotUsage().
 function metricsHtml(task, busy) {
   if (task.status === 'downloading') return downloadingMetricsHtml(task);
-  if (isVerifying(task)) {
-    const percent = isIndeterminate(task) ? '' : `<span>${task.verify_progress.toFixed(1)}%</span>`;
-    return `<span>${ICONS.film}Checking for damaged data...</span>${percent}`;
+  if (task.status === 'processing') {
+    const percent = isPostProcessing(task) && !isIndeterminate(task) ? `<span>${shownProgress(task).toFixed(1)}%</span>` : '';
+    return `<span>${ICONS.film}${escapeHtml(processingText(task))}...</span>${percent}`;
   }
-  if (task.status === 'processing') return `<span>${ICONS.film}Finalizing & muxing audio/video...</span>`;
   if (task.status === 'pausing') return '<span>Stopping download safely...</span>';
   if (task.status === 'resuming') return '<span>Returning to the queue once the previous worker stops...</span>';
   if (task.status === 'paused') {

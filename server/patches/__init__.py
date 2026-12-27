@@ -19,6 +19,7 @@ from server.patches.http import (
 )
 from server.patches.once import patch_once
 from server.patches.playable import apply_length_checks
+from server.patches.progress import apply_ffmpeg_progress
 from server.patches.stream_guard import apply_stream_guard
 
 
@@ -93,6 +94,10 @@ def apply_ytdlp_patches() -> None:
        When the user turned the full check on, a finished download is decoded, as neither its
        packets nor ffmpeg's exit code show that the data in it is damaged (see
        server/patches/decode.py).
+
+    15. ffmpeg progress:
+       While ffmpeg merges, converts or remuxes a finished download, it reports how far it is
+       (see server/patches/progress.py).
     """
     patch_determine_ext()
     patch_http_headers()
@@ -107,6 +112,8 @@ def apply_ytdlp_patches() -> None:
     patch_once(apply_completeness_checks)()
     patch_once(apply_stream_guard)()
     patch_once(apply_ffmpeg_guard)()
+    # Before the length checks, whose wrapper around ffmpeg also reads the result.
+    patch_once(apply_ffmpeg_progress)()
     patch_once(apply_length_checks)()
     # Last: the length checks are quick and can fail the download, so they run before this one.
     patch_once(apply_decode_check)()

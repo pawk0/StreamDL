@@ -291,6 +291,11 @@ def test_pause_button_goes_away_once_post_processing(browser):
         expect(page.get_by_role("button", name="Cancel download", exact=True)).to_be_visible()
 
         expect(page.get_by_text("Finalizing & muxing audio/video...")).to_be_visible()
+        for step, text in (("merging", "Merging audio and video..."), ("converting", "Converting to MP3..."),
+                           ("remuxing", "Converting to MKV...")):
+            task["processing_step"] = step
+            page.evaluate("window.__testFetchQueue()")
+            expect(page.get_by_text(text)).to_be_visible()
         task["verifying"] = True
         page.evaluate("window.__testFetchQueue()")
         expect(page.get_by_text("Checking for damaged data...")).to_be_visible()
@@ -1139,7 +1144,13 @@ PROGRESS_BASE = {"url": "https://example.com/v.mp4", "quality": "best", "format"
          "progress-bar-fill ", "0", True),
         ({"status": "processing", "progress": 100, "verifying": True, "verify_progress": None},
          "progress-bar-fill indeterminate", None, False),
+        # Another stream may follow.
         ({"status": "processing", "progress": 100}, "progress-bar-fill ", "100", False),
+        # So do the steps that finish the file.
+        ({"status": "processing", "progress": 100, "post_processing": True, "processing_step": "converting",
+          "processing_progress": 43.5}, "progress-bar-fill ", "44", True),
+        ({"status": "processing", "progress": 100, "post_processing": True, "processing_step": "merging",
+          "processing_progress": None}, "progress-bar-fill indeterminate", None, False),
     ],
 )
 def test_progress_bar_states(browser, task, fill_class, valuenow, shows_percent):
