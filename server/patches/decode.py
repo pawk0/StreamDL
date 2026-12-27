@@ -2,7 +2,8 @@
 
 The other checks read a file's packets, not what is in them, so a file whose data was
 overwritten (with zeros, for one) passes them. Only decoding shows that. It takes as long as
-converting the file would, so it runs only when the user turned it on.
+converting the file would, so it runs only when the user turned it on, and at a low CPU
+priority: several checks can run at once, next to downloads and the user's other programs.
 
 ffmpeg skips what it cannot decode and still exits with 0, so its messages tell the result.
 Damage is a warning, not a failure: it is nearly always in the site's own copy, which a retry
@@ -17,6 +18,7 @@ import logging
 import os
 import re
 import subprocess
+import sys
 import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -44,6 +46,9 @@ UNCHECKED_WARNING = "This video could not be checked for damaged data: {reason}.
 
 # How often a running check looks whether the task was cancelled, and reports how far it is.
 _POLL_SECONDS = 0.25
+
+# How much "nicer" than the server ffmpeg runs, outside Windows; the default of the nice command.
+_NICENESS = 10
 
 # One of ffmpeg's messages of level error or worse, as "-loglevel level+..." prints it.
 _ERROR = re.compile(r"(?P<source>(?:\[[^\]]*\]\s*)*)\[(?:error|fatal|panic)\]\s*(?P<text>.*)")
@@ -106,6 +111,26 @@ class DecodePosition:
             # The value is "N/A" before the first frame, and can be negative there.
             if key == "out_time_us" and value.isdecimal():
                 self.seconds = max(self.seconds or 0.0, int(value) / 1_000_000)
+
+
+def _low_priority_flags() -> int:
+    """Popen's creationflags that start ffmpeg at a low CPU priority; only Windows has them."""
+    if sys.platform == "win32":
+        # A package manager's launcher (see _stop) passes this priority on to the real ffmpeg.
+        return subprocess.BELOW_NORMAL_PRIORITY_CLASS
+    return 0
+
+
+def _lower_priority(process: subprocess.Popen[str]) -> None:
+    """Outside Windows, lower the CPU priority of ffmpeg, which has just started.
+
+    Linux changes only the main thread; the decoding threads that it starts later inherit the
+    priority. Popen's preexec_fn would be earlier still, but can deadlock in a threaded server.
+    """
+    if sys.platform != "win32":
+        # The check works at any priority.
+        with contextlib.suppress(OSError):
+            os.setpriority(os.PRIO_PROCESS, process.pid, os.getpriority(os.PRIO_PROCESS, process.pid) + _NICENESS)
 
 
 def _stop(process: subprocess.Popen[str]) -> None:
@@ -228,7 +253,9 @@ class DecodeCheckPP(FFmpegPostProcessor):
         with Popen(
             command, text=True, encoding="utf-8", errors="replace",
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            creationflags=_low_priority_flags(),
         ) as process:
+            _lower_priority(process)
             readers = [
                 threading.Thread(target=errors.read, args=(process.stderr or (),), daemon=True),
                 threading.Thread(target=position.read, args=(process.stdout or (),), daemon=True),
