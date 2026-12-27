@@ -530,6 +530,7 @@ class ProgressTracker:
                 self._report_status(task, "processing", None)
                 task.progress = 100.0
                 task.speed = "Finalizing..."
+                task.speed_raw = 0
                 task.eta = "00:00"
                 task.rate_limited = False
                 if fn:
@@ -856,6 +857,7 @@ class _DownloadJob:
             task.id, summarize_headers(opts["http_headers"]), self.tls_mode, opts["concurrent_fragment_downloads"],
         )
         # A run repeated after a failure extracts and downloads again.
+        task.reset_transfer_stats()
         task.post_processing = False
         task.verifying = False
         task.verify_progress = None

@@ -237,10 +237,13 @@ def test_finished_call_reports_processing_and_sets_output(task, tmp_path):
     tracker = ProgressTracker(task, reports)
     output = str(tmp_path / "video.mp4")
 
+    tracker.on_progress(downloading(10, 100, speed=1_000_000))
+    assert task.speed_raw == 1_000_000
     tracker.on_progress({"status": "finished", "filename": output})
 
-    assert reports.reports == ["processing"]
-    assert (task.progress, task.speed, task.eta) == (100.0, "Finalizing...", "00:00")
+    assert reports.reports == ["downloading", "processing"]
+    # The dashboard adds up speed_raw, so a stream that is done must not leave its last speed.
+    assert (task.progress, task.speed, task.speed_raw, task.eta) == (100.0, "Finalizing...", 0, "00:00")
     assert task.filepath == str(Path(output).absolute())
     assert str(Path(output).absolute()) in task.tracked_files
 
