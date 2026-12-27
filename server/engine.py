@@ -543,6 +543,7 @@ class ProgressTracker:
         task = self._task
         with self._lock:
             task.verifying = d.get("status") == "started" and d.get("postprocessor") == DecodeCheckPP.pp_key()
+            task.verify_progress = None
             if isinstance(fn, str):
                 task.track(fn)
                 converted_ext = {"ExtractAudio": AUDIO_CODEC, MKV_REMUXER: MKV}.get(str(d.get("postprocessor")))
@@ -857,11 +858,14 @@ class _DownloadJob:
         # A run repeated after a failure extracts and downloads again.
         task.post_processing = False
         task.verifying = False
+        task.verify_progress = None
         task.warning = None
         opts[LENGTH_WARNING_PARAM] = self._warn
         if self.settings["deep_verify"]:
             # Not raise_if_interrupted: post-processing cannot be paused.
-            opts[DECODE_CHECK_PARAM] = DecodeCheck(lambda: raise_if_cancelled(task), self._warn_too)
+            opts[DECODE_CHECK_PARAM] = DecodeCheck(
+                lambda: raise_if_cancelled(task), self._warn_too, self._report_verified,
+            )
         with open_ydl(opts, self.url, self.headers) as ydl:
             if wants_mkv(task):
                 ydl.add_post_processor(MkvRemuxerPP())
@@ -890,6 +894,10 @@ class _DownloadJob:
     def _warn_too(self, message: str) -> None:
         """Show a warning on the finished task after the one it may have already."""
         self.task.warning = f"{self.task.warning} {message}" if self.task.warning else message
+
+    def _report_verified(self, percent: float) -> None:
+        """Show how much of the finished download the damage check has decoded."""
+        self.task.verify_progress = percent
 
     def _download(self, ydl: Any, extracted: dict[str, Any] | None) -> Any:
         """Download from the pre-extraction result; extract again only when it cannot be used.

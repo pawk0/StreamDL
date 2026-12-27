@@ -139,6 +139,18 @@ class MediaLength:
         """Seconds of the longest stream."""
         return max((stream.played for stream in self.streams), default=0.0)
 
+    def shown(self, streams: Sequence[StreamLength]) -> float:
+        """Seconds from the start to the end of these streams, on the timestamps ffmpeg gives them.
+
+        ffmpeg closes the jumps in an MPEG-TS file, which may be joined from several recordings,
+        and keeps them in any other.
+        """
+        if not streams:
+            return 0.0
+        if self.container == "mpegts":
+            return max(stream.played for stream in streams)
+        return max(stream.end for stream in streams) - min(stream.first for stream in streams)
+
     @property
     def skipped(self) -> float:
         """Seconds missing from both the picture and the sound."""
@@ -202,7 +214,7 @@ def parse_packets(lines: Iterable[str]) -> MediaLength:
     return media
 
 
-def _measure(processor: Any, path: Path) -> MediaLength | None:
+def measure(processor: Any, path: Path) -> MediaLength | None:
     """Read all packets of a file; None if ffprobe is missing or finds no media in it."""
     if not processor.probe_available or not path.is_file():
         return None
@@ -254,7 +266,7 @@ class DownloadCheckPP(FFmpegPostProcessor):
             reject_text_file(cast(Any, self)._downloader, path)
         measured: list[MediaLength] = []
         for path, source in files:
-            media = _measure(self, path)
+            media = measure(self, path)
             if media is None:
                 continue
             measured.append(media)
@@ -345,11 +357,11 @@ def _patch_ffmpeg_output() -> None:
         # Lists: yt-dlp accepts any iterable, and these are read twice.
         inputs, outputs = list(input_path_opts), list(output_path_opts)
         messages = original(self, inputs, outputs, **kwargs)
-        sources = [media for path, _ in inputs if path and (media := _measure(self, Path(path))) is not None]
+        sources = [media for path, _ in inputs if path and (media := measure(self, Path(path))) is not None]
         if len(outputs) != 1 or not outputs[0][0] or not sources:
             return messages
         target = Path(outputs[0][0])
-        result = _measure(self, target)
+        result = measure(self, target)
         extracts_audio = isinstance(self, FFmpegExtractAudioPP)
         lost = _lost_seconds(sources, result, copied=not extracts_audio) if result is not None else None
         if lost is None:

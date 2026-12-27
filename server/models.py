@@ -187,6 +187,8 @@ class TaskResponse(BaseModel):
     post_processing: bool = False
     # True while a finished download is decoded to find damaged data (the deep_verify setting).
     verifying: bool = False
+    # Percentage of it decoded so far; None while unknown.
+    verify_progress: float | None = None
     # None while unknown.
     stream_type: StreamType | None = None
     error_message: str | None
