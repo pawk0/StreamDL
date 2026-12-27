@@ -5,11 +5,13 @@ import threading
 from pathlib import Path
 
 import pytest
+from yt_dlp.postprocessor.ffmpeg import FFmpegPostProcessor
 
 from server.config import save_settings
-from server.engine import execute_download
+from server.engine import _DownloadJob, execute_download
 from server.patches import decode
-from server.patches.decode import DAMAGED_WARNING, DecodeCheckPP, DecodeErrors
+from server.patches.decode import DAMAGED_WARNING, DecodeCheckPP, DecodeErrors, DecodePosition
+from server.patches.playable import MediaLength, StreamLength
 from server.task import DownloadTask
 from tests.media import needs_ffmpeg, serve_directory
 from tests.waiting import wait_until
@@ -76,6 +78,77 @@ def test_ffmpeg_messages(line, count, first, no_decoder):
     assert (errors.count, errors.first, errors.no_decoder) == (count, first, no_decoder)
 
 
+@pytest.mark.parametrize(("values", "seconds"), [
+    (["N/A"], None),
+    (["-23000"], None),
+    (["N/A", "1500000"], 1.5),
+    # Never backwards.
+    (["1500000", "1000000", "N/A"], 1.5),
+])
+def test_ffmpeg_position(values, seconds):
+    position = DecodePosition()
+    position.read(line for value in values for line in ("frame=1\n", f"out_time_us={value}\n", "progress=continue\n"))
+    assert position.seconds == seconds
+
+
+@pytest.fixture
+def reported(monkeypatch) -> list[float]:
+    """The percentages shown while a check is halfway through each file of 20 seconds and at its end."""
+    percentages: list[float] = []
+
+    def run_ffmpeg(_self, _path, _input_options, _output_options, report=None):
+        if report is not None:
+            report(10)
+            report(20)
+        return 0, DecodeErrors()
+
+    monkeypatch.setattr(DecodeCheckPP, "_run_ffmpeg", run_ffmpeg)
+    monkeypatch.setattr(_DownloadJob, "_report_verified", lambda _self, percent: percentages.append(percent))
+    return percentages
+
+
+@needs_ffmpeg
+def test_progress_of_one_file(download, reported):
+    site, run = download
+    build(site / "a.mp4")
+    task = run("a.mp4")
+    assert task.status == "completed", task.error_message
+    assert reported == pytest.approx([50, 100], abs=1)
+
+
+@needs_ffmpeg
+def test_progress_covers_separate_streams_by_size(download, reported):
+    site, run = download
+    ffmpeg(*VIDEO, "-c:v", "mpeg4", "-g", "10", site / "v.mp4")
+    ffmpeg(*AUDIO, "-c:a", "aac", site / "a.m4a")
+    ffmpeg("-i", "v.mp4", "-i", "a.m4a", "-map", "0", "-map", "1", "-c", "copy", "-f", "dash", "index.mpd", cwd=site)
+    task = run("index.mpd")
+    assert task.status == "completed", task.error_message
+    share = (site / "v.mp4").stat().st_size / sum((site / name).stat().st_size for name in ("v.mp4", "a.m4a")) * 100
+    assert reported == pytest.approx([share / 2, share, (share + 100) / 2, 100], abs=2)
+
+
+@needs_ffmpeg
+def test_progress_is_unknown_without_ffprobe(download, monkeypatch, reported):
+    site, run = download
+    build(site / "a.mp4")
+    monkeypatch.setattr(FFmpegPostProcessor, "probe_available", False)
+    task = run("a.mp4")
+    assert (task.status, task.warning) == ("completed", None), task.error_message
+    assert reported == []
+
+
+@pytest.mark.parametrize(("container", "seconds"), [
+    # ffmpeg closes the jumps in MPEG-TS and keeps them elsewhere.
+    ("mpegts", 12), ("mov,mp4,m4a,3gp,3g2,mj2", 9000),
+])
+def test_length_ffmpeg_counts_to(container, seconds):
+    stream = StreamLength("video", packets=100, played=12, skipped=8988, first=4, end=9004)
+    media = MediaLength(container, streams=[stream])
+    assert media.shown(media.streams) == seconds
+    assert media.shown(media.of_kind("audio")) == 0
+
+
 @needs_ffmpeg
 @pytest.mark.parametrize(("whole_file", "at_end", "warning"), [
     pytest.param(1, 1, None, id="ffmpeg8-intact"),
@@ -87,7 +160,7 @@ def test_opus_reports_at_the_end_of_a_file_are_no_damage(download, monkeypatch, 
     site, run = download
     build(site / "a.webm")
 
-    def run_ffmpeg(_self, _path, input_options, _output_options):
+    def run_ffmpeg(_self, _path, input_options, _output_options, _report=None):
         return 0, DecodeErrors(opus_packets=at_end if "-sseof" in input_options else whole_file)
 
     monkeypatch.setattr(DecodeCheckPP, "_run_ffmpeg", run_ffmpeg)
@@ -126,6 +199,7 @@ def test_damaged_data_completes_with_a_warning(download, isolated_env, name, fmt
     assert task.status == "completed", task.error_message
     assert DAMAGED_WARNING in (task.warning or "")
     assert not task.verifying
+    assert task.verify_progress is None
     assert (task.filename or "") in _files(isolated_env["download_dir"])
 
 
@@ -232,6 +306,8 @@ def test_cancel_stops_a_running_check(manager, isolated_env, tmp_path, monkeypat
         worker.start()
         wait_until(lambda: started)
         assert task.verifying
+        wait_until(lambda: task.verify_progress)
+        assert 0 < (task.verify_progress or 0) < 50
         assert not manager.pause_task(task.id)
         manager.cancel_task(task.id)
         worker.join(timeout=10)

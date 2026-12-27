@@ -29,7 +29,7 @@ from yt_dlp.postprocessor.ffmpeg import FFmpegExtractAudioPP, FFmpegPostProcesso
 from yt_dlp.utils import Popen
 
 from server.diagnostics import redact_message
-from server.patches.playable import downloaded_files
+from server.patches.playable import downloaded_files, measure
 
 logger = logging.getLogger("video_dl.decode")
 
@@ -42,7 +42,7 @@ DAMAGED_WARNING = (
 )
 UNCHECKED_WARNING = "This video could not be checked for damaged data: {reason}."
 
-# How often a running check looks whether the task was cancelled.
+# How often a running check looks whether the task was cancelled, and reports how far it is.
 _POLL_SECONDS = 0.25
 
 # One of ffmpeg's messages of level error or worse, as "-loglevel level+..." prints it.
@@ -64,6 +64,8 @@ class DecodeCheck:
     raise_if_cancelled: Callable[[], None]
     # Called with a message for the user.
     warn: Callable[[str], None]
+    # Called with the percentage checked so far; not at all while that is unknown.
+    report_progress: Callable[[float], None]
 
 
 @dataclass
@@ -88,6 +90,22 @@ class DecodeErrors:
             self.count += 1
             self.first = self.first or text
             self.no_decoder = self.no_decoder or _NO_DECODER.search(text) is not None
+
+
+@dataclass
+class DecodePosition:
+    """How far into a file ffmpeg is."""
+
+    # None until ffmpeg reports a time; versions before 4.1 never do.
+    seconds: float | None = None
+
+    def read(self, lines: Iterable[str]) -> None:
+        """Follow the "key=value" lines that "-progress" prints."""
+        for line in lines:
+            key, _, value = line.strip().partition("=")
+            # The value is "N/A" before the first frame, and can be negative there.
+            if key == "out_time_us" and value.isdecimal():
+                self.seconds = max(self.seconds or 0.0, int(value) / 1_000_000)
 
 
 def _stop(process: subprocess.Popen[str]) -> None:
@@ -115,20 +133,53 @@ class DecodeCheckPP(FFmpegPostProcessor):
     # information is Any: yt-dlp's info dict type does not list the keys post-processors use.
     @override
     def run(self, information: Any) -> Any:
-        problems = [problem for path, _ in downloaded_files(information) if (problem := self._problem(path))]
+        paths = [path for path, _ in downloaded_files(information)]
+        problems = [
+            problem for path, report in zip(paths, self._reporters(paths), strict=True)
+            if (problem := self._problem(path, report))
+        ]
         if problems:
             self._check.warn(DAMAGED_WARNING if DAMAGED_WARNING in problems else problems[0])
         # Nothing for yt-dlp to delete.
         unchanged: tuple[list[str], Any] = ([], information)
         return unchanged
 
-    def _problem(self, path: Path) -> str | None:
+    def _reporters(self, paths: list[Path]) -> list[Callable[[float], None] | None]:
+        """For each file, what turns a position in it into the percentage of the whole check.
+
+        Files count by their size: the sound takes far less time to decode than an equally long
+        picture. All are None if the length of any file is unknown, as without ffprobe.
+        """
+        lengths = [self._length(path) for path in paths]
+        if not all(lengths):
+            return [None] * len(paths)
+        sizes = [path.stat().st_size for path in paths]
+        total = sum(sizes)
+
+        def reporter(before: int, size: int, length: float) -> Callable[[float], None]:
+            return lambda seconds: self._check.report_progress(
+                round((before + size * min(seconds / length, 1.0)) / total * 100, 1)
+            )
+
+        return [
+            reporter(sum(sizes[:index]), size, length)
+            for index, (size, length) in enumerate(zip(sizes, lengths, strict=True))
+        ]
+
+    def _length(self, path: Path) -> float:
+        """Seconds ffmpeg has to decode; 0 if unknown. The length check has already measured the file."""
+        media = measure(self, path)
+        if media is None:
+            return 0.0
+        return media.shown(media.of_kind("audio") if self._makes_audio_file() else media.streams)
+
+    def _problem(self, path: Path, report: Callable[[float], None] | None) -> str | None:
         """What to tell the user about a file; None if all of it decodes."""
         if not self.available:
             logger.warning("ffmpeg not found; the download is not checked for damaged data")
             return UNCHECKED_WARNING.format(reason="ffmpeg was not found")
         try:
-            exit_code, errors = self._decode(path)
+            exit_code, errors = self._decode(path, report)
             if errors.opus_packets and not errors.count and self._opus_damaged(path, errors.opus_packets):
                 errors.count, errors.first = errors.opus_packets, _OPUS_PACKET
         except OSError as err:
@@ -148,9 +199,10 @@ class DecodeCheckPP(FFmpegPostProcessor):
             return UNCHECKED_WARNING.format(reason="ffmpeg stopped before the end")
         return None
 
-    def _decode(self, path: Path) -> tuple[int, DecodeErrors]:
+    def _decode(self, path: Path, report: Callable[[float], None] | None) -> tuple[int, DecodeErrors]:
         """Decode the picture and sound of a file; ffmpeg's exit code and the errors it reported."""
-        return self._run_ffmpeg(path, [], ["-map", "0:a?"] if self._makes_audio_file() else ["-map", "0:v?", "-map", "0:a?"])
+        streams = ["-map", "0:a?"] if self._makes_audio_file() else ["-map", "0:v?", "-map", "0:a?"]
+        return self._run_ffmpeg(path, [], streams, report)
 
     def _opus_damaged(self, path: Path, reports: int) -> bool:
         """Whether some of the reports of broken Opus packets are about more than the end of the file.
@@ -160,22 +212,34 @@ class DecodeCheckPP(FFmpegPostProcessor):
         _, at_end = self._run_ffmpeg(path, ["-sseof", "-1"], ["-map", "0:a?", "-c", "copy"])
         return reports > at_end.opus_packets
 
-    def _run_ffmpeg(self, path: Path, input_options: list[str], output_options: list[str]) -> tuple[int, DecodeErrors]:
-        """Read a file with ffmpeg and discard the result; its exit code and the errors it reported."""
+    def _run_ffmpeg(
+        self, path: Path, input_options: list[str], output_options: list[str],
+        report: Callable[[float], None] | None = None,
+    ) -> tuple[int, DecodeErrors]:
+        """Read a file with ffmpeg and discard the result; its exit code and the errors it reported.
+
+        report is called with the seconds read so far.
+        """
         command = [
-            cast(str, self.executable), "-nostdin", "-loglevel", "repeat+level+error", *input_options,
+            cast(str, self.executable), "-nostdin", "-loglevel", "repeat+level+error", "-progress", "pipe:1", *input_options,
             "-i", cast(Any, self)._ffmpeg_filename_argument(str(path)), *output_options, "-f", "null", "-",
         ]
-        errors = DecodeErrors()
+        errors, position = DecodeErrors(), DecodePosition()
         with Popen(
             command, text=True, encoding="utf-8", errors="replace",
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         ) as process:
-            reader = threading.Thread(target=errors.read, args=(process.stderr or (),), daemon=True)
-            reader.start()
+            readers = [
+                threading.Thread(target=errors.read, args=(process.stderr or (),), daemon=True),
+                threading.Thread(target=position.read, args=(process.stdout or (),), daemon=True),
+            ]
+            for reader in readers:
+                reader.start()
             try:
                 while True:
                     self._check.raise_if_cancelled()
+                    if report is not None and position.seconds is not None:
+                        report(position.seconds)
                     try:
                         exit_code = process.wait(timeout=_POLL_SECONDS)
                         break
@@ -185,8 +249,9 @@ class DecodeCheckPP(FFmpegPostProcessor):
                 _stop(process)
                 raise
             finally:
-                # Ends with ffmpeg, which closes the pipe.
-                reader.join()
+                # They end with ffmpeg, which closes the pipes.
+                for reader in readers:
+                    reader.join()
         return exit_code, errors
 
     def _makes_audio_file(self) -> bool:

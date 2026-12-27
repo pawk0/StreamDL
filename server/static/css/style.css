@@ -863,7 +863,7 @@ a.task-url-text:focus-visible {
   opacity: 0.55;
 }
 
-/* A running download of unknown size: a segment sweeps the track instead of sitting at 0%.
+/* A running download of unknown size, or a damage check of unknown length: a segment sweeps the track instead of sitting at 0%.
    !important beats the inline width the view sets on every bar. */
 .progress-bar-fill.indeterminate {
   width: 30% !important;

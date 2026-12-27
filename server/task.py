@@ -154,6 +154,8 @@ class DownloadTask:
         # True while that includes decoding the download to find damaged data, which can take
         # minutes (see server/patches/decode.py). Display only.
         self.verifying = False
+        # Percentage of the download decoded so far (0.0 to 100.0); None while unknown.
+        self.verify_progress: float | None = None
         # HLS, DASH or a direct file: guessed from the URL, then taken from the format(s)
         # yt-dlp selects (see server/streams.py). None while unknown. Display only.
         self.stream_type: StreamType | None = stream_type_from_url(url)
@@ -288,6 +290,7 @@ class DownloadTask:
             "active_fragments": self.active_fragments,
             "post_processing": self.post_processing,
             "verifying": self.verifying,
+            "verify_progress": self.verify_progress,
             "stream_type": self.stream_type,
             "error_message": self.error_message,
             "warning": self.warning,

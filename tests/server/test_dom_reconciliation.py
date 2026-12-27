@@ -1132,6 +1132,14 @@ PROGRESS_BASE = {"url": "https://example.com/v.mp4", "quality": "best", "format"
         ({"status": "paused", "progress": 52, "downloaded_bytes": 4096}, "progress-bar-fill paused", "52", False),
         ({"status": "pausing", "progress": 64}, "progress-bar-fill paused", "64", False),
         ({"status": "completed", "progress": 99}, "progress-bar-fill completed", "100", False),
+        # The damage check fills the bar again, or sweeps while it cannot tell how far it is.
+        ({"status": "processing", "progress": 100, "verifying": True, "verify_progress": 43.5},
+         "progress-bar-fill ", "44", True),
+        ({"status": "processing", "progress": 100, "verifying": True, "verify_progress": 0},
+         "progress-bar-fill ", "0", True),
+        ({"status": "processing", "progress": 100, "verifying": True, "verify_progress": None},
+         "progress-bar-fill indeterminate", None, False),
+        ({"status": "processing", "progress": 100}, "progress-bar-fill ", "100", False),
     ],
 )
 def test_progress_bar_states(browser, task, fill_class, valuenow, shows_percent):
