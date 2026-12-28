@@ -1,9 +1,11 @@
 import json
+import re
 from pathlib import Path
 
 import pytest
 from playwright.sync_api import expect
 
+from server.config import VALID_FORMATS, VALID_QUALITIES
 from tests.contrast import CONTRAST_JS
 
 POPUP_HTML = Path(__file__).resolve().parent.parent.parent / "extension" / "popup" / "popup.html"
@@ -130,6 +132,17 @@ def test_stream_list_and_preview_show_captured_size(browser):
         assert not badge.is_visible()
     finally:
         page.close()
+
+
+@pytest.mark.parametrize(("select_id", "choices"), [
+    ("select-quality", VALID_QUALITIES),
+    ("select-format", VALID_FORMATS),
+])
+def test_popup_choices_match_server(select_id, choices):
+    html = POPUP_HTML.read_text(encoding="utf-8")
+    select = re.search(rf'<select id="{select_id}">(.*?)</select>', html, re.DOTALL)
+    assert select, select_id
+    assert tuple(re.findall(r'<option value="([^"]+)"', select.group(1))) == choices
 
 
 def test_popup_preselects_server_default_quality_and_format(browser):

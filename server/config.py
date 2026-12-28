@@ -20,7 +20,7 @@ from server.utils import (
 logger = logging.getLogger("video_dl.config")
 
 # The choices for these settings; the API models (server/models.py) validate against them.
-Quality = Literal["best", "1080p", "720p", "480p", "audio"]
+Quality = Literal["best", "2160p", "1440p", "1080p", "720p", "480p", "audio"]
 MediaFormat = Literal["mp4", "mkv", "mp3"]
 TlsMode = Literal["auto", "strict", "permissive"]
 VALID_QUALITIES: tuple[Quality, ...] = get_args(Quality)
