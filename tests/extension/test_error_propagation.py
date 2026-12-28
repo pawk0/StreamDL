@@ -883,6 +883,13 @@ def test_download_links_are_listed_apart_and_deduplicated(fresh_worker):
     assert "size" not in link
 
 
+def test_many_download_links_keep_the_captured_stream(fresh_worker):
+    captured = "https://cdn.example.net/hls/abc/master.m3u8"
+    links = [f"https://site.example.com/f/{i}.mp4" for i in range(30)]
+    streams = send(fresh_worker(), {"action": "REGISTER_DOM_MEDIA", "url": captured}, *map(link_message, links))
+    assert [s["url"] for s in streams] == [captured, *links[-19:]]
+
+
 def test_download_link_without_stated_size_has_no_label_size(fresh_worker):
     streams = send(fresh_worker(), link_message(LINK_720, "Download 720p"))
     assert "labelSize" not in streams[0]

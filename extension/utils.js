@@ -300,7 +300,7 @@ function analyzeStreamUrl(url, typeHint = "", contentType = "") {
 }
 
 /**
- * The address a download button points at, such as a site's own
+ * The address a download button points at, from its href or data-href, such as
  * <span class="download-link" data-href="/get_file/.../clip_720p.mp4/?download=true">,
  * resolved against `baseUrl`; "" unless it is an http(s) URL whose file is a stream file
  * (.mp4, .webm, .m3u8 or .mpd). The file name may end in "/", as "clip.mp4/?download=true".
@@ -691,7 +691,9 @@ function formatStreamLabel(stream, configuredProviders = []) {
     const provider = detectProvider(stream.url, stream.referer, configuredProviders);
     const prefix = stream.isDownloadLink ? "[Download] " : stream.isEmbed ? "[Embed] "
       : stream.qualityGroup ? `[${stream.label}] ` : isMasterPlaylist(stream) ? "[Master] " : "";
-    const name = (stream.isDownloadLink && stream.label) || fn;
+    // The prefix already says "Download", so the button's text need not repeat it.
+    const linkName = stream.isDownloadLink ? (stream.label || "").replace(/^download(?![\p{L}\p{N}])[\s:–—-]*/iu, "") : "";
+    const name = linkName || fn;
     const size = formatBytes(stream.size);
     return `${prefix}${name} (${provider || u.hostname})${size ? ` · ${size}` : ""}`;
   } catch (e) {
@@ -733,6 +735,7 @@ if (typeof globalThis !== "undefined") {
     isHttpUrl,
     isLikelyPlayerEmbed,
     isStreamFromEmbed,
+    STREAM_EXTENSIONS,
     downloadLinkUrl,
     cleanLinkLabel,
     qualityLabel,
