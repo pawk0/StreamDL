@@ -880,8 +880,12 @@ def test_download_links_lead_display_order_by_quality(browser_page):
     [
         ("MP4 720p, 73.54 Mb", "[Download] MP4 720p, 73.54 Mb (example.com)"),
         ("", "[Download] 56297_720p.mp4 (example.com)"),
+        ("Download MP4 (2160p, AV1, 615.71 MB)", "[Download] MP4 (2160p, AV1, 615.71 MB) (example.com)"),
+        ("DOWNLOAD: 720p", "[Download] 720p (example.com)"),
+        ("Download", "[Download] 56297_720p.mp4 (example.com)"),
+        ("Downloadable 720p", "[Download] Downloadable 720p (example.com)"),
     ],
-    ids=["button-text", "no-text"],
+    ids=["button-text", "no-text", "repeated-word", "repeated-with-colon", "only-the-word", "longer-word"],
 )
 def test_format_stream_label_names_download_links(browser_page, label, expected):
     stream = {"url": KVS_LINK, "isDownloadLink": True, "isMaster": False, "label": label, "referer": ""}

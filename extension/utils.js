@@ -691,7 +691,9 @@ function formatStreamLabel(stream, configuredProviders = []) {
     const provider = detectProvider(stream.url, stream.referer, configuredProviders);
     const prefix = stream.isDownloadLink ? "[Download] " : stream.isEmbed ? "[Embed] "
       : stream.qualityGroup ? `[${stream.label}] ` : isMasterPlaylist(stream) ? "[Master] " : "";
-    const name = (stream.isDownloadLink && stream.label) || fn;
+    // The prefix already says "Download", so the button's text need not repeat it.
+    const linkName = stream.isDownloadLink ? (stream.label || "").replace(/^download(?![\p{L}\p{N}])[\s:–—-]*/iu, "") : "";
+    const name = linkName || fn;
     const size = formatBytes(stream.size);
     return `${prefix}${name} (${provider || u.hostname})${size ? ` · ${size}` : ""}`;
   } catch (e) {
