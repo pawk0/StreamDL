@@ -3,9 +3,10 @@
 // page_hooks.js.
 (function () {
   // From utils.js, listed before this file in the manifest.
-  const { isHttpUrl, isLikelyPlayerEmbed, downloadLinkUrl, cleanLinkLabel } = globalThis.StreamDLUtils;
+  const { isHttpUrl, isLikelyPlayerEmbed, downloadLinkUrl, cleanLinkLabel, qualityLabel } = globalThis.StreamDLUtils;
 
   const registeredUrls = new Set();
+  const registeredQualities = new Set();
   const registeredEmbeds = new Set();
   const registeredPlayerSources = new Set();
   const registeredDownloadLinks = new Set();
@@ -16,6 +17,7 @@
   // Bounds what a page can make this script send, however many events it fires.
   const MAX_PLAYER_SOURCES = 50;
   const MAX_DOWNLOAD_LINKS = 50;
+  const MAX_QUALITIES = 50;
 
   function send(message) {
     try {
@@ -39,9 +41,37 @@
     });
   }
 
+  // A video's own quality choices: several <source title="720p" src="...">, from which
+  // Fluid Player and others build their quality menu. The browser loads only one of them,
+  // so each is reported with its label. `group`, the first one's address, ties together
+  // the choices of one video.
+  function registerQualities(video) {
+    const choices = new Map();
+    video.querySelectorAll("source").forEach((source) => {
+      const label = qualityLabel(["title", "label", "res", "size"].map((name) => source.getAttribute(name)));
+      if (label && isHttpUrl(source.src) && !choices.has(source.src)) choices.set(source.src, label);
+    });
+    if (choices.size < 2) return;
+    const [group] = choices.keys();
+    choices.forEach((label, url) => {
+      if (registeredQualities.has(url) || registeredQualities.size >= MAX_QUALITIES) return;
+      registeredQualities.add(url);
+      registeredUrls.add(url);
+      send({
+        action: "REGISTER_QUALITY",
+        url,
+        label,
+        group,
+        referer: window.location.href,
+        title: document.title || ""
+      });
+    });
+  }
+
   function checkMediaElements() {
     const videos = document.querySelectorAll("video");
     videos.forEach((video) => {
+      registerQualities(video);
       if (video.src) registerMedia(video.src);
       if (video.currentSrc) registerMedia(video.currentSrc);
 

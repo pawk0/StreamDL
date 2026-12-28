@@ -385,6 +385,28 @@ def test_download_links_preselect_best_quality_and_send_tab(browser):
         page.close()
 
 
+def test_qualities_are_offered_by_name_best_first(browser):
+    def quality(label):
+        return {**STREAMS[1], "url": f"https://cdn.example.com/v/clip_{label}.mp4", "type": "MP4 Video",
+                "isMaster": True, "label": label, "qualityGroup": "https://cdn.example.com/v/clip_480p.mp4"}
+
+    page = open_popup(browser, [], streams=[quality("480p"), quality("1080p"), quality("720p")])
+    try:
+        labels = page.eval_on_selector_all("#select-stream-choice option", "opts => opts.map(o => o.textContent)")
+        assert [label.split(" (")[0] for label in labels] == [
+            "[1080p] clip_1080p.mp4", "[720p] clip_720p.mp4", "[480p] clip_480p.mp4",
+        ]
+        assert page.text_content("#stream-filename") == "1080p · clip_1080p.mp4"
+        assert page.text_content("#stream-type-text") == "MP4 Video"
+
+        page.select_option("#select-stream-choice", quality("720p")["url"])
+        page.click("#btn-download-stream")
+        page.wait_for_function("window.__sentDownloads.length === 1")
+        assert page.evaluate("window.__sentDownloads[0].url") == quality("720p")["url"]
+    finally:
+        page.close()
+
+
 def test_server_status_follows_server_while_popup_is_open(browser):
     server = {"up": True, "settings_reads": 0}
 

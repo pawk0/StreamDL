@@ -759,13 +759,43 @@ def test_clean_link_label(browser_page, text, expected):
         ("", "https://e.com/v/clip_preview.mp4", -1),
         ("Download MP4", "https://e.com/v/clip.mp4", 0),
         ("Episode 1080", "https://e.com/v/mp4p.mp4", 0),
+        ("1080p60", "https://e.com/v/clip.mp4", 1080),
+        ("4K", "https://e.com/v/clip.mp4", 2160),
     ],
     ids=["label-1080", "label-480", "filename-720", "filename-2160", "preview-label", "preview-filename",
-         "unknown", "no-height"],
+         "unknown", "no-height", "frame-rate", "4k"],
 )
 def test_download_link_height(browser_page, label, url, expected):
     stream = {"url": url, "label": label, "isDownloadLink": True}
     assert browser_page.evaluate("s => StreamDLUtils.downloadLinkHeight(s)", stream) == expected
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        (["720p", None, None, "1080"], "720p"),
+        ([None, " ", None, "1080"], "1080p"),
+        (["  Full \n HD "], "Full HD"),
+        ([None, ""], ""),
+    ],
+    ids=["first-set", "bare-height", "one-line", "none"],
+)
+def test_quality_label(browser_page, values, expected):
+    assert browser_page.evaluate("v => StreamDLUtils.qualityLabel(v)", values) == expected
+
+
+def test_qualities_of_one_video_are_ordered_together(browser_page):
+    def quality(group, label):
+        return {"url": f"https://e.com/{group}/{label}.mp4", "label": label, "qualityGroup": group}
+
+    streams = [
+        {"url": "https://e.com/hls/master.m3u8"}, quality("a", "480p"), quality("b", "720p"),
+        quality("a", "1080p"), {"url": "https://e.com/x/clip.mp4"}, quality("b", "1440p"),
+    ]
+    ordered = browser_page.evaluate("s => StreamDLUtils.orderStreamsForDisplay(s).map(x => x.url)", streams)
+    assert [url.removeprefix("https://e.com/") for url in ordered] == [
+        "hls/master.m3u8", "a/1080p.mp4", "a/480p.mp4", "b/1440p.mp4", "b/720p.mp4", "x/clip.mp4",
+    ]
 
 
 @pytest.mark.parametrize(

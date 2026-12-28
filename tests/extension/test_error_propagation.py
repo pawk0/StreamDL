@@ -1012,3 +1012,80 @@ def test_unreadable_cookies_leave_download_unchanged(fresh_worker):
     headers = queue_from_popup(page, LINK_720)
     assert "Cookie" not in headers
     assert headers["Referer"] == PAGE
+
+
+QUALITY_LAYOUTS = {
+    "same-directory": "https://cdn.example.net/v/abc/clip_{}.mp4?t=1",
+    "query-only": "https://cdn.example.net/get?id=1&q={}",
+    "own-directory": "https://cdn.example.net/v/{}/clip.mp4",
+    "playlists": "https://cdn.example.net/v/abc/{}.m3u8",
+}
+
+
+def quality_messages(layout, labels=("1080p", "720p", "480p")):
+    urls = [QUALITY_LAYOUTS[layout].format(label) for label in labels]
+    return [
+        {"action": "REGISTER_QUALITY", "url": url, "label": label, "group": urls[0], "referer": PAGE, "title": "Clip"}
+        for url, label in zip(urls, labels, strict=True)
+    ]
+
+
+REQUEST_JS = """async url => {
+    window.__requestListeners[0]({tabId: 7, url, type: "media"});
+    window.__sendHeadersListeners[0]({tabId: 7, url, requestHeaders: [{name: "User-Agent", value: "UA"}]});
+    return await window.__getStreams(7);
+}"""
+
+
+@pytest.mark.parametrize("request_first", [True, False], ids=["requested-first", "requested-later"])
+@pytest.mark.parametrize("layout", QUALITY_LAYOUTS)
+def test_every_quality_of_a_video_is_listed(fresh_worker, layout, request_first):
+    page = fresh_worker()
+    messages = quality_messages(layout)
+    playing = messages[1]["url"]
+    if request_first:
+        page.evaluate(REQUEST_JS, playing)
+    send(page, *messages)
+    streams = page.evaluate(REQUEST_JS, playing)
+    assert {s["url"]: s["label"] for s in streams} == {m["url"]: m["label"] for m in messages}
+    assert len(streams) == 3
+    assert {s["qualityGroup"] for s in streams} == {messages[0]["url"]}
+    assert next(s for s in streams if s["url"] == playing)["headers"] == {"User-Agent": "UA"}
+
+
+def test_quality_takes_headers_captured_in_its_directory(fresh_worker):
+    page = fresh_worker()
+    messages = quality_messages("same-directory")
+    page.evaluate(REQUEST_JS, messages[0]["url"])
+    assert [s["headers"] for s in send(page, *messages)] == [{"User-Agent": "UA"}] * 3
+
+
+def test_other_requests_leave_listed_qualities_alone(fresh_worker):
+    page = fresh_worker()
+    messages = quality_messages("same-directory")
+    send(page, *messages)
+    # A new token refreshes its own quality; another file in the directory is not listed.
+    page.evaluate(REQUEST_JS, "https://cdn.example.net/v/abc/clip_720p.mp4?t=2")
+    streams = page.evaluate(REQUEST_JS, "https://cdn.example.net/v/abc/init.mp4")
+    assert [(s["label"], s["url"]) for s in streams] == [
+        ("1080p", messages[0]["url"]),
+        ("720p", "https://cdn.example.net/v/abc/clip_720p.mp4?t=2"),
+        ("480p", messages[2]["url"]),
+    ]
+
+
+def test_token_refresh_of_an_unknown_quality_replaces_none(fresh_worker):
+    page = fresh_worker()
+    messages = quality_messages("query-only")
+    send(page, *messages)
+    streams = page.evaluate(REQUEST_JS, "https://cdn.example.net/get?id=1&s=9")
+    assert [s["url"] for s in streams] == [m["url"] for m in messages]
+
+
+def test_master_playlist_is_listed_beside_quality_playlists(fresh_worker):
+    page = fresh_worker()
+    messages = quality_messages("playlists")
+    send(page, *messages)
+    page.evaluate(REQUEST_JS, "https://cdn.example.net/v/abc/chunklist_1.m3u8")
+    streams = page.evaluate(REQUEST_JS, "https://cdn.example.net/v/abc/master.m3u8")
+    assert [s["url"] for s in streams] == ["https://cdn.example.net/v/abc/master.m3u8", *(m["url"] for m in messages)]

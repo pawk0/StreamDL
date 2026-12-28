@@ -330,6 +330,15 @@ function cleanLinkLabel(text) {
   return text.replace(/\s+/g, " ").trim().slice(0, MAX_LINK_LABEL_LENGTH);
 }
 
+/**
+ * A quality choice's name from its candidate attribute values: the first that is set, with a
+ * bare height such as "720" written as "720p".
+ */
+function qualityLabel(values) {
+  const label = values.map(cleanLinkLabel).find(Boolean) || "";
+  return /^\d{3,4}$/.test(label) ? `${label}p` : label;
+}
+
 const LABEL_SIZE_UNITS = { b: 0, k: 1, m: 2, g: 3, t: 4 };
 
 /**
@@ -350,14 +359,15 @@ function labelSizeBytes(text) {
 }
 
 /**
- * The height a download link offers, from its label, else its file name: 720 for
- * "MP4 720p" or "clip_720p.mp4". -1 for a preview, 0 when unknown.
+ * The height a download link or quality choice offers, from its label, else its file name:
+ * 720 for "MP4 720p", "720p60" or "clip_720p.mp4", 2160 for "4K". -1 for a preview, 0 when unknown.
  */
 function downloadLinkHeight(stream) {
   const texts = [stream.label, extractFilename(stream.url)].filter((t) => typeof t === "string");
   for (const text of texts) {
-    const match = /(?:^|[^a-z0-9])(\d{3,4})p(?![a-z0-9])/i.exec(text);
+    const match = /(?:^|[^a-z0-9])(\d{3,4})p(?:\d{2,3})?(?![a-z0-9])/i.exec(text);
     if (match) return Number(match[1]);
+    if (/(?:^|[^a-z0-9])4k(?![a-z0-9])/i.test(text)) return 2160;
   }
   return texts.some((t) => /preview/i.test(t)) ? -1 : 0;
 }
@@ -480,16 +490,25 @@ function isStreamFromEmbed(embedUrl, referer) {
 
 /**
  * Detected streams in display order: a page's download links first, highest quality first
- * and previews last; then captured streams (as stored); embedded players last, so a
- * captured stream is preselected over the player page it came from.
+ * and previews last; then captured streams (as stored, but the quality choices of one video
+ * together, highest first); embedded players last, so a captured stream is preselected over
+ * the player page it came from.
  */
 function orderStreamsForDisplay(streams) {
   const list = Array.isArray(streams) ? streams : [];
   const links = list.filter((s) => s.isDownloadLink);
-  const heights = new Map(links.map((s) => [s, downloadLinkHeight(s)]));
+  const byHeight = (items) => {
+    const heights = new Map(items.map((s) => [s, downloadLinkHeight(s)]));
+    return items.sort((a, b) => heights.get(b) - heights.get(a));
+  };
+  const captured = list.filter((s) => !s.isDownloadLink && !s.isEmbed);
   return [
-    ...links.sort((a, b) => heights.get(b) - heights.get(a)),
-    ...list.filter((s) => !s.isDownloadLink && !s.isEmbed),
+    ...byHeight(links),
+    ...captured.flatMap((s, i) => {
+      if (!s.qualityGroup) return [s];
+      const sameVideo = (other) => other.qualityGroup === s.qualityGroup;
+      return captured.findIndex(sameVideo) === i ? byHeight(captured.filter(sameVideo)) : [];
+    }),
     ...list.filter((s) => !s.isDownloadLink && s.isEmbed),
   ];
 }
@@ -639,7 +658,8 @@ function formatStreamLabel(stream, configuredProviders = []) {
     const u = new URL(stream.url);
     const fn = extractFilename(stream.url);
     const provider = detectProvider(stream.url, stream.referer, configuredProviders);
-    const prefix = stream.isDownloadLink ? "[Download] " : stream.isEmbed ? "[Embed] " : stream.isMaster ? "[Master] " : "";
+    const prefix = stream.isDownloadLink ? "[Download] " : stream.isEmbed ? "[Embed] "
+      : stream.qualityGroup ? `[${stream.label}] ` : stream.isMaster ? "[Master] " : "";
     const name = (stream.isDownloadLink && stream.label) || fn;
     const size = formatBytes(stream.size);
     return `${prefix}${name} (${provider || u.hostname})${size ? ` · ${size}` : ""}`;
@@ -681,6 +701,7 @@ if (typeof globalThis !== "undefined") {
     isStreamFromEmbed,
     downloadLinkUrl,
     cleanLinkLabel,
+    qualityLabel,
     labelSizeBytes,
     downloadLinkHeight,
     formatCookieHeader,

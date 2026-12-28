@@ -157,6 +157,39 @@ def test_videojs_and_clappr_sources_are_reported(browser):
     page.close()
 
 
+def quality_messages(page):
+    return page.evaluate("""() => window.__messages.filter(m => m.action === 'REGISTER_QUALITY')
+        .map(m => [m.url, m.label, m.group, m.referer])""")
+
+
+def test_labelled_sources_of_a_video_are_reported_as_qualities(browser):
+    # Fluid Player builds its quality menu from the title of each <source>.
+    html = """<!DOCTYPE html><title>Clip</title><video id="v">
+      <source src="https://cdn.example.net/v/clip_1080p.mp4?t=1" title="1080p" type="video/mp4">
+      <source src="https://cdn.example.net/v/clip_720p.mp4?t=1" title="720p" type="video/mp4">
+      <source src="https://cdn.example.net/v/clip_480p.mp4?t=1" size="480" type="video/mp4">
+    </video>"""
+    page = open_page(browser, {PAGE_URL: html}, EXTENSION_SCRIPTS)
+    group = "https://cdn.example.net/v/clip_1080p.mp4?t=1"
+    assert quality_messages(page) == [
+        [f"https://cdn.example.net/v/clip_{label}.mp4?t=1", label, group, PAGE_URL]
+        for label in ("1080p", "720p", "480p")
+    ]
+    page.close()
+
+
+def test_sources_without_a_choice_of_quality_stay_plain_media(browser):
+    # One labelled source is no choice, and unlabelled ones are the same video in other formats.
+    html = """<!DOCTYPE html><title>Clip</title>
+      <video><source src="https://cdn.example.net/a/clip.mp4" title="720p"></video>
+      <video><source src="https://cdn.example.net/b/clip.webm"><source src="https://cdn.example.net/b/clip.mp4"></video>"""
+    page = open_page(browser, {PAGE_URL: html}, EXTENSION_SCRIPTS)
+    assert quality_messages(page) == []
+    urls = page.evaluate("() => window.__messages.filter(m => m.action === 'REGISTER_DOM_MEDIA').map(m => m.url)")
+    assert sorted(urls) == [f"https://cdn.example.net/{name}" for name in ("a/clip.mp4", "b/clip.mp4", "b/clip.webm")]
+    page.close()
+
+
 def test_pages_without_players_are_untouched(browser):
     html = """<!DOCTYPE html><title>Plain</title><script>
       window.__before = typeof jwplayer + "," + typeof videojs;
