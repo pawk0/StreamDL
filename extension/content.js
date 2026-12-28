@@ -9,6 +9,8 @@
   // The video each quality choice was last seen in, and each video's current choices.
   const qualityVideos = new Map();
   const currentQualities = new WeakMap();
+  // Quality choices from a player's configuration, which has no video element to look at.
+  const playerQualities = new Set();
   const registeredEmbeds = new Set();
   const registeredPlayerSources = new Set();
   const registeredDownloadLinks = new Set();
@@ -74,10 +76,12 @@
   }
 
   // Whether a quality choice reported earlier still belongs to a video on this page, or was
-  // replaced, as when a player is given freshly signed addresses for the same video.
+  // replaced, as when a player is given freshly signed addresses for the same video. One
+  // from a player's configuration counts for as long as the page is open.
   function isQualityOnPage(url) {
     const video = qualityVideos.get(url);
-    return Boolean(video && video.isConnected && currentQualities.get(video).has(url));
+    if (!video) return playerQualities.has(url);
+    return video.isConnected && currentQualities.get(video).has(url);
   }
 
   function checkMediaElements() {
@@ -174,13 +178,18 @@
     }
     if (!source || !isHttpUrl(source.url)) return;
     const contentType = typeof source.contentType === "string" ? source.contentType : "";
-    const key = `${source.url}\n${contentType}`;
+    const group = isHttpUrl(source.group) ? source.group : "";
+    const label = group ? qualityLabel([source.label]) : "";
+    const key = `${source.url}\n${contentType}\n${label}`;
     if (registeredPlayerSources.has(key)) return;
     registeredPlayerSources.add(key);
+    if (label) playerQualities.add(source.url);
     send({
       action: "REGISTER_PLAYER_SOURCE",
       url: source.url,
       contentType,
+      label,
+      group,
       referer: window.location.href,
       title: document.title || ""
     });

@@ -88,7 +88,7 @@ async function dropReplacedQuality(tabId, url) {
   const listed = streamsByTab.get(tabId) || [];
   const added = listed.find((s) => s.url === url && s.qualityGroup);
   if (!added) return;
-  const similar = listed.filter((s) => s !== added && s.qualityGroup && s.qualityGroup !== added.qualityGroup
+  const similar = listed.filter((s) => s !== added && s.qualityGroup
     && ["page", "label", "filename"].every((key) => s[key] === added[key]));
   for (const old of similar) {
     if (await isQualityOnPage(tabId, old)) continue;
@@ -520,13 +520,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       referer: [message.referer, sender.tab.url].find(isHttpUrl) || "",
       title: typeof message.title === "string" ? message.title : "",
     };
+    // One of a video's quality choices, from its <source> elements or its player's setup.
+    const label = cleanLinkLabel(message.label);
+    const quality = ["REGISTER_QUALITY", "REGISTER_PLAYER_SOURCE"].includes(message.action)
+      && label && isHttpUrl(message.group)
+      ? { label, qualityGroup: message.group, page: sighting.referer, frameId: sender.frameId } : null;
     whenReady(() => {
       if (message.action === "REGISTER_EMBED") {
         registerEmbed(tabId, message.url, sighting);
       } else if (message.action === "REGISTER_DOWNLOAD_LINK") {
         registerDownloadLink(tabId, message.url, {
           ...sighting,
-          label: typeof message.label === "string" ? message.label : "",
+          label,
         });
       } else if (message.action === "REGISTER_PLAYER_SOURCE") {
         // A player's configured source counts only if its URL or declared type names a
@@ -535,14 +540,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           ...sighting,
           contentType: typeof message.contentType === "string" ? message.contentType : "",
           refreshUrl: false,
+          quality,
         });
       } else {
-        const label = message.action === "REGISTER_QUALITY" ? cleanLinkLabel(message.label) : "";
-        const quality = label && isHttpUrl(message.group)
-          ? { label, qualityGroup: message.group, page: sighting.referer, frameId: sender.frameId } : null;
         registerStream(tabId, message.url, { ...sighting, typeHint: "media", refreshUrl: false, quality });
-        if (quality) dropReplacedQuality(tabId, message.url);
       }
+      if (quality) dropReplacedQuality(tabId, message.url);
     });
   }
 });

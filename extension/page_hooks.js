@@ -20,14 +20,18 @@
   ]);
   // Keys that hold a source URL in JW Player, video.js, Clappr and flowplayer configs.
   const SOURCE_KEYS = new Set(["file", "src", "source", "url", "hls", "dash", "manifest"]);
+  // Keys that name a source's quality: { file: "720.mp4", label: "720p" }. A title is not
+  // one of them, since it names the videos of a playlist.
+  const LABEL_KEYS = ["label", "res", "quality"];
   const MAX_DEPTH = 6;
   const MAX_NODES = 300;
   const MAX_REPORTED = 50;
 
   const reported = new Map();
 
-  function report(url, contentType) {
-    const detail = JSON.stringify({ url, contentType });
+  // quality: { label, group } of a source that is one of a video's quality choices.
+  function report(url, contentType, quality = {}) {
+    const detail = JSON.stringify({ url, contentType, ...quality });
     if (reported.has(detail) || reported.size >= MAX_REPORTED) return;
     reported.set(detail, true);
     document.dispatchEvent(new CustomEvent(PLAYER_SOURCE_EVENT, { detail }));
@@ -67,23 +71,47 @@
     }
   }
 
+  // The quality choices in a config's array of sources: each labelled item's URL and label,
+  // or none if fewer than two are labelled. `group`, the first one's URL, ties together the
+  // choices of one video, as in content.js.
+  function qualityChoices(items) {
+    const choices = new Map();
+    const urls = new Set();
+    for (const item of items.slice(0, MAX_REPORTED)) {
+      if (!item || typeof item !== "object") continue;
+      const label = LABEL_KEYS.map((key) => item[key])
+        .find((value) => (typeof value === "string" && value.trim()) || (typeof value === "number" && value > 0));
+      const key = Object.keys(item).find((k) => SOURCE_KEYS.has(k.toLowerCase()) && typeof item[k] === "string");
+      const url = label && key ? toUrl(item[key], true) : "";
+      if (!url || urls.has(url)) continue;
+      urls.add(url);
+      choices.set(item, { url, label: String(label) });
+    }
+    if (choices.size < 2) return new Map();
+    const [group] = urls;
+    choices.forEach((choice) => { choice.group = group; });
+    return choices;
+  }
+
   // Reports every source URL found in a player call's arguments: plain URL strings, and
   // URL strings under source keys of config objects, nested in arrays and playlists.
   function collectSources(value) {
     let nodes = 0;
     const seen = new Set();
-    const visit = (node, depth, contentType, underSourceKey = false) => {
+    const visit = (node, depth, contentType, underSourceKey = false, choice = null) => {
       if (nodes++ > MAX_NODES || depth > MAX_DEPTH) return;
       if (typeof node === "string") {
         const url = toUrl(node, underSourceKey);
-        if (url) report(url, contentType);
+        const isChoice = choice && choice.url === url;
+        if (url) report(url, contentType, isChoice ? { label: choice.label, group: choice.group } : {});
         return;
       }
       if (!node || typeof node !== "object" || seen.has(node)) return;
       if (typeof Node !== "undefined" && node instanceof Node) return;
       seen.add(node);
       if (Array.isArray(node)) {
-        node.forEach((item) => visit(item, depth + 1, contentType));
+        const choices = qualityChoices(node);
+        node.forEach((item) => visit(item, depth + 1, contentType, false, choices.get(item)));
         return;
       }
       const ownType = contentTypeFor(node.type) || contentType;
@@ -91,7 +119,7 @@
         if (SKIPPED_KEYS.has(key.toLowerCase())) continue;
         const child = node[key];
         if (typeof child === "string") {
-          if (SOURCE_KEYS.has(key.toLowerCase())) visit(child, depth + 1, ownType, true);
+          if (SOURCE_KEYS.has(key.toLowerCase())) visit(child, depth + 1, ownType, true, choice);
         } else {
           visit(child, depth + 1, ownType);
         }
