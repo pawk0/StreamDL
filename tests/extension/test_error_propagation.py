@@ -1137,3 +1137,47 @@ def test_quality_keeps_the_cookies_of_its_own_request(fresh_worker):
     streams = page.evaluate(COOKIE_REQUEST_JS, [messages[0]["url"], "signed=1080b"])
     cookies = cookies_by_label(streams)
     assert (cookies["1080p"], cookies["720p"]) == ("signed=1080b", "signed=720")
+
+
+RELOADED_PLAYER_JS = """async ([first, second, onPage]) => {
+    const asked = [];
+    chrome.tabs.sendMessage = (tabId, message, options) => {
+        asked.push([tabId, message.action, options.frameId]);
+        return onPage === null ? Promise.reject(new Error("no such frame")) : Promise.resolve(onPage);
+    };
+    const report = (messages, frameId) => messages.forEach(m =>
+        window.__messageListeners[0](m, {tab: {id: 7, url: m.referer}, frameId}, () => {}));
+    report(first, 3);
+    report(second, 4);
+    await window.__getStreams(7);
+    await new Promise(r => setTimeout(r, 50));
+    return {asked, streams: await window.__getStreams(7)};
+}"""
+
+
+@pytest.mark.parametrize("template", ["https://cdn.example.net/{}/v/{{}}.mp4", "https://cdn.example.net/v/{{}}.mp4?t={}",
+                                      "https://{}.example.net/v/{{}}.mp4"], ids=["path", "query", "host"])
+@pytest.mark.parametrize("on_page", [None, False, True], ids=["frame-gone", "source-gone", "still-there"])
+def test_newly_signed_qualities_replace_those_no_longer_on_the_page(fresh_worker, template, on_page):
+    labels = ("1080p", "720p", "360p")
+
+    def report(token):
+        urls = [template.format(token).format(label) for label in labels]
+        return [{"action": "REGISTER_QUALITY", "url": url, "label": label, "group": urls[0], "referer": PAGE}
+                for url, label in zip(urls, labels, strict=True)]
+
+    old, new = report("tok1"), report("tok2")
+    result = fresh_worker().evaluate(RELOADED_PLAYER_JS, [old, new, on_page])
+    listed = [*old, *new] if on_page else new
+    assert [s["url"] for s in result["streams"]] == [m["url"] for m in listed]
+    assert result["asked"] == [[7, "IS_QUALITY_ON_PAGE", 3]] * 3
+
+
+def test_qualities_of_other_pages_and_files_are_never_replaced(fresh_worker):
+    old = quality_messages("own-directory")
+    other_page = [{**m, "url": m["url"].replace("/v/", "/w/"), "group": "https://cdn.example.net/w",
+                   "referer": f"{PAGE}-2"} for m in old]
+    other_file = [{**m, "url": m["url"].replace("clip", "next"), "group": "https://cdn.example.net/n"} for m in old]
+    result = fresh_worker().evaluate(RELOADED_PLAYER_JS, [old, [*other_page, *other_file], False])
+    assert len(result["streams"]) == 9
+    assert result["asked"] == []

@@ -6,7 +6,9 @@
   const { isHttpUrl, isLikelyPlayerEmbed, downloadLinkUrl, cleanLinkLabel, qualityLabel } = globalThis.StreamDLUtils;
 
   const registeredUrls = new Set();
-  const registeredQualities = new Set();
+  // The video each quality choice was last seen in, and each video's current choices.
+  const qualityVideos = new Map();
+  const currentQualities = new WeakMap();
   const registeredEmbeds = new Set();
   const registeredPlayerSources = new Set();
   const registeredDownloadLinks = new Set();
@@ -52,10 +54,13 @@
       if (label && isHttpUrl(source.src) && !choices.has(source.src)) choices.set(source.src, label);
     });
     if (choices.size < 2) return;
+    currentQualities.set(video, choices);
     const [group] = choices.keys();
     choices.forEach((label, url) => {
-      if (registeredQualities.has(url) || registeredQualities.size >= MAX_QUALITIES) return;
-      registeredQualities.add(url);
+      const isKnown = qualityVideos.has(url);
+      if (!isKnown && qualityVideos.size >= MAX_QUALITIES) return;
+      qualityVideos.set(url, video);
+      if (isKnown) return;
       registeredUrls.add(url);
       send({
         action: "REGISTER_QUALITY",
@@ -66,6 +71,13 @@
         title: document.title || ""
       });
     });
+  }
+
+  // Whether a quality choice reported earlier still belongs to a video on this page, or was
+  // replaced, as when a player is given freshly signed addresses for the same video.
+  function isQualityOnPage(url) {
+    const video = qualityVideos.get(url);
+    return Boolean(video && video.isConnected && currentQualities.get(video).has(url));
   }
 
   function checkMediaElements() {
@@ -180,6 +192,11 @@
       if (e.target.src) registerMedia(e.target.src);
     }
   }
+
+  // The background asks before it drops a quality that a newer one seems to replace.
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message.action === "IS_QUALITY_ON_PAGE") sendResponse(isQualityOnPage(message.url));
+  });
 
   document.addEventListener(PLAYER_SOURCE_EVENT, onPlayerSource);
   // page_hooks.js may have seen sources before this listener existed; it repeats them.

@@ -70,6 +70,36 @@ function shareQualityHeaders(tabStreams) {
   return changed;
 }
 
+// Whether the frame that reported a quality still has it. A frame that was reloaded or
+// removed does not answer for it.
+async function isQualityOnPage(tabId, { url, frameId }) {
+  try {
+    return await chrome.tabs.sendMessage(tabId, { action: "IS_QUALITY_ON_PAGE", url }, { frameId });
+  } catch (e) {
+    return false;
+  }
+}
+
+// A player that loads twice, as some do on a first visit, gets newly signed addresses for the
+// same video. Drops the listed quality that the one at `url` replaces: same page address,
+// label and file name, and no longer on that page. The last check keeps the qualities of
+// two videos shown side by side.
+async function dropReplacedQuality(tabId, url) {
+  const listed = streamsByTab.get(tabId) || [];
+  const added = listed.find((s) => s.url === url && s.qualityGroup);
+  if (!added) return;
+  const similar = listed.filter((s) => s !== added && s.qualityGroup && s.qualityGroup !== added.qualityGroup
+    && ["page", "label", "filename"].every((key) => s[key] === added[key]));
+  for (const old of similar) {
+    if (await isQualityOnPage(tabId, old)) continue;
+    // The list may have changed while waiting.
+    const current = streamsByTab.get(tabId) || [];
+    if (current.some((s) => s.url === url) && current.includes(old)) {
+      storeTabStreams(tabId, current.filter((s) => s !== old));
+    }
+  }
+}
+
 // The http(s) page that made a webRequest: Chrome reports initiator, Firefox originUrl/documentUrl.
 // Opaque sources (an initiator of "null", file:, data:, about:) give "": browsers send no such Referer.
 function requestSource(details) {
@@ -87,7 +117,9 @@ function buildStream(url, streamInfo, { referer, title, headers }, existing = {}
     headers: { ...(existing.headers || {}), ...(headers || {}) },
     title: title || existing.title || "",
     // Kept when a signed URL is refreshed, so a quality choice stays one.
-    ...(existing.qualityGroup ? { label: existing.label, qualityGroup: existing.qualityGroup } : {}),
+    ...(existing.qualityGroup ? {
+      label: existing.label, qualityGroup: existing.qualityGroup, page: existing.page, frameId: existing.frameId,
+    } : {}),
     timestamp: Date.now(),
   };
 }
@@ -100,8 +132,9 @@ function isCapturedStream(stream) {
 
 // refreshUrl: whether this sighting may replace a stored signed URL for the same
 // resource. Only request starts may; delayed responses and DOM discoveries must not.
-// quality: { label, qualityGroup } of one of a video's quality choices (see content.js). Each
-// is its own entry, even beside others in the same directory or at the same path.
+// quality: { label, qualityGroup, page, frameId } of one of a video's quality choices (see
+// content.js) and the page and frame that has it. Each is its own entry, even beside others
+// in the same directory or at the same path.
 function registerStream(tabId, url, {
   typeHint = "", contentType = "", referer = "", title = "", headers = {}, refreshUrl = true, quality = null,
 } = {}) {
@@ -125,7 +158,7 @@ function registerStream(tabId, url, {
       existing.referer = referer;
       changed = true;
     }
-    if (quality && !existing.qualityGroup) {
+    if (quality && Object.keys(quality).some((key) => existing[key] !== quality[key])) {
       Object.assign(existing, quality);
       shareQualityHeaders(tabStreams);
       changed = true;
@@ -505,8 +538,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         });
       } else {
         const label = message.action === "REGISTER_QUALITY" ? cleanLinkLabel(message.label) : "";
-        const quality = label && isHttpUrl(message.group) ? { label, qualityGroup: message.group } : null;
+        const quality = label && isHttpUrl(message.group)
+          ? { label, qualityGroup: message.group, page: sighting.referer, frameId: sender.frameId } : null;
         registerStream(tabId, message.url, { ...sighting, typeHint: "media", refreshUrl: false, quality });
+        if (quality) dropReplacedQuality(tabId, message.url);
       }
     });
   }

@@ -12,7 +12,10 @@ EMBED_URL = "https://voe.sx/e/abc123"
 
 MOCK_RUNTIME_JS = """
 window.__messages = [];
-window.chrome = { runtime: { sendMessage: (m) => { window.__messages.push(m); return Promise.resolve(); } } };
+window.chrome = { runtime: {
+  sendMessage: (m) => { window.__messages.push(m); return Promise.resolve(); },
+  onMessage: { addListener: (cb) => { window.__ask = (m) => { let r; cb(m, {}, (v) => { r = v; }); return r; }; } },
+} };
 """
 
 # A player library shaped like JW Player: jwplayer(id) returns one API object per id.
@@ -175,6 +178,29 @@ def test_labelled_sources_of_a_video_are_reported_as_qualities(browser):
         [f"https://cdn.example.net/v/clip_{label}.mp4?t=1", label, group, PAGE_URL]
         for label in ("1080p", "720p", "480p")
     ]
+    page.close()
+
+
+def test_page_tells_whether_a_quality_is_still_on_it(browser):
+    def video(name):
+        return "".join(f'<source src="https://cdn.example.net/{name}/{q}.mp4" title="{q}p">' for q in (720, 360))
+
+    html = f'<!DOCTYPE html><title>Clip</title><video id="a">{video("a")}</video><video id="b">{video("b")}</video>'
+    page = open_page(browser, {PAGE_URL: html}, EXTENSION_SCRIPTS)
+
+    def on_page(*names):
+        return [page.evaluate("url => window.__ask({action: 'IS_QUALITY_ON_PAGE', url})",
+                              f"https://cdn.example.net/{name}/720.mp4") for name in names]
+
+    assert on_page("a", "b", "unknown") == [True, True, False]
+    # New sources in one player, the other player removed.
+    page.evaluate("html => { document.getElementById('a').innerHTML = html; }", video("a2"))
+    page.evaluate("() => document.getElementById('b').remove()")
+    page.wait_for_function("() => window.__messages.some(m => m.url.includes('/a2/'))")
+    assert on_page("a", "a2", "b") == [False, True, False]
+    # A player that takes its <source> elements away once it has read them still has the video.
+    page.evaluate("() => document.getElementById('a').replaceChildren()")
+    assert on_page("a2") == [True]
     page.close()
 
 
