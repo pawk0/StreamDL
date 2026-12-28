@@ -9,6 +9,7 @@ from typing import Any, cast
 
 import yt_dlp
 from yt_dlp.downloader.common import FileDownloader
+from yt_dlp.networking import _urllib
 from yt_dlp.networking.common import Request, RequestHandler, Response
 from yt_dlp.networking.exceptions import HTTPError, TransportError
 from yt_dlp.utils.networking import HTTPHeaderDict
@@ -153,6 +154,60 @@ def patch_http_headers() -> None:
 
     handler_type._get_headers = get_headers
     handler_type.send = send
+
+
+# From the closest relation between a page and the address it requests to the most distant.
+_FETCH_SITES = ("same-origin", "same-site", "cross-site")
+
+
+def _downgrade_fetch_site(headers: Any, url: str) -> None:
+    """Correct the Sec-Fetch-Site copied from the request that was redirected to `url`.
+
+    As in a browser it only ever becomes more distant, so a redirect through another site and
+    back stays "cross-site". Any other value was set on purpose and is kept.
+    """
+    name = next((name for name in headers if name.lower() == "sec-fetch-site"), None)
+    if name is None or headers[name] not in _FETCH_SITES:
+        return
+    site = fetch_site(url, get_header(headers, "Origin") or get_header(headers, "Referer"))
+    if site is not None:
+        headers[name] = max(headers[name], site, key=_FETCH_SITES.index)
+
+
+@patch_once
+def patch_redirected_fetch_site() -> None:
+    """Work out Sec-Fetch-Site again for each redirect a request follows.
+
+    yt-dlp's requests and urllib handlers send the first request's headers to every address they
+    are redirected to. curl_cffi follows redirects inside libcurl, out of reach.
+    """
+    redirect_type = cast(Any, _urllib.RedirectHandler)
+    original_redirect = redirect_type.redirect_request
+
+    @wraps(original_redirect)
+    def redirect_request(self: Any, *args: Any, **kwargs: Any) -> Any:
+        redirected = original_redirect(self, *args, **kwargs)
+        _downgrade_fetch_site(redirected.headers, redirected.full_url)
+        return redirected
+
+    redirect_type.redirect_request = redirect_request
+
+    try:
+        # Not in the third-party type stubs.
+        handler_module = cast(Any, importlib.import_module("yt_dlp.networking._requests"))
+    except ImportError as err:
+        logger.debug("yt-dlp cannot use requests, so its redirects are not patched: %s", err)
+        return
+    session_type = handler_module.RequestsSession
+    original_rebuild = session_type.rebuild_method
+
+    @wraps(original_rebuild)
+    def rebuild_method(self: Any, prepared_request: Any, response: Any) -> None:
+        # Also puts the redirect's address in its final form.
+        original_rebuild(self, prepared_request, response)
+        _downgrade_fetch_site(prepared_request.headers, prepared_request.url)
+
+    session_type.rebuild_method = rebuild_method
 
 
 @patch_once
