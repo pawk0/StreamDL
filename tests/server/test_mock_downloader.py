@@ -350,6 +350,8 @@ def test_mock_ytdlp_extract_title_override_generic(manager, monkeypatch):
 
 @pytest.mark.parametrize(("quality", "fmt", "expected_format", "expected_sort", "expected_merge_fmt", "expected_postproc"), [
     ("audio", "mp3", "bestaudio/best", None, None, "FFmpegExtractAudio"),
+    ("2160p", "mp4", "bestvideo*+bestaudio/best", ["lang", "res:2160"], "mp4", None),
+    ("1440p", "mkv", "bestvideo*+bestaudio/best", ["lang", "res:1440"], "mkv", None),
     ("1080p", "mp4", "bestvideo*+bestaudio/best", ["lang", "res:1080"], "mp4", None),
     ("720p", "mkv", "bestvideo*+bestaudio/best", ["lang", "res:720"], "mkv", None),
     ("480p", "mp4", "bestvideo*+bestaudio/best", ["lang", "res:480"], "mp4", None),

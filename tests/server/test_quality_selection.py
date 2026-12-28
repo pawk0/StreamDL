@@ -21,7 +21,7 @@ AUDIO = {
     "format_id": "aud", "url": "https://cdn.example/aud.m4a", "ext": "m4a", "protocol": "https",
     "vcodec": "none", "acodec": "mp4a.40.2", "abr": 128,
 }
-LANDSCAPE = [(854, 480), (1280, 720), (1920, 1080), (3840, 2160)]
+LANDSCAPE = [(854, 480), (1280, 720), (1920, 1080), (2560, 1440), (3840, 2160), (7680, 4320)]
 PORTRAIT = [(480, 854), (720, 1280), (1080, 1920)]
 ABOVE_CAP = [(1920, 1080), (3840, 2160)]
 
@@ -44,7 +44,10 @@ def selected(quality: str, formats: list[dict[str, Any]]) -> str:
 
 
 @pytest.mark.parametrize(("quality", "formats", "expected"), [
-    pytest.param("best", split(LANDSCAPE), "v2160+aud", id="best-is-uncapped"),
+    pytest.param("best", split(LANDSCAPE), "v4320+aud", id="best-is-uncapped"),
+    pytest.param("2160p", split(LANDSCAPE), "v2160+aud", id="landscape-2160p"),
+    pytest.param("1440p", split(LANDSCAPE), "v1440+aud", id="landscape-1440p"),
+    pytest.param("1440p", muxed(ABOVE_CAP), "v1080", id="next-below-missing-1440p"),
     pytest.param("1080p", split(LANDSCAPE), "v1080+aud", id="landscape-1080p"),
     pytest.param("720p", muxed(LANDSCAPE), "v720", id="landscape-720p"),
     pytest.param("480p", split(LANDSCAPE), "v480+aud", id="landscape-480p"),

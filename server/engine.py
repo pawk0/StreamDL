@@ -94,7 +94,9 @@ DEFAULT_HTTP_HEADERS: dict[str, str] = {
 }
 
 # Resolution caps for the capped video quality presets; any other video quality means "best".
-MAX_RESOLUTION_BY_QUALITY: dict[str, int] = {"1080p": 1080, "720p": 720, "480p": 480}
+MAX_RESOLUTION_BY_QUALITY: dict[str, int] = {
+    "2160p": 2160, "1440p": 1440, "1080p": 1080, "720p": 720, "480p": 480,
+}
 
 # yt-dlp's CLI defaults to 10 retries, but the embedded API defaults to 0, so a
 # single dropped connection would abort a large download instead of resuming it.
