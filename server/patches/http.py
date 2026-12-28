@@ -9,15 +9,46 @@ from typing import Any, cast
 
 import yt_dlp
 from yt_dlp.downloader.common import FileDownloader
+from yt_dlp.networking import _urllib
 from yt_dlp.networking.common import Request, RequestHandler, Response
 from yt_dlp.networking.exceptions import HTTPError, TransportError
 from yt_dlp.utils.networking import HTTPHeaderDict
 
 from server.diagnostics import redact_url, summarize_cookies, summarize_headers
+from server.diskspace import error_chain
 from server.patches.once import patch_once
 from server.ratelimit import REQUEST_GATE_PARAM, RequestGate
+from server.utils import fetch_site, get_header
 
 logger = logging.getLogger("video_dl.patches")
+
+
+# Set on an HTTPError whose request was redirected to a different path before it failed.
+_REDIRECTED_ATTR = "_video_dl_redirected"
+
+
+def _led_elsewhere(requested: str, answered: str) -> bool:
+    """Whether a redirect ended at a different path; another host or scheme alone is routine."""
+    def path(url: str) -> str:
+        return urllib.parse.unquote(urllib.parse.urlsplit(url).path).rstrip("/")
+
+    try:
+        return path(requested) != path(answered)
+    except ValueError:
+        return False
+
+
+def find_refused_redirect(err: BaseException) -> HTTPError | None:
+    """The HTTP 4xx error behind `err` that came from a different address than the one requested.
+
+    Sites answer an expired or refused stream link this way, with a redirect to a placeholder.
+    An HTTP 429 is left out: it asks to slow down and says nothing about the link.
+    """
+    return next((
+        e for e in error_chain(err)
+        if isinstance(e, HTTPError) and 400 <= e.status < 500 and e.status != 429
+        and getattr(e, _REDIRECTED_ATTR, False)
+    ), None)
 
 
 def _request_url(req: object) -> str | None:
@@ -56,7 +87,12 @@ def patch_request_gate() -> None:
 
 @patch_once
 def patch_http_headers() -> None:
-    """Omit empty language headers after yt-dlp merges all request defaults."""
+    """Finish the headers of each request after yt-dlp merges all defaults, and log requests.
+
+    An empty Accept-Language is left out, and the default Sec-Fetch-Site is replaced by what a
+    browser sends from the request's Origin or Referer to its host. A playlist and its segments
+    can be on different hosts, so this cannot be decided once for the whole download.
+    """
     # Private transport methods are missing from the third-party type stubs.
     handler_type = cast(Any, RequestHandler)
     original = handler_type._get_headers
@@ -79,6 +115,9 @@ def patch_http_headers() -> None:
         for name in list(headers):
             if name.lower() == "accept-language" and not headers[name]:
                 del headers[name]
+            elif name.lower() == "sec-fetch-site" and headers[name] == "cross-site":
+                initiator = get_header(headers, "Origin") or get_header(headers, "Referer")
+                headers[name] = fetch_site(request.url, initiator) or headers[name]
         path = urllib.parse.urlsplit(request.url).path.lower()
         prefix = "" if path.endswith((".m3u8", ".mpd")) else "[debug] "
         self._logger.info(
@@ -97,6 +136,7 @@ def patch_http_headers() -> None:
         try:
             response = original_send(self, request)
         except HTTPError as exc:
+            setattr(exc, _REDIRECTED_ATTR, _led_elsewhere(request.url, exc.response.url))
             response_headers = {
                 name: exc.response.headers[name]
                 for name in ("Server", "Content-Type", "Location", "Retry-After")
@@ -114,6 +154,60 @@ def patch_http_headers() -> None:
 
     handler_type._get_headers = get_headers
     handler_type.send = send
+
+
+# From the closest relation between a page and the address it requests to the most distant.
+_FETCH_SITES = ("same-origin", "same-site", "cross-site")
+
+
+def _downgrade_fetch_site(headers: Any, url: str) -> None:
+    """Correct the Sec-Fetch-Site copied from the request that was redirected to `url`.
+
+    As in a browser it only ever becomes more distant, so a redirect through another site and
+    back stays "cross-site". Any other value was set on purpose and is kept.
+    """
+    name = next((name for name in headers if name.lower() == "sec-fetch-site"), None)
+    if name is None or headers[name] not in _FETCH_SITES:
+        return
+    site = fetch_site(url, get_header(headers, "Origin") or get_header(headers, "Referer"))
+    if site is not None:
+        headers[name] = max(headers[name], site, key=_FETCH_SITES.index)
+
+
+@patch_once
+def patch_redirected_fetch_site() -> None:
+    """Work out Sec-Fetch-Site again for each redirect a request follows.
+
+    yt-dlp's requests and urllib handlers send the first request's headers to every address they
+    are redirected to. curl_cffi follows redirects inside libcurl, out of reach.
+    """
+    redirect_type = cast(Any, _urllib.RedirectHandler)
+    original_redirect = redirect_type.redirect_request
+
+    @wraps(original_redirect)
+    def redirect_request(self: Any, *args: Any, **kwargs: Any) -> Any:
+        redirected = original_redirect(self, *args, **kwargs)
+        _downgrade_fetch_site(redirected.headers, redirected.full_url)
+        return redirected
+
+    redirect_type.redirect_request = redirect_request
+
+    try:
+        # Not in the third-party type stubs.
+        handler_module = cast(Any, importlib.import_module("yt_dlp.networking._requests"))
+    except ImportError as err:
+        logger.debug("yt-dlp cannot use requests, so its redirects are not patched: %s", err)
+        return
+    session_type = handler_module.RequestsSession
+    original_rebuild = session_type.rebuild_method
+
+    @wraps(original_rebuild)
+    def rebuild_method(self: Any, prepared_request: Any, response: Any) -> None:
+        # Also puts the redirect's address in its final form.
+        original_rebuild(self, prepared_request, response)
+        _downgrade_fetch_site(prepared_request.headers, prepared_request.url)
+
+    session_type.rebuild_method = rebuild_method
 
 
 @patch_once

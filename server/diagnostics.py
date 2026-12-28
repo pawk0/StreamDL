@@ -41,10 +41,16 @@ def verbose_ytdlp() -> bool:
 
 
 def redact_url(url: str) -> str:
+    """The URL without its credentials, query values and fragment.
+
+    A query is replaced by a marker, not dropped: whether a signed link still had one matters
+    when a site refuses it.
+    """
     try:
         parsed = urllib.parse.urlsplit(url)
         host = parsed.netloc.rsplit("@", 1)[-1]
-        return urllib.parse.urlunsplit((parsed.scheme, host, parsed.path, "", ""))
+        query = "<redacted>" if parsed.query else ""
+        return urllib.parse.urlunsplit((parsed.scheme, host, parsed.path, query, ""))
     except ValueError:
         return "<invalid URL>"
 
@@ -57,7 +63,8 @@ def redact_message(message: str) -> str:
     if message.startswith("[debug] params: "):
         return "[debug] params: <redacted; see the task's effective headers>"
     # yt-dlp also includes query strings in bare extractor IDs, without a URL scheme.
-    message = re.sub(r"https?://[^\s<>\"']+", lambda m: redact_url(m.group()), message)
+    # The marker of a URL that was already redacted is matched too, so it stays as it is.
+    message = re.sub(r"https?://[^\s<>\"']+(?:(?<=\?)<redacted>)?", lambda m: redact_url(m.group()), message)
     return re.sub(r"\?[^\s\]\)\"']+", "?<redacted>", message)
 
 

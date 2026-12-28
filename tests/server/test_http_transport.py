@@ -100,6 +100,82 @@ def test_language_header_on_wire(media_server, tmp_path, path, headers, request_
         assert actual["User-Agent"] == "CapturedBrowser/1.0"
 
 
+@pytest.mark.parametrize(
+    ("headers", "expected"),
+    [
+        pytest.param({"Referer": "{base}/player"}, "same-origin", id="same-origin"),
+        pytest.param({"Referer": "http://127.0.0.1:1/player"}, "same-site", id="other-port"),
+        pytest.param({"Referer": "https://player.example.com/"}, "cross-site", id="other-site"),
+        pytest.param(
+            {"Referer": "{base}/player", "Origin": "https://player.example.com"}, "cross-site", id="origin-first",
+        ),
+        pytest.param({}, "cross-site", id="unknown-page"),
+        pytest.param({"Referer": "{base}/player", "Sec-Fetch-Site": "none"}, "none", id="given-value-kept"),
+    ],
+)
+def test_sec_fetch_site_on_wire(media_server, tmp_path, headers, expected):
+    base, received = media_server
+    opts = build_ydl_options(
+        DownloadTask("fetch-site", base), str(tmp_path), lambda d: None, lambda d: None,
+        custom_headers={name: value.format(base=base) for name, value in headers.items()},
+    )
+    opts["proxy"] = ""
+    with YoutubeDL(cast(Any, opts)) as ydl, ydl.urlopen(base + "/master.m3u8") as response:
+        assert response.status == 200
+    assert [sent["Sec-Fetch-Site"] for _, sent in received] == [expected]
+
+
+@pytest.mark.parametrize("handler_name", ["Requests", "Urllib"])
+@pytest.mark.parametrize(
+    ("hosts", "given", "expected"),
+    [
+        pytest.param(["127.0.0.1", "127.0.0.1"], None, ["same-origin", "same-origin"], id="same-host"),
+        pytest.param(["127.0.0.1", "localhost"], None, ["same-origin", "cross-site"], id="other-site"),
+        pytest.param(
+            ["127.0.0.1", "localhost", "127.0.0.1"], None, ["same-origin", "cross-site", "cross-site"],
+            id="back-from-other-site",
+        ),
+        pytest.param(["127.0.0.1", "localhost"], "none", ["none", "none"], id="given-value-kept"),
+    ],
+)
+def test_sec_fetch_site_after_redirect(tmp_path, handler_name, hosts, given, expected):
+    """Each redirect is judged too, and a redirect through another site is not forgotten."""
+    sent = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            sent.append(self.headers["Sec-Fetch-Site"])
+            if len(sent) < len(hosts):
+                self.send_response(302)
+                self.send_header("Location", f"http://{hosts[len(sent)]}:{self.server.server_port}/{len(sent)}.ts")  # pyrefly: ignore [missing-attribute] - always an HTTPServer here
+            else:
+                self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        @override
+        def log_message(self, format, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        worker.start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        opts = build_ydl_options(
+            DownloadTask("redirected", base), str(tmp_path), lambda d: None, lambda d: None,
+            custom_headers={"Referer": base + "/player", **({"Sec-Fetch-Site": given} if given else {})},
+        )
+        opts["proxy"] = ""
+        try:
+            with YoutubeDL(cast(Any, opts)) as ydl:
+                handler = cast(Any, ydl)._request_director.handlers[handler_name]
+                handler.send(Request(base + "/0.ts")).close()
+        finally:
+            server.shutdown()
+            worker.join(timeout=2)
+    assert sent == expected
+
+
 @pytest.fixture
 def dropping_server():
     """Serves half of the body its Content-Length promises, then closes the connection."""
@@ -201,9 +277,10 @@ def test_failed_download_diagnostics(media_server, tmp_path, caplog):
 @pytest.mark.parametrize(
     ("url", "expected"),
     [
-        ("https://user:password@example.com/master.m3u8?t=secret#secret", "https://example.com/master.m3u8"),
+        ("https://user:password@example.com/master.m3u8?t=secret#secret", "https://example.com/master.m3u8?<redacted>"),
+        ("https://example.com/a.m3u8#secret", "https://example.com/a.m3u8"),
         ("https://example.com/stream.ts", "https://example.com/stream.ts"),
-        ("http://token@127.0.0.1:8443/a.ts?sig=1", "http://127.0.0.1:8443/a.ts"),
+        ("http://token@127.0.0.1:8443/a.ts?sig=1", "http://127.0.0.1:8443/a.ts?<redacted>"),
         ("https://[invalid", "<invalid URL>"),
     ],
 )
@@ -223,6 +300,13 @@ def test_redact_message(message):
     assert "password" not in redact_message(message)
 
 
+def test_redacting_twice_keeps_the_query_marker():
+    """The transport log redacts its URLs, then the logger redacts the whole line."""
+    line = f"GET {redact_url('https://example.com/master.m3u8?t=secret')} via requests"
+    assert line == "GET https://example.com/master.m3u8?<redacted> via requests"
+    assert redact_message(line) == line
+
+
 @pytest.mark.parametrize("name", ["Cookie", "Authorization", "X-Api-Key", "X-Custom"])
 def test_unknown_header_values_are_redacted(name):
     assert summarize_headers({name: "secret"}) == {name: "<present>"}
@@ -235,9 +319,9 @@ def test_unknown_header_values_are_redacted(name):
         ("User-Agent", "Captured/1.0", "Captured/1.0"),
         ("accept-language", "pl-PL", "pl-PL"),
         ("Retry-After", "30", "30"),
-        ("Referer", "https://u:p@player.example.com/e/1?t=secret", "https://player.example.com/e/1"),
+        ("Referer", "https://u:p@player.example.com/e/1?t=secret", "https://player.example.com/e/1?<redacted>"),
         ("Origin", "https://player.example.com", "https://player.example.com"),
-        ("Location", "https://cdn.example.com/seg.ts?sig=secret#x", "https://cdn.example.com/seg.ts"),
+        ("Location", "https://cdn.example.com/seg.ts?sig=secret#x", "https://cdn.example.com/seg.ts?<redacted>"),
     ],
 )
 def test_known_header_values_are_summarized(name, value, expected):

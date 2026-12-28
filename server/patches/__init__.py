@@ -14,6 +14,7 @@ from server.patches.http import (
     patch_failed_responses,
     patch_http_headers,
     patch_interrupted_reads,
+    patch_redirected_fetch_site,
     patch_request_gate,
     patch_shared_request_headers,
 )
@@ -36,8 +37,10 @@ def apply_ytdlp_patches() -> None:
 
     2. HTTP media headers:
        Treat an empty Accept-Language override as omission after all yt-dlp defaults
-       are merged, and report redacted manifest requests and HTTP failures, with the names
-       and remaining lifetimes (never the values) of the cookies each request sends.
+       are merged, send the Sec-Fetch-Site a browser would, also after a redirect (see
+       patch_redirected_fetch_site), and report redacted manifest requests and HTTP failures,
+       with the names and remaining lifetimes (never the values) of the cookies each request
+       sends.
 
     3. Request gate:
        Every request a YoutubeDL sends (extraction, manifests, fragments, files) first
@@ -101,6 +104,7 @@ def apply_ytdlp_patches() -> None:
     """
     patch_determine_ext()
     patch_http_headers()
+    patch_redirected_fetch_site()
     patch_request_gate()
     patch_fragment_resume_point()
     patch_fragment_output()
