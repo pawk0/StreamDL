@@ -219,6 +219,22 @@ def url_origin(url: str | None) -> str | None:
     return f"{scheme}://{host}"
 
 
+def fetch_site(url: str, initiator: str | None) -> str | None:
+    """The Sec-Fetch-Site value a browser sends when a page at `initiator` requests `url`.
+
+    None when either is not an http(s) address. "Same site" needs the same scheme too. It goes by
+    registrable_domain, so two users of shared hosting (a.github.io, b.github.io) count as one site.
+    """
+    target, source = url_origin(url), url_origin(initiator)
+    if not target or not source:
+        return None
+    if target == source:
+        return "same-origin"
+    a, b = urllib.parse.urlsplit(target), urllib.parse.urlsplit(source)
+    same_site = a.scheme == b.scheme and registrable_domain(a.hostname) == registrable_domain(b.hostname)
+    return "same-site" if same_site else "cross-site"
+
+
 def is_domain_or_subdomain(hostname: str | None, domain: str) -> bool:
     """
     Checks if a hostname exactly matches a domain or is a valid subdomain of it.

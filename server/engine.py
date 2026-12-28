@@ -50,6 +50,7 @@ from server.log_privacy import remember_title
 from server.patches import apply_ytdlp_patches
 from server.patches.completeness import EXPECTED_SIZE_PARAM
 from server.patches.decode import DECODE_CHECK_PARAM, DecodeCheck, DecodeCheckPP
+from server.patches.http import find_refused_redirect
 from server.patches.playable import LENGTH_WARNING_PARAM
 from server.patches.progress import FFMPEG_PROGRESS_PARAM
 from server.patches.stream_guard import FINISHED_STREAMS_PARAM
@@ -88,6 +89,7 @@ DEFAULT_HTTP_HEADERS: dict[str, str] = {
     "Accept-Language": "",
     "Sec-Fetch-Mode": "cors",
     "Sec-Fetch-Dest": "empty",
+    # Corrected for each request by patch_http_headers when the Origin or Referer shows otherwise.
     "Sec-Fetch-Site": "cross-site",
 }
 
@@ -1248,6 +1250,12 @@ def _report_error(
         elif is_disk_full_error(err):
             error_message = (
                 f"Disk full: no space left in {download_dir}. Free up space, then retry to resume. ({err})"
+            )
+        elif (refused := find_refused_redirect(err)) is not None:
+            error_message = (
+                f"The site redirected the request to a different address, which answered HTTP {refused.status}, "
+                "instead of serving the video. The link may have expired: reload the page, play the video and "
+                f"queue it again. If a new link fails too, the site refuses requests from StreamDL. ({err})"
             )
         else:
             error_message = str(err)

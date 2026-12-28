@@ -6,7 +6,7 @@ from yt_dlp import YoutubeDL
 from server.config import match_provider, save_settings
 from server.engine import build_ydl_options
 from server.task import DownloadTask
-from server.utils import url_origin
+from server.utils import fetch_site, url_origin
 
 # A provider the user adds in Settings; only providers with their own code ship as defaults.
 LULUSTREAM_PROVIDER = {
@@ -150,6 +150,22 @@ def test_build_ydl_options_origin_derivation_from_referer():
         "about-blank", "not-a-url", "empty", "none"])
 def test_url_origin(url, expected):
     assert url_origin(url) == expected
+
+
+@pytest.mark.parametrize(("url", "initiator", "expected"), [
+    ("https://cdn.example.com/a.m3u8", "https://cdn.example.com/watch", "same-origin"),
+    ("https://cdn.example.com:443/a.m3u8", "https://CDN.example.com", "same-origin"),
+    ("https://cdn.example.com/a.m3u8", "https://www.example.com/", "same-site"),
+    ("https://cdn.example.com:8443/a.m3u8", "https://cdn.example.com", "same-site"),
+    ("https://cdn.example.co.uk/a.m3u8", "https://www.other.co.uk", "cross-site"),
+    ("https://cdn.example.com/a.m3u8", "http://www.example.com", "cross-site"),
+    ("https://cdn.example.net/a.m3u8", "https://www.example.com", "cross-site"),
+    ("https://cdn.example.com/a.m3u8", "null", None),
+    ("https://cdn.example.com/a.m3u8", None, None),
+], ids=["same-origin", "default-port", "subdomains", "other-port", "country-domains", "other-scheme",
+        "other-domain", "opaque-origin", "no-page"])
+def test_fetch_site(url, initiator, expected):
+    assert fetch_site(url, initiator) == expected
 
 
 def test_build_ydl_options_derived_origin_omits_credentials():

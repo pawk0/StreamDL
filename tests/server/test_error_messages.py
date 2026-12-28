@@ -1,4 +1,6 @@
-from typing import Any, cast
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, cast, override
 
 import pytest
 import yt_dlp
@@ -73,3 +75,48 @@ def test_failed_task_error_message_has_no_terminal_codes(monkeypatch, tmp_path):
 
     assert task.status == "failed"
     assert task.error_message == PLAIN_ERROR
+
+
+@pytest.mark.parametrize(("path", "explained"), [
+    ("/hls/signed/master.m3u8", True),
+    ("/moved/master.m3u8", False),
+    ("/limited/master.m3u8", False),
+    ("/gone/master.m3u8", False),
+], ids=["redirected-to-placeholder", "only-a-slash-added", "rate-limited", "plain-404"])
+def test_refused_link_is_explained(tmp_path, path, explained):
+    """A link redirected to another path that fails is told apart from a plain HTTP error."""
+    redirects = {
+        "/hls/signed/master.m3u8": "/na.mp4/master.m3u8",
+        "/moved/master.m3u8": "/moved/master.m3u8/",
+        "/limited/master.m3u8": "/busy",
+    }
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path in redirects:
+                self.send_response(302)
+                self.send_header("Location", redirects[self.path])
+                self.end_headers()
+                return
+            self.send_response(429 if self.path == "/busy" else 404)
+            self.send_header("Retry-After", "0")
+            self.end_headers()
+
+        @override
+        def log_message(self, format, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        worker.start()
+        try:
+            task = DownloadTask("refused", f"http://127.0.0.1:{server.server_port}{path}", title="Refused")
+            execute_download(task, str(tmp_path))
+        finally:
+            server.shutdown()
+            worker.join(timeout=2)
+
+    assert task.status == "failed"
+    message = task.error_message or ""
+    assert ("redirected the request to a different address" in message) is explained
+    assert ("429" if "limited" in path else "404") in message

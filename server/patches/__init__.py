@@ -36,8 +36,9 @@ def apply_ytdlp_patches() -> None:
 
     2. HTTP media headers:
        Treat an empty Accept-Language override as omission after all yt-dlp defaults
-       are merged, and report redacted manifest requests and HTTP failures, with the names
-       and remaining lifetimes (never the values) of the cookies each request sends.
+       are merged, send the Sec-Fetch-Site a browser would, and report redacted manifest
+       requests and HTTP failures, with the names and remaining lifetimes (never the values)
+       of the cookies each request sends.
 
     3. Request gate:
        Every request a YoutubeDL sends (extraction, manifests, fragments, files) first
