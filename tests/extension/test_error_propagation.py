@@ -1181,3 +1181,31 @@ def test_qualities_of_other_pages_and_files_are_never_replaced(fresh_worker):
     result = fresh_worker().evaluate(RELOADED_PLAYER_JS, [old, [*other_page, *other_file], False])
     assert len(result["streams"]) == 9
     assert result["asked"] == []
+
+
+@pytest.mark.parametrize("request_first", [True, False], ids=["requested-first", "requested-later"])
+def test_labelled_player_sources_are_listed_as_qualities(fresh_worker, request_first):
+    page = fresh_worker()
+    messages = [{**m, "action": "REGISTER_PLAYER_SOURCE", "contentType": "video/mp4"}
+                for m in quality_messages("same-directory")]
+    playing = messages[2]["url"]
+    if request_first:
+        page.evaluate(REQUEST_JS, playing)
+    send(page, *messages)
+    streams = page.evaluate(REQUEST_JS, playing)
+    assert {s["url"]: s["label"] for s in streams} == {m["url"]: m["label"] for m in messages}
+    assert {s["qualityGroup"] for s in streams} == {messages[0]["url"]}
+
+
+def test_labelled_player_source_still_needs_a_stream(fresh_worker):
+    message = {"action": "REGISTER_PLAYER_SOURCE", "url": "https://cdn.example.net/get?id=1", "label": "720p",
+               "group": "https://cdn.example.net/get?id=1", "referer": PAGE, "contentType": ""}
+    assert send(fresh_worker(), message) == []
+
+
+def test_reloaded_player_replaces_its_listed_qualities(fresh_worker):
+    old, new = ([{**m, "action": "REGISTER_PLAYER_SOURCE", "url": m["url"].replace("t=1", token), "contentType": "",
+                  "group": token_group} for m in quality_messages("same-directory")]
+                for token, token_group in (("t=1", "https://cdn.example.net/1"), ("t=2", "https://cdn.example.net/2")))
+    result = fresh_worker().evaluate(RELOADED_PLAYER_JS, [old, new, None])
+    assert [s["url"] for s in result["streams"]] == [m["url"] for m in new]

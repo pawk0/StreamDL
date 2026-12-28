@@ -13,6 +13,7 @@ import socket
 import tempfile
 import time
 from collections.abc import Callable, Iterator
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +49,29 @@ EXPECTED = [
     ["Download Link", "MP4 720p, 73.54 Mb", LINK_720],
     ["Download Link", "MP4 480p, 46.02 Mb", LINK_480],
 ]
+
+EMBED_URL = "https://player.example.net/embed/abc"
+EMBEDDING_PAGE_URL = "https://site.example.com/watch/"
+QUALITIES = ("1080p", "720p", "360p")
+
+# Loads a second time shortly after the first, like a player that sets a cookie on a first visit.
+RELOAD_ONCE_JS = """<script>if (!sessionStorage.seen) {
+  sessionStorage.seen = 1; setTimeout(() => location.reload(), 300);
+}</script>"""
+
+# Shaped like JW Player: jwplayer(id).setup(config).
+JWPLAYER_JS = "<script>window.jwplayer = () => ({ setup() {} });</script>"
+
+
+def source_elements(folder: str) -> str:
+    sources = (f'<source src="https://cdn.example.net/{folder}/{q}.mp4" title="{q}">' for q in QUALITIES)
+    return f"<video>{''.join(sources)}</video>"
+
+
+def player_setup(folder: str) -> str:
+    sources = [{"file": f"https://cdn.example.net/{folder}/{q}.mp4", "label": q} for q in QUALITIES]
+    return f"<script>jwplayer('v').setup({json.dumps({'sources': sources})});</script>"
+
 
 ReadStreams = Callable[[], list[list[str]]]
 
@@ -194,3 +218,35 @@ def test_page_media_and_download_buttons_reach_background(extension_browser):
     assert sorted(streams) == sorted(EXPECTED)
     assert errors == []
     page.close()
+
+
+@pytest.mark.parametrize("video", [source_elements, player_setup], ids=["source-elements", "player-setup"])
+@pytest.mark.parametrize(("reloads", "folders"), [(True, ["visit2"]), (False, ["visit1", "visit1-other"])],
+                         ids=["player-loads-twice", "two-videos"])
+def test_embedded_player_lists_each_quality_once(extension_browser, video, reloads, folders):
+    context, read_streams = extension_browser
+    visits = count(1)
+
+    # Each load of the player gets newly signed links, here a new folder.
+    def serve_player(route: Route) -> None:
+        folder = f"visit{next(visits)}"
+        body = video(folder) + (RELOAD_ONCE_JS if reloads else video(f"{folder}-other"))
+        route.fulfill(status=200, content_type="text/html", body=f"<!DOCTYPE html>{JWPLAYER_JS}{body}")
+
+    page = context.new_page()
+    try:
+        page.route(EMBED_URL, serve_player)
+        page.route(EMBEDDING_PAGE_URL, lambda route: route.fulfill(
+            status=200, content_type="text/html",
+            body=f'<!DOCTYPE html><title>Clip</title><iframe src="{EMBED_URL}" width="640" height="360"></iframe>'))
+        page.goto(EMBEDDING_PAGE_URL)
+
+        expected = sorted(["MP4 Video", q, f"https://cdn.example.net/{folder}/{q}.mp4"] for folder in folders for q in QUALITIES)
+        deadline = time.monotonic() + 10
+        while sorted(read_streams()) != expected and time.monotonic() < deadline:
+            page.wait_for_timeout(100)  # Unlike time.sleep, lets the routes answer.
+        # Two reads apart, so a list that only passes through the expected state does not count.
+        page.wait_for_timeout(500)
+        assert sorted(read_streams()) == expected
+    finally:
+        page.close()  # Its streams would otherwise stay listed in the next test.

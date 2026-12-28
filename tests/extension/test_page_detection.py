@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 EXTENSION_DIR = Path(__file__).resolve().parent.parent.parent / "extension"
 UTILS_JS = (EXTENSION_DIR / "utils.js").read_text(encoding="utf-8")
 CONTENT_JS = (EXTENSION_DIR / "content.js").read_text(encoding="utf-8")
@@ -213,6 +215,60 @@ def test_sources_without_a_choice_of_quality_stay_plain_media(browser):
     assert quality_messages(page) == []
     urls = page.evaluate("() => window.__messages.filter(m => m.action === 'REGISTER_DOM_MEDIA').map(m => m.url)")
     assert sorted(urls) == [f"https://cdn.example.net/{name}" for name in ("a/clip.mp4", "b/clip.mp4", "b/clip.webm")]
+    page.close()
+
+
+def player_qualities(page):
+    return page.evaluate("""() => window.__messages.filter(m => m.action === 'REGISTER_PLAYER_SOURCE')
+        .map(m => [m.url, m.label, m.group])""")
+
+
+@pytest.mark.parametrize("setup", [
+    'jwplayer("v").setup({ playlist: [{ title: "Clip", sources: SOURCES("file") }] })',
+    'jwplayer("v").load([{ sources: SOURCES("file") }])',
+    'videojs("v", { sources: SOURCES("src") })',
+    'videojs("v").src(SOURCES("src"))',
+    'flowplayer("#v", { clip: { sources: SOURCES("src") } })',
+    'new Clappr.Player({ sources: SOURCES("source") })',
+], ids=["jw-setup", "jw-load", "videojs", "videojs-src", "flowplayer", "clappr"])
+def test_labelled_player_sources_are_reported_as_qualities(browser, setup):
+    html = f"""<!DOCTYPE html><title>Clip</title><script>{FAKE_JWPLAYER_JS}
+      window.videojs = () => ({{ src() {{}} }});
+      window.flowplayer = () => ({{ load() {{}} }});
+      window.Clappr = {{ Player: class {{ load() {{}} }} }};
+      const SOURCES = (key) => [
+        {{ [key]: "/v/master.m3u8", type: "hls" }},
+        {{ [key]: "/v/clip_1080.mp4", label: "1080p HD", type: "video/mp4" }},
+        {{ [key]: "/v/clip_720.mp4", label: "720", type: "video/mp4" }},
+        {{ [key]: "/v/clip_480.mp4", res: 480, type: "video/mp4" }},
+      ];
+      {setup};
+    </script>"""
+    page = open_page(browser, {PAGE_URL: html}, EXTENSION_SCRIPTS)
+    base = "https://site.example.com/v/"
+    group = f"{base}clip_1080.mp4"
+    assert player_qualities(page) == [
+        [f"{base}master.m3u8", "", ""],
+        [group, "1080p HD", group],
+        [f"{base}clip_720.mp4", "720p", group],
+        [f"{base}clip_480.mp4", "480p", group],
+    ]
+    asked = page.evaluate("""urls => urls.map(url => window.__ask({action: "IS_QUALITY_ON_PAGE", url}))""",
+                          [group, f"{base}other.mp4"])
+    assert asked == [True, False]
+    page.close()
+
+
+def test_player_playlists_and_single_sources_are_no_qualities(browser):
+    # The videos of a playlist each have a title, and a lone label offers no choice.
+    html = f"""<!DOCTYPE html><title>Clip</title><script>{FAKE_JWPLAYER_JS}
+      jwplayer("v").setup({{ playlist: [
+        {{ title: "Part 1", file: "/v/part1.mp4" }}, {{ title: "Part 2", file: "/v/part2.mp4" }},
+        {{ title: "Part 3", sources: [{{ file: "/v/part3.mp4", label: "720p" }}, {{ file: "/v/part3.webm" }}] }},
+      ] }});
+    </script>"""
+    page = open_page(browser, {PAGE_URL: html}, EXTENSION_SCRIPTS)
+    assert [quality[1:] for quality in player_qualities(page)] == [["", ""]] * 4
     page.close()
 
 
