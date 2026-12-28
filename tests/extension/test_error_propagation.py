@@ -309,6 +309,23 @@ def test_navigation_while_worker_wakes_leaves_no_badge(fresh_worker):
     assert result == {"streams": [], "badges": ["1", ""]}
 
 
+def test_request_reported_after_tab_closed_is_ignored(fresh_worker):
+    page = fresh_worker()
+    result = page.evaluate("""async () => {
+        const badges = [];
+        chrome.action.setBadgeText = ({text}) => badges.push(text);
+        const request = (tabId) => window.__requestListeners[0](
+            {tabId, url: "https://cdn.example.com/v/clip.webm", type: "media"});
+        window.__tabRemovedListeners[0](9, {});
+        request(9);
+        request(10);
+        const closed = await window.__getStreams(9);
+        const open = await window.__getStreams(10);
+        return {closed, open: open.length, stored: Object.keys(window.__sessionStorage), badges};
+    }""")
+    assert result == {"closed": [], "open": 1, "stored": ["tabStreams:10"], "badges": ["1"]}
+
+
 @pytest.mark.parametrize(
     "event_js",
     [
