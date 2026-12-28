@@ -1089,3 +1089,51 @@ def test_master_playlist_is_listed_beside_quality_playlists(fresh_worker):
     page.evaluate(REQUEST_JS, "https://cdn.example.net/v/abc/chunklist_1.m3u8")
     streams = page.evaluate(REQUEST_JS, "https://cdn.example.net/v/abc/master.m3u8")
     assert [s["url"] for s in streams] == ["https://cdn.example.net/v/abc/master.m3u8", *(m["url"] for m in messages)]
+
+
+COOKIE_REQUEST_JS = """async ([url, cookie]) => {
+    window.__requestListeners[0]({tabId: 7, url, type: "media"});
+    window.__sendHeadersListeners[0]({tabId: 7, url, requestHeaders: [{name: "Cookie", value: cookie}]});
+    return await window.__getStreams(7);
+}"""
+
+
+def cookies_by_label(streams):
+    return {s["label"]: s["headers"].get("Cookie") for s in streams}
+
+
+@pytest.mark.parametrize("request_first", [True, False], ids=["requested-first", "requested-later"])
+def test_qualities_in_other_directories_share_captured_cookies(fresh_worker, request_first):
+    page = fresh_worker()
+    messages = quality_messages("own-directory")
+    request = [messages[1]["url"], "session=1"]
+    if request_first:
+        page.evaluate(COOKIE_REQUEST_JS, request)
+        streams = send(page, *messages)
+    else:
+        send(page, *messages)
+        streams = page.evaluate(COOKIE_REQUEST_JS, request)
+    assert cookies_by_label(streams) == dict.fromkeys(("1080p", "720p", "480p"), "session=1")
+    stored = page.evaluate("() => window.__sessionStorage")["tabStreams:7"]
+    assert cookies_by_label(stored) == cookies_by_label(streams)
+
+
+def test_captured_cookies_stay_on_their_origin_and_video(fresh_worker):
+    page = fresh_worker()
+    messages = quality_messages("own-directory")
+    messages[2]["url"] = "https://other-cdn.example.org/v/480p/clip.mp4"
+    other_video = "https://cdn.example.net/other/240p/clip.mp4"
+    send(page, *messages, {**messages[0], "url": other_video, "label": "240p", "group": other_video})
+    streams = page.evaluate(COOKIE_REQUEST_JS, [messages[0]["url"], "session=1"])
+    assert cookies_by_label(streams) == {"1080p": "session=1", "720p": "session=1", "480p": None, "240p": None}
+
+
+def test_quality_keeps_the_cookies_of_its_own_request(fresh_worker):
+    page = fresh_worker()
+    messages = quality_messages("own-directory")
+    send(page, *messages)
+    page.evaluate(COOKIE_REQUEST_JS, [messages[0]["url"], "signed=1080"])
+    page.evaluate(COOKIE_REQUEST_JS, [messages[1]["url"], "signed=720"])
+    streams = page.evaluate(COOKIE_REQUEST_JS, [messages[0]["url"], "signed=1080b"])
+    cookies = cookies_by_label(streams)
+    assert (cookies["1080p"], cookies["720p"]) == ("signed=1080b", "signed=720")

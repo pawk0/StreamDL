@@ -53,6 +53,23 @@ function mergeHeaders(stream, headers) {
   return changed;
 }
 
+// Gives a video's quality choices the headers captured for another of them, since usually
+// only one was requested. Only on the same origin, so no host's cookies reach another, and
+// only headers a choice lacks, so those of its own request stay. Returns whether any changed.
+function shareQualityHeaders(tabStreams) {
+  let changed = false;
+  for (const stream of tabStreams) {
+    if (!stream.qualityGroup) continue;
+    const origin = new URL(stream.url).origin;
+    for (const other of tabStreams) {
+      if (other === stream || other.qualityGroup !== stream.qualityGroup) continue;
+      if (new URL(other.url).origin !== origin) continue;
+      if (mergeHeaders(stream, { ...other.headers, ...stream.headers })) changed = true;
+    }
+  }
+  return changed;
+}
+
 // The http(s) page that made a webRequest: Chrome reports initiator, Firefox originUrl/documentUrl.
 // Opaque sources (an initiator of "null", file:, data:, about:) give "": browsers send no such Referer.
 function requestSource(details) {
@@ -110,6 +127,7 @@ function registerStream(tabId, url, {
     }
     if (quality && !existing.qualityGroup) {
       Object.assign(existing, quality);
+      shareQualityHeaders(tabStreams);
       changed = true;
     }
     if (changed) persistTab(tabId);
@@ -132,6 +150,7 @@ function registerStream(tabId, url, {
     // What the browser sent for another file in this directory fits this one too.
     stored = { ...buildStream(url, streamInfo, { referer, title, headers: siblings[0]?.headers }), ...quality };
     tabStreams.push(stored);
+    shareQualityHeaders(tabStreams);
   } else if (existingIndex !== -1) {
     const existing = tabStreams[existingIndex];
     const sameResource = samePath.length > 0;
@@ -339,7 +358,10 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
           }
         }
       }
-      if (changed) persistTab(details.tabId);
+      if (changed) {
+        shareQualityHeaders(tabStreams);
+        persistTab(details.tabId);
+      }
     });
   },
   {
