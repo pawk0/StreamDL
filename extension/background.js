@@ -53,6 +53,53 @@ function mergeHeaders(stream, headers) {
   return changed;
 }
 
+// Gives a video's quality choices the headers captured for another of them, since usually
+// only one was requested. Only on the same origin, so no host's cookies reach another, and
+// only headers a choice lacks, so those of its own request stay. Returns whether any changed.
+function shareQualityHeaders(tabStreams) {
+  let changed = false;
+  for (const stream of tabStreams) {
+    if (!stream.qualityGroup) continue;
+    const origin = new URL(stream.url).origin;
+    for (const other of tabStreams) {
+      if (other === stream || other.qualityGroup !== stream.qualityGroup) continue;
+      if (new URL(other.url).origin !== origin) continue;
+      if (mergeHeaders(stream, { ...other.headers, ...stream.headers })) changed = true;
+    }
+  }
+  return changed;
+}
+
+// Whether the frame that reported a quality still has it. A frame that was reloaded or
+// removed does not answer for it.
+async function isQualityOnPage(tabId, { url, frameId }) {
+  try {
+    return await chrome.tabs.sendMessage(tabId, { action: "IS_QUALITY_ON_PAGE", url }, { frameId });
+  } catch (e) {
+    return false;
+  }
+}
+
+// A player that loads twice, as some do on a first visit, gets newly signed addresses for the
+// same video. Drops the listed quality that the one at `url` replaces: same page address,
+// label and file name, and no longer on that page. The last check keeps the qualities of
+// two videos shown side by side.
+async function dropReplacedQuality(tabId, url) {
+  const listed = streamsByTab.get(tabId) || [];
+  const added = listed.find((s) => s.url === url && s.qualityGroup);
+  if (!added) return;
+  const similar = listed.filter((s) => s !== added && s.qualityGroup && s.qualityGroup !== added.qualityGroup
+    && ["page", "label", "filename"].every((key) => s[key] === added[key]));
+  for (const old of similar) {
+    if (await isQualityOnPage(tabId, old)) continue;
+    // The list may have changed while waiting.
+    const current = streamsByTab.get(tabId) || [];
+    if (current.some((s) => s.url === url) && current.includes(old)) {
+      storeTabStreams(tabId, current.filter((s) => s !== old));
+    }
+  }
+}
+
 // The http(s) page that made a webRequest: Chrome reports initiator, Firefox originUrl/documentUrl.
 // Opaque sources (an initiator of "null", file:, data:, about:) give "": browsers send no such Referer.
 function requestSource(details) {
@@ -69,6 +116,10 @@ function buildStream(url, streamInfo, { referer, title, headers }, existing = {}
     referer: referer || existing.referer || "",
     headers: { ...(existing.headers || {}), ...(headers || {}) },
     title: title || existing.title || "",
+    // Kept when a signed URL is refreshed, so a quality choice stays one.
+    ...(existing.qualityGroup ? {
+      label: existing.label, qualityGroup: existing.qualityGroup, page: existing.page, frameId: existing.frameId,
+    } : {}),
     timestamp: Date.now(),
   };
 }
@@ -81,7 +132,12 @@ function isCapturedStream(stream) {
 
 // refreshUrl: whether this sighting may replace a stored signed URL for the same
 // resource. Only request starts may; delayed responses and DOM discoveries must not.
-function registerStream(tabId, url, { typeHint = "", contentType = "", referer = "", title = "", headers = {}, refreshUrl = true } = {}) {
+// quality: { label, qualityGroup, page, frameId } of one of a video's quality choices (see
+// content.js) and the page and frame that has it. Each is its own entry, even beside others
+// in the same directory or at the same path.
+function registerStream(tabId, url, {
+  typeHint = "", contentType = "", referer = "", title = "", headers = {}, refreshUrl = true, quality = null,
+} = {}) {
   if (tabId < 0 || !url || !url.startsWith("http")) return;
 
   const streamInfo = analyzeStreamUrl(url, typeHint, contentType);
@@ -102,17 +158,35 @@ function registerStream(tabId, url, { typeHint = "", contentType = "", referer =
       existing.referer = referer;
       changed = true;
     }
+    if (quality && Object.keys(quality).some((key) => existing[key] !== quality[key])) {
+      Object.assign(existing, quality);
+      shareQualityHeaders(tabStreams);
+      changed = true;
+    }
     if (changed) persistTab(tabId);
     return;
   }
 
   // Check if we already have a stream from this exact video directory
-  const existingIndex = tabStreams.findIndex((s) => isCapturedStream(s) && getStreamKey(s.url) === baseKey);
+  const siblings = tabStreams.filter((s) => isCapturedStream(s) && getStreamKey(s.url) === baseKey);
+  const pathOf = (u) => u.split(/[?#]/, 1)[0];
+  const samePath = siblings.filter((s) => pathOf(s.url) === pathOf(url));
+  // Quality choices can differ by query alone ("/get?q=720p"); then this may be any of them.
+  if (!quality && samePath.length > 1) return;
+  const known = samePath[0] || siblings.find((s) => !s.qualityGroup) || siblings[0];
+  // A master playlist found later replaces a variant, but is listed beside quality choices.
+  const isNew = !known || (known.qualityGroup && streamInfo.isMaster && !known.isMaster);
+  const existingIndex = quality || isNew ? -1 : tabStreams.indexOf(known);
 
   let stored;
-  if (existingIndex !== -1) {
+  if (quality) {
+    // What the browser sent for another file in this directory fits this one too.
+    stored = { ...buildStream(url, streamInfo, { referer, title, headers: siblings[0]?.headers }), ...quality };
+    tabStreams.push(stored);
+    shareQualityHeaders(tabStreams);
+  } else if (existingIndex !== -1) {
     const existing = tabStreams[existingIndex];
-    const sameResource = url.split(/[?#]/, 1)[0] === existing.url.split(/[?#]/, 1)[0];
+    const sameResource = samePath.length > 0;
     // Only request starts can refresh a signed URL; delayed responses or DOM
     // discoveries must not restore an older token for the same resource.
     if ((sameResource && refreshUrl) || (streamInfo.isMaster && !existing.isMaster)) {
@@ -317,7 +391,10 @@ chrome.webRequest.onBeforeSendHeaders.addListener(
           }
         }
       }
-      if (changed) persistTab(details.tabId);
+      if (changed) {
+        shareQualityHeaders(tabStreams);
+        persistTab(details.tabId);
+      }
     });
   },
   {
@@ -433,7 +510,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }));
     return true;
   } else if (
-    ["REGISTER_DOM_MEDIA", "REGISTER_PLAYER_SOURCE", "REGISTER_EMBED", "REGISTER_DOWNLOAD_LINK"].includes(message.action)
+    ["REGISTER_DOM_MEDIA", "REGISTER_QUALITY", "REGISTER_PLAYER_SOURCE", "REGISTER_EMBED", "REGISTER_DOWNLOAD_LINK"]
+      .includes(message.action)
   ) {
     const tabId = sender.tab ? sender.tab.id : null;
     if (!tabId || typeof message.url !== "string") return false;
@@ -459,7 +537,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           refreshUrl: false,
         });
       } else {
-        registerStream(tabId, message.url, { ...sighting, typeHint: "media", refreshUrl: false });
+        const label = message.action === "REGISTER_QUALITY" ? cleanLinkLabel(message.label) : "";
+        const quality = label && isHttpUrl(message.group)
+          ? { label, qualityGroup: message.group, page: sighting.referer, frameId: sender.frameId } : null;
+        registerStream(tabId, message.url, { ...sighting, typeHint: "media", refreshUrl: false, quality });
+        if (quality) dropReplacedQuality(tabId, message.url);
       }
     });
   }

@@ -12,7 +12,10 @@ EMBED_URL = "https://voe.sx/e/abc123"
 
 MOCK_RUNTIME_JS = """
 window.__messages = [];
-window.chrome = { runtime: { sendMessage: (m) => { window.__messages.push(m); return Promise.resolve(); } } };
+window.chrome = { runtime: {
+  sendMessage: (m) => { window.__messages.push(m); return Promise.resolve(); },
+  onMessage: { addListener: (cb) => { window.__ask = (m) => { let r; cb(m, {}, (v) => { r = v; }); return r; }; } },
+} };
 """
 
 # A player library shaped like JW Player: jwplayer(id) returns one API object per id.
@@ -154,6 +157,62 @@ def test_videojs_and_clappr_sources_are_reported(browser):
         ["https://cdn.example.net/c/playlist.m3u8", ""],
         ["https://cdn.example.net/d/master.m3u8", ""],
     ]
+    page.close()
+
+
+def quality_messages(page):
+    return page.evaluate("""() => window.__messages.filter(m => m.action === 'REGISTER_QUALITY')
+        .map(m => [m.url, m.label, m.group, m.referer])""")
+
+
+def test_labelled_sources_of_a_video_are_reported_as_qualities(browser):
+    # Fluid Player builds its quality menu from the title of each <source>.
+    html = """<!DOCTYPE html><title>Clip</title><video id="v">
+      <source src="https://cdn.example.net/v/clip_1080p.mp4?t=1" title="1080p" type="video/mp4">
+      <source src="https://cdn.example.net/v/clip_720p.mp4?t=1" title="720p" type="video/mp4">
+      <source src="https://cdn.example.net/v/clip_480p.mp4?t=1" size="480" type="video/mp4">
+    </video>"""
+    page = open_page(browser, {PAGE_URL: html}, EXTENSION_SCRIPTS)
+    group = "https://cdn.example.net/v/clip_1080p.mp4?t=1"
+    assert quality_messages(page) == [
+        [f"https://cdn.example.net/v/clip_{label}.mp4?t=1", label, group, PAGE_URL]
+        for label in ("1080p", "720p", "480p")
+    ]
+    page.close()
+
+
+def test_page_tells_whether_a_quality_is_still_on_it(browser):
+    def video(name):
+        return "".join(f'<source src="https://cdn.example.net/{name}/{q}.mp4" title="{q}p">' for q in (720, 360))
+
+    html = f'<!DOCTYPE html><title>Clip</title><video id="a">{video("a")}</video><video id="b">{video("b")}</video>'
+    page = open_page(browser, {PAGE_URL: html}, EXTENSION_SCRIPTS)
+
+    def on_page(*names):
+        return [page.evaluate("url => window.__ask({action: 'IS_QUALITY_ON_PAGE', url})",
+                              f"https://cdn.example.net/{name}/720.mp4") for name in names]
+
+    assert on_page("a", "b", "unknown") == [True, True, False]
+    # New sources in one player, the other player removed.
+    page.evaluate("html => { document.getElementById('a').innerHTML = html; }", video("a2"))
+    page.evaluate("() => document.getElementById('b').remove()")
+    page.wait_for_function("() => window.__messages.some(m => m.url.includes('/a2/'))")
+    assert on_page("a", "a2", "b") == [False, True, False]
+    # A player that takes its <source> elements away once it has read them still has the video.
+    page.evaluate("() => document.getElementById('a').replaceChildren()")
+    assert on_page("a2") == [True]
+    page.close()
+
+
+def test_sources_without_a_choice_of_quality_stay_plain_media(browser):
+    # One labelled source is no choice, and unlabelled ones are the same video in other formats.
+    html = """<!DOCTYPE html><title>Clip</title>
+      <video><source src="https://cdn.example.net/a/clip.mp4" title="720p"></video>
+      <video><source src="https://cdn.example.net/b/clip.webm"><source src="https://cdn.example.net/b/clip.mp4"></video>"""
+    page = open_page(browser, {PAGE_URL: html}, EXTENSION_SCRIPTS)
+    assert quality_messages(page) == []
+    urls = page.evaluate("() => window.__messages.filter(m => m.action === 'REGISTER_DOM_MEDIA').map(m => m.url)")
+    assert sorted(urls) == [f"https://cdn.example.net/{name}" for name in ("a/clip.mp4", "b/clip.mp4", "b/clip.webm")]
     page.close()
 
 

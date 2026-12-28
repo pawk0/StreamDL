@@ -269,11 +269,15 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     function applyStream(stream) {
       currentStreamUrl = stream.url;
-      setStreamType(stream.isMaster ? "Master Playlist" : stream.type, Boolean(stream.isMaster));
+      // One quality of several is not the master, whatever its file type.
+      const isMaster = Boolean(stream.isMaster) && !stream.qualityGroup;
+      setStreamType(isMaster ? "Master Playlist" : stream.type, isMaster);
       // An embed's page name alone ("abc123") says little; show where the player is from.
       // A download link is named by its button ("MP4 720p, 73.54 Mb").
       if (stream.isEmbed) {
         streamFilename.textContent = `${urlHostname(stream.url)}/${extractFilename(stream.url)}`;
+      } else if (stream.qualityGroup) {
+        streamFilename.textContent = `${stream.label} · ${extractFilename(stream.url)}`;
       } else {
         streamFilename.textContent = (stream.isDownloadLink && stream.label) || extractFilename(stream.url);
       }

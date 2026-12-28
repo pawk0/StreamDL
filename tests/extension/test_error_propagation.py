@@ -1012,3 +1012,172 @@ def test_unreadable_cookies_leave_download_unchanged(fresh_worker):
     headers = queue_from_popup(page, LINK_720)
     assert "Cookie" not in headers
     assert headers["Referer"] == PAGE
+
+
+QUALITY_LAYOUTS = {
+    "same-directory": "https://cdn.example.net/v/abc/clip_{}.mp4?t=1",
+    "query-only": "https://cdn.example.net/get?id=1&q={}",
+    "own-directory": "https://cdn.example.net/v/{}/clip.mp4",
+    "playlists": "https://cdn.example.net/v/abc/{}.m3u8",
+}
+
+
+def quality_messages(layout, labels=("1080p", "720p", "480p")):
+    urls = [QUALITY_LAYOUTS[layout].format(label) for label in labels]
+    return [
+        {"action": "REGISTER_QUALITY", "url": url, "label": label, "group": urls[0], "referer": PAGE, "title": "Clip"}
+        for url, label in zip(urls, labels, strict=True)
+    ]
+
+
+REQUEST_JS = """async url => {
+    window.__requestListeners[0]({tabId: 7, url, type: "media"});
+    window.__sendHeadersListeners[0]({tabId: 7, url, requestHeaders: [{name: "User-Agent", value: "UA"}]});
+    return await window.__getStreams(7);
+}"""
+
+
+@pytest.mark.parametrize("request_first", [True, False], ids=["requested-first", "requested-later"])
+@pytest.mark.parametrize("layout", QUALITY_LAYOUTS)
+def test_every_quality_of_a_video_is_listed(fresh_worker, layout, request_first):
+    page = fresh_worker()
+    messages = quality_messages(layout)
+    playing = messages[1]["url"]
+    if request_first:
+        page.evaluate(REQUEST_JS, playing)
+    send(page, *messages)
+    streams = page.evaluate(REQUEST_JS, playing)
+    assert {s["url"]: s["label"] for s in streams} == {m["url"]: m["label"] for m in messages}
+    assert len(streams) == 3
+    assert {s["qualityGroup"] for s in streams} == {messages[0]["url"]}
+    assert next(s for s in streams if s["url"] == playing)["headers"] == {"User-Agent": "UA"}
+
+
+def test_quality_takes_headers_captured_in_its_directory(fresh_worker):
+    page = fresh_worker()
+    messages = quality_messages("same-directory")
+    page.evaluate(REQUEST_JS, messages[0]["url"])
+    assert [s["headers"] for s in send(page, *messages)] == [{"User-Agent": "UA"}] * 3
+
+
+def test_other_requests_leave_listed_qualities_alone(fresh_worker):
+    page = fresh_worker()
+    messages = quality_messages("same-directory")
+    send(page, *messages)
+    # A new token refreshes its own quality; another file in the directory is not listed.
+    page.evaluate(REQUEST_JS, "https://cdn.example.net/v/abc/clip_720p.mp4?t=2")
+    streams = page.evaluate(REQUEST_JS, "https://cdn.example.net/v/abc/init.mp4")
+    assert [(s["label"], s["url"]) for s in streams] == [
+        ("1080p", messages[0]["url"]),
+        ("720p", "https://cdn.example.net/v/abc/clip_720p.mp4?t=2"),
+        ("480p", messages[2]["url"]),
+    ]
+
+
+def test_token_refresh_of_an_unknown_quality_replaces_none(fresh_worker):
+    page = fresh_worker()
+    messages = quality_messages("query-only")
+    send(page, *messages)
+    streams = page.evaluate(REQUEST_JS, "https://cdn.example.net/get?id=1&s=9")
+    assert [s["url"] for s in streams] == [m["url"] for m in messages]
+
+
+def test_master_playlist_is_listed_beside_quality_playlists(fresh_worker):
+    page = fresh_worker()
+    messages = quality_messages("playlists")
+    send(page, *messages)
+    page.evaluate(REQUEST_JS, "https://cdn.example.net/v/abc/chunklist_1.m3u8")
+    streams = page.evaluate(REQUEST_JS, "https://cdn.example.net/v/abc/master.m3u8")
+    assert [s["url"] for s in streams] == ["https://cdn.example.net/v/abc/master.m3u8", *(m["url"] for m in messages)]
+
+
+COOKIE_REQUEST_JS = """async ([url, cookie]) => {
+    window.__requestListeners[0]({tabId: 7, url, type: "media"});
+    window.__sendHeadersListeners[0]({tabId: 7, url, requestHeaders: [{name: "Cookie", value: cookie}]});
+    return await window.__getStreams(7);
+}"""
+
+
+def cookies_by_label(streams):
+    return {s["label"]: s["headers"].get("Cookie") for s in streams}
+
+
+@pytest.mark.parametrize("request_first", [True, False], ids=["requested-first", "requested-later"])
+def test_qualities_in_other_directories_share_captured_cookies(fresh_worker, request_first):
+    page = fresh_worker()
+    messages = quality_messages("own-directory")
+    request = [messages[1]["url"], "session=1"]
+    if request_first:
+        page.evaluate(COOKIE_REQUEST_JS, request)
+        streams = send(page, *messages)
+    else:
+        send(page, *messages)
+        streams = page.evaluate(COOKIE_REQUEST_JS, request)
+    assert cookies_by_label(streams) == dict.fromkeys(("1080p", "720p", "480p"), "session=1")
+    stored = page.evaluate("() => window.__sessionStorage")["tabStreams:7"]
+    assert cookies_by_label(stored) == cookies_by_label(streams)
+
+
+def test_captured_cookies_stay_on_their_origin_and_video(fresh_worker):
+    page = fresh_worker()
+    messages = quality_messages("own-directory")
+    messages[2]["url"] = "https://other-cdn.example.org/v/480p/clip.mp4"
+    other_video = "https://cdn.example.net/other/240p/clip.mp4"
+    send(page, *messages, {**messages[0], "url": other_video, "label": "240p", "group": other_video})
+    streams = page.evaluate(COOKIE_REQUEST_JS, [messages[0]["url"], "session=1"])
+    assert cookies_by_label(streams) == {"1080p": "session=1", "720p": "session=1", "480p": None, "240p": None}
+
+
+def test_quality_keeps_the_cookies_of_its_own_request(fresh_worker):
+    page = fresh_worker()
+    messages = quality_messages("own-directory")
+    send(page, *messages)
+    page.evaluate(COOKIE_REQUEST_JS, [messages[0]["url"], "signed=1080"])
+    page.evaluate(COOKIE_REQUEST_JS, [messages[1]["url"], "signed=720"])
+    streams = page.evaluate(COOKIE_REQUEST_JS, [messages[0]["url"], "signed=1080b"])
+    cookies = cookies_by_label(streams)
+    assert (cookies["1080p"], cookies["720p"]) == ("signed=1080b", "signed=720")
+
+
+RELOADED_PLAYER_JS = """async ([first, second, onPage]) => {
+    const asked = [];
+    chrome.tabs.sendMessage = (tabId, message, options) => {
+        asked.push([tabId, message.action, options.frameId]);
+        return onPage === null ? Promise.reject(new Error("no such frame")) : Promise.resolve(onPage);
+    };
+    const report = (messages, frameId) => messages.forEach(m =>
+        window.__messageListeners[0](m, {tab: {id: 7, url: m.referer}, frameId}, () => {}));
+    report(first, 3);
+    report(second, 4);
+    await window.__getStreams(7);
+    await new Promise(r => setTimeout(r, 50));
+    return {asked, streams: await window.__getStreams(7)};
+}"""
+
+
+@pytest.mark.parametrize("template", ["https://cdn.example.net/{}/v/{{}}.mp4", "https://cdn.example.net/v/{{}}.mp4?t={}",
+                                      "https://{}.example.net/v/{{}}.mp4"], ids=["path", "query", "host"])
+@pytest.mark.parametrize("on_page", [None, False, True], ids=["frame-gone", "source-gone", "still-there"])
+def test_newly_signed_qualities_replace_those_no_longer_on_the_page(fresh_worker, template, on_page):
+    labels = ("1080p", "720p", "360p")
+
+    def report(token):
+        urls = [template.format(token).format(label) for label in labels]
+        return [{"action": "REGISTER_QUALITY", "url": url, "label": label, "group": urls[0], "referer": PAGE}
+                for url, label in zip(urls, labels, strict=True)]
+
+    old, new = report("tok1"), report("tok2")
+    result = fresh_worker().evaluate(RELOADED_PLAYER_JS, [old, new, on_page])
+    listed = [*old, *new] if on_page else new
+    assert [s["url"] for s in result["streams"]] == [m["url"] for m in listed]
+    assert result["asked"] == [[7, "IS_QUALITY_ON_PAGE", 3]] * 3
+
+
+def test_qualities_of_other_pages_and_files_are_never_replaced(fresh_worker):
+    old = quality_messages("own-directory")
+    other_page = [{**m, "url": m["url"].replace("/v/", "/w/"), "group": "https://cdn.example.net/w",
+                   "referer": f"{PAGE}-2"} for m in old]
+    other_file = [{**m, "url": m["url"].replace("clip", "next"), "group": "https://cdn.example.net/n"} for m in old]
+    result = fresh_worker().evaluate(RELOADED_PLAYER_JS, [old, [*other_page, *other_file], False])
+    assert len(result["streams"]) == 9
+    assert result["asked"] == []

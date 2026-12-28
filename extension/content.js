@@ -3,9 +3,12 @@
 // page_hooks.js.
 (function () {
   // From utils.js, listed before this file in the manifest.
-  const { isHttpUrl, isLikelyPlayerEmbed, downloadLinkUrl, cleanLinkLabel } = globalThis.StreamDLUtils;
+  const { isHttpUrl, isLikelyPlayerEmbed, downloadLinkUrl, cleanLinkLabel, qualityLabel } = globalThis.StreamDLUtils;
 
   const registeredUrls = new Set();
+  // The video each quality choice was last seen in, and each video's current choices.
+  const qualityVideos = new Map();
+  const currentQualities = new WeakMap();
   const registeredEmbeds = new Set();
   const registeredPlayerSources = new Set();
   const registeredDownloadLinks = new Set();
@@ -16,6 +19,7 @@
   // Bounds what a page can make this script send, however many events it fires.
   const MAX_PLAYER_SOURCES = 50;
   const MAX_DOWNLOAD_LINKS = 50;
+  const MAX_QUALITIES = 50;
 
   function send(message) {
     try {
@@ -39,9 +43,47 @@
     });
   }
 
+  // A video's own quality choices: several <source title="720p" src="...">, from which
+  // Fluid Player and others build their quality menu. The browser loads only one of them,
+  // so each is reported with its label. `group`, the first one's address, ties together
+  // the choices of one video.
+  function registerQualities(video) {
+    const choices = new Map();
+    video.querySelectorAll("source").forEach((source) => {
+      const label = qualityLabel(["title", "label", "res", "size"].map((name) => source.getAttribute(name)));
+      if (label && isHttpUrl(source.src) && !choices.has(source.src)) choices.set(source.src, label);
+    });
+    if (choices.size < 2) return;
+    currentQualities.set(video, choices);
+    const [group] = choices.keys();
+    choices.forEach((label, url) => {
+      const isKnown = qualityVideos.has(url);
+      if (!isKnown && qualityVideos.size >= MAX_QUALITIES) return;
+      qualityVideos.set(url, video);
+      if (isKnown) return;
+      registeredUrls.add(url);
+      send({
+        action: "REGISTER_QUALITY",
+        url,
+        label,
+        group,
+        referer: window.location.href,
+        title: document.title || ""
+      });
+    });
+  }
+
+  // Whether a quality choice reported earlier still belongs to a video on this page, or was
+  // replaced, as when a player is given freshly signed addresses for the same video.
+  function isQualityOnPage(url) {
+    const video = qualityVideos.get(url);
+    return Boolean(video && video.isConnected && currentQualities.get(video).has(url));
+  }
+
   function checkMediaElements() {
     const videos = document.querySelectorAll("video");
     videos.forEach((video) => {
+      registerQualities(video);
       if (video.src) registerMedia(video.src);
       if (video.currentSrc) registerMedia(video.currentSrc);
 
@@ -150,6 +192,11 @@
       if (e.target.src) registerMedia(e.target.src);
     }
   }
+
+  // The background asks before it drops a quality that a newer one seems to replace.
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message.action === "IS_QUALITY_ON_PAGE") sendResponse(isQualityOnPage(message.url));
+  });
 
   document.addEventListener(PLAYER_SOURCE_EVENT, onPlayerSource);
   // page_hooks.js may have seen sources before this listener existed; it repeats them.
