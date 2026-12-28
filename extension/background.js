@@ -88,7 +88,7 @@ async function dropReplacedQuality(tabId, url) {
   const listed = streamsByTab.get(tabId) || [];
   const added = listed.find((s) => s.url === url && s.qualityGroup);
   if (!added) return;
-  const similar = listed.filter((s) => s !== added && s.qualityGroup && s.qualityGroup !== added.qualityGroup
+  const similar = listed.filter((s) => s !== added && s.qualityGroup
     && ["page", "label", "filename"].every((key) => s[key] === added[key]));
   for (const old of similar) {
     if (await isQualityOnPage(tabId, old)) continue;

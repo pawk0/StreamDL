@@ -1209,3 +1209,14 @@ def test_reloaded_player_replaces_its_listed_qualities(fresh_worker):
                 for token, token_group in (("t=1", "https://cdn.example.net/1"), ("t=2", "https://cdn.example.net/2")))
     result = fresh_worker().evaluate(RELOADED_PLAYER_JS, [old, new, None])
     assert [s["url"] for s in result["streams"]] == [m["url"] for m in new]
+
+
+@pytest.mark.parametrize(("on_page", "replaced"), [(None, True), (False, True), (True, False)],
+                         ids=["frame-gone", "source-gone", "still-there"])
+def test_stale_qualities_are_replaced_when_the_first_address_is_unchanged(fresh_worker, on_page, replaced):
+    # The first quality's address names the group, so both sets have the same one here.
+    old = quality_messages("same-directory")
+    new = [old[0], *({**m, "url": m["url"].replace("t=1", "t=2")} for m in old[1:])]
+    result = fresh_worker().evaluate(RELOADED_PLAYER_JS, [old, new, on_page])
+    listed = new if replaced else [*old, *new[1:]]
+    assert [s["url"] for s in result["streams"]] == [m["url"] for m in listed]
