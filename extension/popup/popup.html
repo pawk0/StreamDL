@@ -99,15 +99,18 @@
         </button>
       </div>
 
-      <!-- Fallback: Download Page URL -->
-      <div class="fallback-card">
-        <!-- Shown while the Quality above is limited to a single file; options come from it -->
-        <select id="select-page-quality" title="Quality for the page URL" aria-label="Quality for the page URL" style="display: none;"></select>
-        <button class="btn btn-secondary btn-full" id="btn-download-page">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"></path></svg>
-          <span>Download Page URL (yt-dlp)</span>
-        </button>
-      </div>
+      <!-- Fallback: Download Page URL, collapsed until asked for -->
+      <details class="fallback-card" id="other-options">
+        <summary>Other download options</summary>
+        <div class="fallback-row">
+          <!-- Shown while the Quality above is limited to a single file; options come from it -->
+          <select id="select-page-quality" title="Quality for the page URL" aria-label="Quality for the page URL" style="display: none;"></select>
+          <button class="btn btn-secondary btn-full" id="btn-download-page">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"></path></svg>
+            <span>Download Page URL (yt-dlp)</span>
+          </button>
+        </div>
+      </details>
     </main>
 
     <!-- Feedback Message Banner -->

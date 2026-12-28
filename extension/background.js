@@ -456,41 +456,6 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === "loading" || pageChanged) clearTab(tabId);
 });
 
-// Setup Context Menu
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({
-    id: "streamdl-download",
-    title: "Download with yt-dlp",
-    contexts: ["page", "frame", "video", "link"]
-  });
-});
-
-chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId === "streamdl-download") {
-    // Inside an embedded player frame, the frame's page is what yt-dlp should get.
-    const targetUrl = info.srcUrl || info.linkUrl || info.frameUrl || info.pageUrl || (tab && tab.url);
-    if (!targetUrl) return;
-
-    let streamHeaders = {};
-    if (tab && tab.id) {
-      await streamsReady;
-      const tabStreams = streamsByTab.get(tab.id) || [];
-      const matched = tabStreams.find((s) => s.url === targetUrl);
-      if (matched && matched.headers) {
-        streamHeaders = matched.headers;
-      }
-    }
-
-    await sendDownloadRequest({
-      url: targetUrl,
-      title: tab ? tab.title : undefined,
-      referer: tab ? tab.url : undefined,
-      page_url: tab ? tab.url : undefined,
-      headers: streamHeaders
-    });
-  }
-});
-
 // Only extension pages (the popup) may read captured streams or queue downloads;
 // content scripts run inside arbitrary websites and may only report DOM media.
 function isExtensionPage(sender) {
@@ -596,12 +561,11 @@ async function withDownloadLinkCookies(payload, tabId) {
   return { ...payload, headers: { ...headers, Cookie: cookie } };
 }
 
-// Send download command to the local StreamDL server. The popup and the context menu both
-// come through here, so this is the one place request headers are filled in.
+// Send download command to the local StreamDL server. This is the one place request headers
+// are filled in.
 // quality/format left undefined are dropped by JSON.stringify, so the server applies its defaults.
 // With warn_if_downloaded, a download that already finished and is still on disk is refused
-// with an error that has `alreadyDownloaded` set. Only the popup sends it: the context menu has
-// no way to ask, so it always downloads.
+// with an error that has `alreadyDownloaded` set, so the popup can ask first.
 async function sendDownloadRequest({
   url, title, referer, page_url: pageUrl, headers: customHeaders, provider, quality, format,
   size_hint: sizeHint, size_estimate: sizeEstimate,
