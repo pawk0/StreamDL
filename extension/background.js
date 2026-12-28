@@ -210,9 +210,15 @@ function registerStream(tabId, url, {
   storeTabStreams(tabId, tabStreams);
 }
 
-// Saves a tab's list after an addition: evicts the oldest sighting, never the one just
-// added, then persists and updates the badge.
+// Tabs closed since the worker started. The browser can still report a closed tab's request
+// just after it closes, and nothing would clear a list made then. Browsers do not reuse tab
+// IDs within a session.
+const closedTabs = new Set();
+
+// Saves a tab's list after an addition, unless the tab has closed: evicts the oldest
+// sighting, never the one just added, then persists and updates the badge.
 function storeTabStreams(tabId, tabStreams) {
+  if (closedTabs.has(tabId)) return;
   while (tabStreams.length > MAX_STREAMS_PER_TAB) {
     let oldest = 0;
     tabStreams.forEach((s, i) => {
@@ -434,6 +440,7 @@ const pageKey = (url) => url.split("#", 1)[0];
 
 // Clean up streams when tab is closed or navigated
 chrome.tabs.onRemoved.addListener((tabId) => {
+  closedTabs.add(tabId);
   pageByTab.delete(tabId);
   whenReady(() => forgetTab(tabId));
 });
