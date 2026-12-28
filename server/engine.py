@@ -46,7 +46,7 @@ from server.diskspace import (
     find_space_error,
     is_disk_full_error,
 )
-from server.log_privacy import remember_title
+from server.log_privacy import remember_extracted_ids, remember_title
 from server.patches import apply_ytdlp_patches
 from server.patches.completeness import EXPECTED_SIZE_PARAM
 from server.patches.decode import DECODE_CHECK_PARAM, DecodeCheck, DecodeCheckPP
@@ -334,6 +334,7 @@ NameClaimer = Callable[[DownloadTask, str, str], str]
 
 def apply_info_metadata(task: DownloadTask, info: Mapping[str, Any]) -> None:
     """Adopt the title (only over a placeholder), thumbnail and stream type yt-dlp extracted."""
+    remember_extracted_ids(task, info)
     extracted = info.get("title")
     if isinstance(extracted, str):
         remember_title(task, extracted)

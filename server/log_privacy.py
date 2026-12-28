@@ -6,6 +6,7 @@ keeps its alias until the server restarts, so lines can still be compared with e
 
 URLs and paths are recognised by their form. Titles, file names, provider names and hosts outside
 a URL are not, so the code that learns one reports it here (see remember_task and remember_file).
+yt-dlp's video IDs are recognised by where it prints them, and reported once it has returned them.
 
 The latest lines are also kept in memory, always redacted, so a problem that already happened can
 be shared whether or not the console was being redacted (see recent_log).
@@ -19,9 +20,9 @@ import secrets
 import threading
 import urllib.parse
 from collections import OrderedDict, deque
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import override
+from typing import Any, override
 from weakref import WeakKeyDictionary
 
 from server.diagnostics import strip_terminal_codes
@@ -52,6 +53,13 @@ _URL_END = re.compile(r"[.,;:!?)\]}]+$")
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 # yt-dlp's own links, such as the one it asks bugs to be reported at.
 _PUBLIC_URL = re.compile(r"https://github\.com/yt-dlp/", re.IGNORECASE)
+
+# The video ID in yt-dlp's "[site] ID: message", which it prints before anyone can report the ID
+# here, and which can be too short to look for elsewhere. The other words it and the server print
+# in that place are left out: log levels, "[debug] Encodings:", "[ExtractAudio] Destination:".
+_PRINTED_ID = re.compile(
+    r"\[(?!(?:debug|download|DEBUG|INFO|WARNING|ERROR|CRITICAL)\])[\w:.+-]+\] (?!Destination:)((?:(?!://)\S)+?): "
+)
 
 _EXTENSION = re.compile(r"\.[a-z][a-z0-9]{1,4}$", re.IGNORECASE)
 # Path parts that say how a stream is served, not which one it is: "hls2", "master",
@@ -199,15 +207,15 @@ def redact_line(text: str) -> str:
     with _lock:
         known = _known_names()
     # Aliased first, so a host named earlier in the text than its URL is known too.
-    urls: list[tuple[tuple[int, int], str]] = []
+    aliased = [(match.span(1), _segment_alias(match.group(1))) for match in _PRINTED_ID.finditer(text)]
     for match in _URL.finditer(text):
-        urls.append((match.span(), _redact_url(match)))
+        aliased.append((match.span(), _redact_url(match)))
         # Added to the names from before, which this URL's own names can have pushed out.
         with _lock:
             known.update(_known_names())
     result: list[str] = []
     position = 0
-    for (start, end), alias in urls:
+    for (start, end), alias in sorted(aliased):
         result += [_replace_names(text[position:start], known), alias]
         position = end
     return "".join([*result, _replace_names(text[position:], known)])
@@ -215,6 +223,18 @@ def redact_line(text: str) -> str:
 
 def remember_title(task: object, title: str | None) -> None:
     _remember_name("title", title, task)
+
+
+def _remember_ids(task: object, values: Iterable[str]) -> None:
+    for value in values:
+        # Short numbers are more likely sizes or counts.
+        if len(value) >= _MIN_ID_LENGTH + value.isdigit() and not _PLAIN_SEGMENT.fullmatch(value):
+            _remember(value, _alias("id", value), task)
+
+
+def remember_extracted_ids(task: object, info: Mapping[str, Any]) -> None:
+    """Remember the IDs yt-dlp found, which can be a part of the link's path or not in it at all."""
+    _remember_ids(task, [value for key in ("id", "display_id") if isinstance(value := info.get(key), str)])
 
 
 def remember_provider(task: object, name: str | None) -> None:
@@ -237,10 +257,8 @@ def remember_task(task: object, url: str, title: str | None, provider: str | Non
         values += [_split_extension(segment)[0] for segment in parts.path.split("/")]
     except ValueError:
         logger.debug("Could not read a task's address to redact it")
-    for value in values:
-        # yt-dlp logs a video's ID on its own. Short numbers are more likely sizes or counts.
-        if len(value) >= _MIN_ID_LENGTH + value.isdigit() and not _PLAIN_SEGMENT.fullmatch(value):
-            _remember(value, _alias("id", value), task)
+    # yt-dlp logs a video's ID on its own.
+    _remember_ids(task, values)
     # Later entries win: a provider or title that equals the site's name keeps its own alias.
     if host:
         _host_alias(host, task)

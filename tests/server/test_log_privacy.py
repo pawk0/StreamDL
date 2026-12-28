@@ -6,11 +6,17 @@ import re
 import sys
 import threading
 from pathlib import Path
+from typing import Any, cast, override
 
 import pytest
+from yt_dlp import YoutubeDL
+from yt_dlp.extractor.common import InfoExtractor
+from yt_dlp.utils import DownloadError
 
 from server import log_privacy
 from server.config import load_settings
+from server.diagnostics import YtdlpLogger
+from server.engine import apply_info_metadata
 from server.log_privacy import (
     PrivateLogFormatter,
     apply_log_redaction,
@@ -117,6 +123,66 @@ def test_ordinary_lines_are_unchanged(isolated_env):
     apply_log_redaction(True, "/downloads")
     DownloadTask("t2", "https://video.com/generic/56000", title="video", provider_name="Generic")
     line = "Task t2 yt-dlp: [generic] video: 56000 bytes; User-Agent Firefox/162.0; server/engine.py line 12"
+    assert redact_line(line) == line
+
+
+class SlugSiteIE(InfoExtractor):
+    """Finds IDs that are only part of the link's path: "Xy12zW" in "/video-Xy12zW/", and "ag-2"."""
+
+    _VALID_URL = r"https?://slugsite\.example/video-(?P<id>\w+)/(?P<display_id>[\w-]+)"
+
+    @override
+    def _real_extract(self, url):
+        video_id, display_id = cast(Any, self)._match_valid_url(url).group("id", "display_id")
+        self.report_extraction(display_id)
+        self.report_warning("Trying another format", video_id)
+        self.write_debug(f"{video_id}: Reading the page")
+        if display_id == "gone":
+            self.raise_no_formats("No video here", expected=True, video_id=video_id)
+        return {
+            "id": video_id, "display_id": display_id, "title": "Clip",
+            "url": "https://cdn.slugsite.example/a.mp4", "ext": "mp4",
+        }
+
+
+@pytest.mark.parametrize("slug", ["ag-2", "gone"])
+def test_ids_ytdlp_prints_are_redacted(isolated_env, caplog, slug):
+    """Also in the lines from before the extraction returns, when nothing has told us the ID yet."""
+    task = DownloadTask("t9", f"https://slugsite.example/video-Xy12zW/{slug}/", title="Clip")
+    options = {"logger": YtdlpLogger("t9"), "simulate": True, "verbose": True, "format": "best"}
+    with caplog.at_level(logging.DEBUG, logger="video_dl"), YoutubeDL(cast(Any, options), auto_init=False) as ydl:
+        ydl.add_info_extractor(cast(Any, SlugSiteIE()))
+        try:
+            ydl.extract_info(task.url)
+        except DownloadError as err:
+            logging.getLogger("video_dl").warning("Task t9 failed: %s", err)
+    messages = [record.getMessage() for record in caplog.records]
+    printed = [m for m in messages if "Xy12zW: " in m or f"{slug}: " in m]
+    assert len(printed) >= 4, messages
+    for message in printed:
+        redacted = redact_line(message)
+        assert not re.search(rf"Xy12zW|\b{slug}\b", redacted), redacted
+        assert re.search(r"\] id-\w{6}: ", redacted), redacted
+
+
+def test_extracted_ids_are_redacted_anywhere(isolated_env):
+    task = DownloadTask("t10", "https://slugsite.example/video-Xy12zW/", title="Clip")
+    apply_info_metadata(task, {"id": "Xy12zW", "display_id": "a-day-out", "title": "Clip"})
+    assert re.fullmatch(
+        r"\[info\] Available formats for id-\w{6}: id-\w{6}", redact_line("[info] Available formats for Xy12zW: a-day-out"),
+    )
+
+
+@pytest.mark.parametrize("line", [
+    "2026-12-28 18:10:11,667 [INFO] Shutdown: done",
+    "Task t1 yt-dlp: [debug] Encodings: locale cp1250",
+    "Task t1 yt-dlp: [download] Destination: clip.mp4",
+    "Task t1 yt-dlp: [ExtractAudio] Destination: clip.mp3",
+    "Task t1 yt-dlp: [hlsnative] Total fragments: 82",
+    "Task t1 yt-dlp: [generic] master: Downloading webpage",
+    "Task t1 yt-dlp: [http] HTTP 404 GET",
+])
+def test_words_in_the_place_of_an_id_stay_readable(isolated_env, line):
     assert redact_line(line) == line
 
 
