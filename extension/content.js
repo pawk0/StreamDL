@@ -3,7 +3,10 @@
 // page_hooks.js.
 (function () {
   // From utils.js, listed before this file in the manifest.
-  const { isHttpUrl, isLikelyPlayerEmbed, downloadLinkUrl, cleanLinkLabel, qualityLabel } = globalThis.StreamDLUtils;
+  const {
+    isHttpUrl, isLikelyPlayerEmbed, downloadLinkUrl, downloadLinkHeight, cleanLinkLabel, labelSizeBytes, qualityLabel,
+    STREAM_EXTENSIONS,
+  } = globalThis.StreamDLUtils;
 
   const registeredUrls = new Set();
   // The video each quality choice was last seen in, and each video's current choices.
@@ -139,21 +142,42 @@
     });
   }
 
-  // A site's own download buttons, which keep their address in data-href instead of an
-  // <a href>: <span class="download-link" data-href=".../clip_720p.mp4/?download=true">.
+  // Elements that may be download buttons. Ordinary links are narrowed down by extension
+  // here, since this runs on every page change and a page can have thousands of them.
+  const DOWNLOAD_LINK_SELECTOR = ["[data-href]", ...STREAM_EXTENSIONS.map((ext) => `a[href*="${ext}" i]`)].join();
+  // A part of the page named for downloads. The whole page's own class says nothing about a link.
+  const DOWNLOAD_AREA_SELECTOR = ':is([class*="download" i], [id*="download" i]):not(html, body)';
+
+  // Whether an ordinary link to a stream file is offered as a download: it says so, states a
+  // quality or size, or sits in a download area. Other links may lead to pages that are only
+  // named like a file, such as a wiki's "/wiki/File:Clip.webm".
+  function isOfferedAsDownload(link, url, label) {
+    return link.hasAttribute("download")
+      || /download/i.test(`${label} ${url}`)
+      || downloadLinkHeight({ label }) > 0
+      || labelSizeBytes(label) !== null
+      || link.closest(DOWNLOAD_AREA_SELECTOR) !== null;
+  }
+
+  // A site's own download buttons: ordinary links, <a href="/dload/.../clip-720p.mp4">, or
+  // elements with their address in data-href,
+  // <span class="download-link" data-href=".../clip_720p.mp4/?download=true">.
   // Only addresses of stream files count, so data-href on other elements is passed over.
   // The button's text ("MP4 720p, 73.54 Mb") names the choice in the popup.
   function checkDownloadLinks() {
     if (registeredDownloadLinks.size >= MAX_DOWNLOAD_LINKS) return;
-    document.querySelectorAll("[data-href]").forEach((el) => {
+    document.querySelectorAll(DOWNLOAD_LINK_SELECTOR).forEach((el) => {
       if (registeredDownloadLinks.size >= MAX_DOWNLOAD_LINKS) return;
-      const url = downloadLinkUrl(el.getAttribute("data-href"), document.baseURI);
+      const dataUrl = downloadLinkUrl(el.getAttribute("data-href"), document.baseURI);
+      const url = dataUrl || (el.matches("a") ? downloadLinkUrl(el.getAttribute("href"), document.baseURI) : "");
       if (!url || registeredDownloadLinks.has(url)) return;
+      const label = cleanLinkLabel(el.textContent);
+      if (!dataUrl && !isOfferedAsDownload(el, url, label)) return;
       registeredDownloadLinks.add(url);
       send({
         action: "REGISTER_DOWNLOAD_LINK",
         url,
-        label: cleanLinkLabel(el.textContent),
+        label,
         referer: window.location.href,
         title: document.title || ""
       });
@@ -231,6 +255,6 @@
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ["src", "data-src", "data-lazy-src", "data-href"]
+    attributeFilter: ["src", "data-src", "data-lazy-src", "data-href", "href"]
   });
 })();

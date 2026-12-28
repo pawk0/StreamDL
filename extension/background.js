@@ -266,6 +266,10 @@ function registerDownloadLink(tabId, url, { referer = "", title = "", label = ""
   const current = streamsByTab.get(tabId) || [];
   if (current.some((s) => s.isDownloadLink && s.url === url)) return;
   const tabStreams = current.filter((s) => s.url !== url);
+  // In a full list a link takes the place of the oldest one, so a page with many of them
+  // does not push out the video that is playing.
+  const oldestLink = tabStreams.findIndex((s) => s.isDownloadLink);
+  if (tabStreams.length >= MAX_STREAMS_PER_TAB && oldestLink !== -1) tabStreams.splice(oldestLink, 1);
   const name = cleanLinkLabel(label);
   const labelSize = labelSizeBytes(name);
   tabStreams.push({

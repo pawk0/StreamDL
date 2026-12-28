@@ -29,6 +29,7 @@ LINK_720 = (
     "?v-acctoken=HTxq&download=true&download_filename=sample-clip_720p.mp4"
 )
 LINK_480 = "https://site.example.com/get_file/3/dbde/56000/56297/56297.mp4/?download=true"
+LINK_240 = "https://site.example.com/dload/ABCDEFGHi1p/240/12345678-240p.mp4"
 
 PAGE_HTML = f"""<!DOCTYPE html><html><head><title>Sample clip</title></head><body>
 <video src="https://cdn.example.net/media/clip.webm"></video>
@@ -38,6 +39,7 @@ PAGE_HTML = f"""<!DOCTYPE html><html><head><title>Sample clip</title></head><bod
   <li><span class="download-link" data-href="/get_file/3/dbde/56000/56297/56297.mp4/?download=true"
             data-attach-session="PHPSESSID">MP4  480p, 46.02 Mb</span></li>
 </ul>
+<span class="download-h264"> or <a href="/dload/ABCDEFGHi1p/240/12345678-240p.mp4"> MP4 (240p, h264, 53.91 MB)</a></span>
 <span data-href="/members/login/">Log in</span>
 </body></html>"""
 
@@ -48,6 +50,7 @@ EXPECTED = [
     ["WebM Video", "", "https://cdn.example.net/media/clip.webm"],
     ["Download Link", "MP4 720p, 73.54 Mb", LINK_720],
     ["Download Link", "MP4 480p, 46.02 Mb", LINK_480],
+    ["Download Link", "MP4 (240p, h264, 53.91 MB)", LINK_240],
 ]
 
 EMBED_URL = "https://player.example.net/embed/abc"

@@ -300,7 +300,7 @@ function analyzeStreamUrl(url, typeHint = "", contentType = "") {
 }
 
 /**
- * The address a download button points at, such as a site's own
+ * The address a download button points at, from its href or data-href, such as
  * <span class="download-link" data-href="/get_file/.../clip_720p.mp4/?download=true">,
  * resolved against `baseUrl`; "" unless it is an http(s) URL whose file is a stream file
  * (.mp4, .webm, .m3u8 or .mpd). The file name may end in "/", as "clip.mp4/?download=true".
@@ -733,6 +733,7 @@ if (typeof globalThis !== "undefined") {
     isHttpUrl,
     isLikelyPlayerEmbed,
     isStreamFromEmbed,
+    STREAM_EXTENSIONS,
     downloadLinkUrl,
     cleanLinkLabel,
     qualityLabel,

@@ -336,6 +336,56 @@ def test_download_buttons_are_listed_with_their_text(browser):
     page.close()
 
 
+def dload_button(height, codec, size):
+    suffix = "-av1" if codec == "AV1" else ""
+    return (f'<a href="/dload/ABCDEFGHi1p/{height}/12345678-{height}p{suffix}.mp4" onclick="return false;">'
+            f"\n MP4 ({height}p, {codec}, {size} MB)</a>")
+
+
+# Download buttons that are ordinary links, beside links that are not downloads.
+LINK_BUTTONS_HTML = f"""<!DOCTYPE html><html class="downloads-on"><head><title>Sample clip</title></head>
+<body class="has-downloads">
+<div class="buttons">
+<u>240p:</u> <span>{dload_button(240, "AV1", "33.03")}</span> <span> or {dload_button(240, "h264", "53.91")}</span><br>
+<u>2160p(4K) HD:</u> <span>{dload_button(2160, "h264", "2766.46")}</span>
+</div>
+<a href="/f/attribute.mp4" download>Save</a>
+<a href="/f/text.webm">Download</a>
+<a href="/f/address.MP4?download=1">Save</a>
+<a href="/f/quality.mp4">1080p</a>
+<a href="/f/size.mp4">12 MB</a>
+<div id="videoDownloads"><p><a href="/f/area.mp4">MP4</a></p></div>
+<a href="#" id="late">Download</a>
+<a href="/wiki/File:Clip.webm">Clip</a>
+<a href="/watch/clip.mp4">Watch</a>
+<a href="/download/clip-mp4/">Download MP4</a>
+<a href="/login?next=/f/hidden.mp4">Download 720p</a>
+<a href="javascript:save('/f/script.mp4')">Download</a>
+<script>setTimeout(() => {{ document.getElementById("late").href = "/f/late.mp4"; }}, 50);</script>
+</body></html>"""
+
+
+def test_ordinary_links_offered_as_downloads_are_listed(browser):
+    page = open_page(browser, {PAGE_URL: LINK_BUTTONS_HTML}, EXTENSION_SCRIPTS)
+    page.wait_for_function("() => window.__messages.some(m => m.url && m.url.endsWith('/f/late.mp4'))")
+    messages = page.evaluate("() => window.__messages.map(m => [m.action, m.url, m.label])")
+    dload = "https://site.example.com/dload/ABCDEFGHi1p"
+    files = "https://site.example.com/f"
+    assert messages == [["REGISTER_DOWNLOAD_LINK", url, label] for url, label in [
+        (f"{dload}/240/12345678-240p-av1.mp4", "MP4 (240p, AV1, 33.03 MB)"),
+        (f"{dload}/240/12345678-240p.mp4", "MP4 (240p, h264, 53.91 MB)"),
+        (f"{dload}/2160/12345678-2160p.mp4", "MP4 (2160p, h264, 2766.46 MB)"),
+        (f"{files}/attribute.mp4", "Save"),
+        (f"{files}/text.webm", "Download"),
+        (f"{files}/address.MP4?download=1", "Save"),
+        (f"{files}/quality.mp4", "1080p"),
+        (f"{files}/size.mp4", "12 MB"),
+        (f"{files}/area.mp4", "MP4"),
+        (f"{files}/late.mp4", "Download"),
+    ]]
+    page.close()
+
+
 # What a Firefox content script sees of a page's URLSearchParams: its iterators are not
 # iterable through the Xray wrapper, so for...of over them throws; forEach still works.
 XRAY_ITERATORS_JS = """
