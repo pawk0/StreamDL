@@ -319,6 +319,37 @@ function downloadLinkUrl(value, baseUrl) {
   return analyzeStreamUrl(url) ? url : "";
 }
 
+// What a stream's address serves, as analyzeStreamUrl names it. A download link's own type
+// says only where it was found.
+function mediaType(stream) {
+  return (stream.isDownloadLink ? analyzeStreamUrl(stream.url)?.type : stream.type) || "";
+}
+
+/** Whether a stream is an HLS or DASH playlist, which can offer several qualities. */
+function isPlaylist(stream) {
+  return /^(HLS|DASH)\b/.test(mediaType(stream));
+}
+
+/**
+ * Whether a stream is the playlist listing all of a video's qualities. `stream.isMaster` alone
+ * does not tell: it ranks captures, and a plain video file has it too. One quality of several
+ * is not the master, whatever its file type.
+ */
+function isMasterPlaylist(stream) {
+  return Boolean(stream.isMaster) && !stream.qualityGroup && isPlaylist(stream);
+}
+
+/**
+ * Whether a stream is one video file, whose resolution cannot be chosen. An embedded player
+ * page may offer several, and so may an address known only to be media, which can turn out to
+ * be a playlist: that counts as a file once a file's size was seen for it.
+ */
+function isSingleFile(stream) {
+  const type = mediaType(stream);
+  if (!type || stream.isEmbed || isPlaylist(stream)) return false;
+  return type !== "Direct Media Stream" || stream.size > 0;
+}
+
 // Longest download button text kept; the page decides what it says.
 const MAX_LINK_LABEL_LENGTH = 100;
 
@@ -659,7 +690,7 @@ function formatStreamLabel(stream, configuredProviders = []) {
     const fn = extractFilename(stream.url);
     const provider = detectProvider(stream.url, stream.referer, configuredProviders);
     const prefix = stream.isDownloadLink ? "[Download] " : stream.isEmbed ? "[Embed] "
-      : stream.qualityGroup ? `[${stream.label}] ` : stream.isMaster ? "[Master] " : "";
+      : stream.qualityGroup ? `[${stream.label}] ` : isMasterPlaylist(stream) ? "[Master] " : "";
     const name = (stream.isDownloadLink && stream.label) || fn;
     const size = formatBytes(stream.size);
     return `${prefix}${name} (${provider || u.hostname})${size ? ` · ${size}` : ""}`;
@@ -696,6 +727,9 @@ if (typeof globalThis !== "undefined") {
     analyzeStreamUrl,
     extractHeaders,
     mediaSizeFromHeaders,
+    isPlaylist,
+    isMasterPlaylist,
+    isSingleFile,
     isHttpUrl,
     isLikelyPlayerEmbed,
     isStreamFromEmbed,

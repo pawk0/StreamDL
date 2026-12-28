@@ -585,6 +585,7 @@ def test_format_stream_label(browser_page):
 
     master_stream = {
         "url": "https://cdn-tnmr.org/video/master.m3u8",
+        "type": "HLS (.m3u8)",
         "isMaster": True,
         "referer": "https://lulustream.com/e/123",
     }
@@ -598,6 +599,7 @@ def test_format_stream_label(browser_page):
 
     variant_stream = {
         "url": "https://example.com/hls/1080p.m3u8",
+        "type": "HLS (.m3u8)",
         "isMaster": False,
         "referer": "",
     }
@@ -609,6 +611,32 @@ def test_format_stream_label(browser_page):
     assert "1080p.m3u8" in label2
     assert "example.com" in label2
 
+
+@pytest.mark.parametrize(
+    ("stream", "master_playlist", "single_file"),
+    [
+        ({"type": "HLS (.m3u8)", "isMaster": True}, True, False),
+        ({"type": "HLS (.m3u8)", "isMaster": False}, False, False),
+        ({"type": "DASH (.mpd)", "isMaster": True}, True, False),
+        ({"type": "HLS (.m3u8)", "isMaster": True, "qualityGroup": "https://a.example/1.m3u8"}, False, False),
+        ({"type": "MP4 Video", "isMaster": True}, False, True),
+        ({"type": "WebM Video", "isMaster": True}, False, True),
+        ({"type": "Direct MP4 Stream", "isMaster": True}, False, True),
+        ({"type": "Doodstream Video", "isMaster": True}, False, True),
+        ({"type": "Direct Media Stream", "isMaster": True}, False, False),
+        ({"type": "Direct Media Stream", "isMaster": True, "size": 1024}, False, True),
+        ({"type": "Embedded Player", "isEmbed": True}, False, False),
+        ({"type": "Download Link", "isDownloadLink": True, "url": "https://a.example/clip.mp4/?download=true"}, False, True),
+        ({"type": "Download Link", "isDownloadLink": True, "url": "https://a.example/master.m3u8"}, False, False),
+    ],
+    ids=[
+        "hls-master", "hls-variant", "dash", "hls-quality-choice", "mp4", "webm", "direct-mp4", "doodstream",
+        "unknown-media", "media-with-file-size", "embed", "download-link-file", "download-link-playlist",
+    ],
+)
+def test_stream_kind(browser_page, stream, master_playlist, single_file):
+    kind = browser_page.evaluate("s => [StreamDLUtils.isMasterPlaylist(s), StreamDLUtils.isSingleFile(s)]", stream)
+    assert kind == [master_playlist, single_file]
 
 
 @pytest.mark.parametrize(
@@ -629,9 +657,11 @@ def test_format_bytes_rejects_non_sizes(browser_page, size):
     ids=["measured", "missing", "zero", "not-a-number"],
 )
 def test_format_stream_label_shows_captured_size(browser_page, size, suffix):
-    stream = {"url": "https://cdn.example.com/v/clip.mp4", "isMaster": True, "referer": "", "size": size}
+    stream = {
+        "url": "https://cdn.example.com/v/clip.mp4", "type": "MP4 Video", "isMaster": True, "referer": "", "size": size,
+    }
     label = browser_page.evaluate("s => StreamDLUtils.formatStreamLabel(s, [])", stream)
-    assert label == f"[Master] clip.mp4 (example.com){suffix}"
+    assert label == f"clip.mp4 (example.com){suffix}"
 
 
 @pytest.mark.parametrize(

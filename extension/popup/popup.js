@@ -22,6 +22,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const btnDownloadStream = document.getElementById("btn-download-stream");
   const btnDownloadStreamLabel = document.getElementById("btn-download-stream-label");
   const btnDownloadPage = document.getElementById("btn-download-page");
+  const selectPageQuality = document.getElementById("select-page-quality");
 
   const messageBanner = document.getElementById("message-banner");
   const linkDashboard = document.getElementById("link-dashboard");
@@ -110,14 +111,55 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   }
 
-  // Preselect a server default, unless the user already changed the choice.
-  function applyDefaultSelection(select, value) {
-    if (!select || typeof value !== "string" || select.dataset.userChanged) return;
-    if ([...select.options].some((opt) => opt.value === value)) select.value = value;
+  // The chosen quality: the user's, else the server's default. A single file has only its own
+  // resolution, so while one is selected the Quality field offers just that or audio, and the
+  // page download, which can still get any quality, shows the choice in a field of its own.
+  let quality = selectQuality.value;
+  let isQualityFixed = false;
+  const bestOption = selectQuality.querySelector('option[value="best"]');
+  const bestLabel = bestOption.textContent;
+  selectPageQuality.append(...selectQuality.cloneNode(true).children);
+
+  // The quality to download in: the choice, or for a single file its own unless audio is wanted.
+  function qualityFor(isFile) {
+    return isFile && quality !== "audio" ? "best" : quality;
   }
-  [selectQuality, selectFormat].forEach((select) => {
-    if (select) select.addEventListener("change", () => { select.dataset.userChanged = "1"; });
+
+  function showQuality() {
+    for (const option of selectQuality.options) {
+      option.disabled = isQualityFixed && !["best", "audio"].includes(option.value);
+    }
+    bestOption.textContent = isQualityFixed ? "Original Quality" : bestLabel;
+    selectQuality.title = isQualityFixed ? "This stream is a single file, so its resolution cannot be changed." : "";
+    selectQuality.value = qualityFor(isQualityFixed);
+    selectPageQuality.value = quality;
+    selectPageQuality.style.display = isQualityFixed ? "block" : "none";
+  }
+
+  function setQualityFixed(fixed) {
+    isQualityFixed = fixed;
+    showQuality();
+  }
+
+  // Preselect the server defaults, unless the user already changed the choice.
+  let userChoseQuality = false;
+  let userChoseFormat = false;
+  function applyDefaults(settings) {
+    const offers = (select, value) => [...select.options].some((opt) => opt.value === value);
+    if (!userChoseQuality && offers(selectQuality, settings?.default_quality)) {
+      quality = settings.default_quality;
+      showQuality();
+    }
+    if (!userChoseFormat && offers(selectFormat, settings?.default_format)) selectFormat.value = settings.default_format;
+  }
+  [selectQuality, selectPageQuality].forEach((select) => {
+    select.addEventListener("change", () => {
+      userChoseQuality = true;
+      quality = select.value;
+      showQuality();
+    });
   });
+  selectFormat.addEventListener("change", () => { userChoseFormat = true; });
 
   // Server status: checked on open, then every few seconds while the popup stays open,
   // so the pill follows the server going down or coming back.
@@ -137,8 +179,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (!sRes.ok) return;
       const sData = await sRes.json();
       settingsLoaded = true;
-      applyDefaultSelection(selectQuality, sData?.settings?.default_quality);
-      applyDefaultSelection(selectFormat, sData?.settings?.default_format);
+      applyDefaults(sData?.settings);
       if (sData?.settings?.providers && Array.isArray(sData.settings.providers)) {
         configuredProviders = sData.settings.providers;
         if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
@@ -249,6 +290,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     groupOtherStreams.style.display = "none";
     btnDownloadStream.disabled = true;
     btnClearStreams.disabled = true;
+    setQualityFixed(false);
   }
 
   btnClearStreams.addEventListener("click", () => {
@@ -269,8 +311,8 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     function applyStream(stream) {
       currentStreamUrl = stream.url;
-      // One quality of several is not the master, whatever its file type.
-      const isMaster = Boolean(stream.isMaster) && !stream.qualityGroup;
+      setQualityFixed(isSingleFile(stream));
+      const isMaster = isMasterPlaylist(stream);
       setStreamType(isMaster ? "Master Playlist" : stream.type, isMaster);
       // An embed's page name alone ("abc123") says little; show where the player is from.
       // A download link is named by its button ("MP4 720p, 73.54 Mb").
@@ -332,7 +374,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   // goes along as page_url for the dashboard.
   // Resolves once the outcome is shown. For a download that already finished and is still on
   // disk, that is a question; confirming it sends the same payload without the check.
-  async function queueDownload({ url, referer, headers, sizeHint, sizeEstimate }) {
+  async function queueDownload({ url, referer, headers, isFile = false, sizeHint, sizeEstimate }) {
     try {
       if (!(await checkServer())) {
         showBanner("StreamDL server is offline. Start it with run_server.bat (Windows) or run_server.py.", "error");
@@ -345,7 +387,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         headers: { ...(headers || {}) },
         provider: detectProvider(url, referer, configuredProviders),
         page_url: activeTab ? activeTab.url : undefined,
-        quality: selectQuality.value,
+        // Read after the server check, which may have just loaded the default.
+        quality: qualityFor(isFile),
         format: selectFormat.value,
         size_hint: sizeHint,
         size_estimate: sizeEstimate,
@@ -389,6 +432,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         url: streamUrl,
         referer: selectedStream?.referer || (activeTab ? activeTab.url : undefined),
         headers: selectedStream?.headers,
+        isFile: Boolean(selectedStream) && isSingleFile(selectedStream),
         sizeHint: selectedStream?.size,
         sizeEstimate: selectedStream?.labelSize,
       });

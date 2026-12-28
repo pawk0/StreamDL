@@ -417,7 +417,15 @@ input[type="text"]:focus, select:focus {
 
 /* Fallback Card */
 .fallback-card {
+  display: flex;
+  gap: 8px;
   margin-top: 8px;
+}
+
+/* Beside the button, not above it: another row would pass the browser's 600px height cap. */
+#select-page-quality {
+  width: 125px;
+  flex-shrink: 0;
 }
 
 /* Message Banner: a toast pinned to the popup's bottom edge, so it stays in view

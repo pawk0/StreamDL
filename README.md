@@ -180,7 +180,7 @@ StreamDL supports **Google Chrome, Microsoft Edge, Brave, Opera**, and **Mozilla
 2. Play or start buffering the video. Embedded players and a site's own download buttons are listed without playing.
 3. Click the **StreamDL** extension icon in your browser toolbar.
    - The popup displays the detected stream (highlighting master playlists with a star badge).
-   - Choose your preferred **Quality** (Default: *Best Quality*) and **Format** (*MP4*).
+   - Choose your preferred **Quality** (Default: *Best Quality*) and **Format** (*MP4*). A single video file has only its own resolution, so for one the popup offers *Original Quality* or audio; if the page lists its other qualities, pick one under **Available Streams**. **Download Page URL** then gets a quality field of its own.
    - Click **Download Stream**.
 4. You can immediately browse to another website and repeat! The local server will download up to your concurrent limit and queue any extra tasks automatically.
 
