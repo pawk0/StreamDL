@@ -12,8 +12,6 @@ MOCK_CHROME_JS = """sessionSeed => {
     window.__mockStorage = {};
     window.__sessionStorage = JSON.parse(JSON.stringify(sessionSeed || {}));
     window.__messageListeners = [];
-    window.__contextMenus = [];
-    window.__menuClickListeners = [];
     window.__requestListeners = [];
     window.__responseListeners = [];
     window.__sendHeadersListeners = [];
@@ -26,8 +24,7 @@ MOCK_CHROME_JS = """sessionSeed => {
             getURL: (path) => "chrome-extension://streamdl-test/" + path,
             onMessage: {
                 addListener: (cb) => window.__messageListeners.push(cb)
-            },
-            onInstalled: { addListener: () => {} }
+            }
         },
         storage: {
             local: {
@@ -71,10 +68,6 @@ MOCK_CHROME_JS = """sessionSeed => {
         tabs: {
             onRemoved: { addListener: cb => window.__tabRemovedListeners.push(cb) },
             onUpdated: { addListener: cb => window.__tabUpdatedListeners.push(cb) }
-        },
-        contextMenus: {
-            create: (menu) => window.__contextMenus.push(menu),
-            onClicked: { addListener: cb => window.__menuClickListeners.push(cb) }
         },
         action: {
             setBadgeText: () => {},
@@ -437,7 +430,7 @@ def test_captured_language_reaches_download_api(extension_page):
 
 
 def test_download_request_fills_missing_headers(extension_page):
-    """The popup and context menu send only what they have; the background fills in the rest."""
+    """The popup sends only what it has; the background fills in the rest."""
     payloads = []
 
     def capture_download(route):
@@ -571,7 +564,7 @@ def test_send_download_message_listener_error_propagation(extension_page):
     assert custom_error in result["error"]
 
 
-def test_already_downloaded_answer_reaches_popup_and_menu_never_asks(fresh_worker):
+def test_already_downloaded_answer_reaches_popup(fresh_worker):
     page = fresh_worker()
     sent = []
 
@@ -584,11 +577,7 @@ def test_already_downloaded_answer_reaches_popup_and_menu_never_asks(fresh_worke
     result = page.evaluate("""payload => new Promise(resolve =>
         window.__messageListeners[0]({action: "SEND_DOWNLOAD", payload}, window.__POPUP_SENDER, resolve))""", payload)
     assert result == {"success": False, "error": "Already there", "alreadyDownloaded": True}
-
-    page.evaluate("""() => window.__menuClickListeners[0](
-        {menuItemId: "streamdl-download", linkUrl: "https://example.com/v.mp4"},
-        {id: 7, title: "V", url: "https://example.com/"}).catch(() => {})""")
-    assert ["warn_if_downloaded" in body for body in sent] == [True, False]
+    assert [body["warn_if_downloaded"] for body in sent] == [True]
 
 
 @pytest.mark.parametrize(("detail", "expected"), [("Invalid request", "Invalid request"), ([{"loc": ["body", "quality"], "msg": "Invalid", "input": "secret-cookie", "ctx": {"value": "secret-cookie"}}], "quality: Invalid")])
@@ -669,7 +658,7 @@ def test_dom_media_referer_is_http_only(fresh_worker, frame_referer, tab_url, ex
     ],
     ids=["http-tab", "file-tab", "chrome-tab"],
 )
-def test_context_menu_download_sends_http_referer_only(fresh_worker, tab_url, expected_referer):
+def test_download_sends_http_page_only(fresh_worker, tab_url, expected_referer):
     page = fresh_worker()
     payloads = []
 
@@ -679,11 +668,10 @@ def test_context_menu_download_sends_http_referer_only(fresh_worker, tab_url, ex
 
     page.route("**/api/download", capture_download)
     page.evaluate("""async tabUrl => {
-        await window.__menuClickListeners[0](
-            {menuItemId: "streamdl-download", srcUrl: "https://cdn.example.com/v.mp4", pageUrl: tabUrl},
-            {id: 9, url: tabUrl, title: "Video"});
+        await sendDownloadRequest({url: "https://cdn.example.com/v.mp4", referer: tabUrl, page_url: tabUrl});
     }""", tab_url)
     assert len(payloads) == 1
+    assert payloads[0].get("page_url") == (tab_url if expected_referer else None)
     headers = payloads[0]["headers"]
     assert {k: v for k, v in headers.items() if k in ("Referer", "Origin")} == expected_referer
     assert headers["User-Agent"]
@@ -798,26 +786,6 @@ def test_content_messages_ignore_non_http_urls(fresh_worker, action):
         {"action": action, "url": {"href": "https://voe.sx/e/abc123"}},
     )
     assert streams == []
-
-
-def test_context_menu_in_frame_sends_frame_url(fresh_worker):
-    page = fresh_worker()
-    payloads = []
-
-    def capture_download(route):
-        payloads.append(route.request.post_data_json)
-        route.fulfill(status=200, content_type="application/json", body='{"success": true}')
-
-    page.route("**/api/download", capture_download)
-    page.evaluate("""async tabUrl => {
-        await window.__menuClickListeners[0](
-            {menuItemId: "streamdl-download", frameUrl: "https://voe.sx/e/abc123", pageUrl: tabUrl},
-            {id: 9, url: tabUrl, title: "Video"});
-    }""", PAGE)
-    assert len(payloads) == 1
-    assert payloads[0]["url"] == "https://voe.sx/e/abc123"
-    assert payloads[0]["headers"]["Referer"] == "https://site.example.com/"
-    assert payloads[0]["page_url"] == PAGE
 
 
 @pytest.mark.parametrize(

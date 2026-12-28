@@ -27,13 +27,12 @@ def test_manifest_permissions():
     required_permissions = {
         "webRequest",
         "storage",
-        "contextMenus",
         "activeTab",
         "tabs",
         "cookies",
     }
     assert required_permissions.issubset(permissions)
-    assert "notifications" not in permissions
+    assert permissions.isdisjoint({"notifications", "contextMenus"})
 
 
 def test_manifest_host_permissions():

@@ -100,6 +100,12 @@ def open_popup(browser, providers, settings=None, streams=STREAMS, paused_clock=
     return page
 
 
+def show_other_options(page):
+    """Opens the collapsed section that holds the page download."""
+    page.click("#other-options summary")
+    expect(page.locator("#btn-download-page")).to_be_visible()
+
+
 @pytest.mark.parametrize(
     "providers",
     [[], [{"id": "gateway", "name": "Gateway", "patterns": ["*remote_control.php*"]}]],
@@ -188,6 +194,7 @@ def test_single_file_offers_only_its_own_quality(browser):
         expect(quality.locator("option:checked")).to_have_text("Original Quality")
 
         # The page download keeps the choice, and every quality to choose from.
+        show_other_options(page)
         expect(page_quality).to_be_visible()
         expect(page_quality).to_have_value("720p")
         container = page.locator(".popup-container").bounding_box()
@@ -264,6 +271,7 @@ def test_file_name_drops_only_the_tabs_site_name(browser, tab_title, expected):
 def test_page_download_leaves_header_filling_to_background(browser):
     page = open_popup(browser, [])
     try:
+        show_other_options(page)
         page.click("#btn-download-page")
         page.wait_for_function("window.__sentDownloads.length === 1")
         payload = page.evaluate("window.__sentDownloads[0]")
@@ -385,6 +393,7 @@ def test_downloaded_stream_can_be_downloaded_again(any_browser, button):
     page = open_popup(any_browser, [], paused_clock=True, warnResponse=ALREADY_DOWNLOADED)
     try:
         page.set_viewport_size({"width": 430, "height": POPUP_MAX_HEIGHT})
+        show_other_options(page)
         page.click(button)
         banner, again = page.locator("#message-banner"), page.locator(".banner-action")
         expect(page.locator(".banner-text")).to_have_text(ALREADY_DOWNLOADED["error"])
@@ -415,6 +424,7 @@ def test_downloaded_stream_can_be_downloaded_again(any_browser, button):
 def test_download_again_offer_is_withdrawn(browser, withdraw):
     page = open_popup(browser, [], warnResponse=ALREADY_DOWNLOADED)
     try:
+        show_other_options(page)
         page.click("#btn-download-stream")
         expect(page.locator(".banner-action")).to_be_visible()
         withdraw(page)
@@ -437,6 +447,7 @@ def test_clear_button_forgets_tab_streams(browser):
         assert page.is_disabled("#btn-clear-streams")
         # Only the page is left to download, in any quality.
         assert enabled_qualities(page) == VALID_QUALITIES
+        show_other_options(page)
         assert page.is_hidden("#select-page-quality")
     finally:
         page.close()
@@ -566,11 +577,12 @@ def test_small_text_contrast(browser):
     page = open_popup(browser, providers)
     try:
         expect(page.locator("#server-status")).to_have_class("server-status online")
+        show_other_options(page)
         page.add_style_tag(content="* { transition: none !important; animation: none !important; }")
         ratios = {selector: page.locator(selector).first.evaluate(CONTRAST_JS) for selector in (
             ".page-url", ".select-group label", ".section-title", ".badge-type", ".badge-provider",
             ".stream-filename", ".stream-url-text", ".btn-text-ghost", "#btn-download-stream",
-            "#btn-download-page", ".footer-link",
+            "#other-options summary", "#btn-download-page", ".footer-link",
         )}
         for state in ("checking", "online", "offline"):
             ratios[state] = page.locator("#server-status").evaluate(
@@ -586,7 +598,7 @@ def test_small_text_contrast(browser):
 def test_small_buttons_are_at_least_24px(any_browser):
     page = open_popup(any_browser, [], streams=LONG_STREAMS)
     try:
-        for selector in ("#btn-copy-url", "#btn-clear-streams"):
+        for selector in ("#btn-copy-url", "#btn-clear-streams", "#other-options summary"):
             box = page.locator(selector).bounding_box()
             assert box is not None, selector
             assert min(box["width"], box["height"]) >= 24, (selector, box)
@@ -635,6 +647,9 @@ def test_badges_and_layout(browser):
         expect(page.locator("#stream-type-text")).to_have_text("MP4 Video")
         expect(star).to_be_hidden()
 
+        # The page download is an alternative, out of the way until asked for.
+        expect(page.locator("#btn-download-page")).to_be_hidden()
+        show_other_options(page)
         card, button = page.locator("#stream-section").bounding_box(), page.locator("#btn-download-page").bounding_box()
         assert card is not None
         assert button is not None
@@ -647,6 +662,7 @@ def test_reduced_motion_stops_popup_animations(browser):
     page = open_popup(browser, [], paused_clock=True)
     page.emulate_media(reduced_motion="reduce")
     try:
+        show_other_options(page)
         page.click("#btn-download-page")
         expect(page.locator("#message-banner")).to_have_css("animation-name", "none")
         expect(page.locator("#btn-download-page")).to_have_css("transition-duration", "0s")
