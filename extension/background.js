@@ -289,7 +289,7 @@ function registerDownloadLink(tabId, url, { referer = "", title = "", label = ""
 function recordStreamSize(tabId, url, size) {
   if (!size) return;
   const stream = (streamsByTab.get(tabId) || []).find((s) => s.url === url);
-  if (!stream || /^(HLS|DASH)\b/.test(stream.type) || stream.size === size) return;
+  if (!stream || isPlaylist(stream) || stream.size === size) return;
   stream.size = size;
   persistTab(tabId);
 }

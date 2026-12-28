@@ -31,6 +31,15 @@ STREAMS = [
     },
 ]
 
+PLAYLIST = {
+    "url": "https://cdn.example.com/hls/master.m3u8",
+    "type": "HLS (.m3u8)",
+    "isMaster": True,
+    "referer": "https://player.example.com/embed",
+    "headers": {},
+    "title": "Video",
+}
+
 MOCK_CHROME_JS = """
 (() => {
     const config = %s;
@@ -146,7 +155,7 @@ def test_popup_choices_match_server(select_id, choices):
 
 
 def test_popup_preselects_server_default_quality_and_format(browser):
-    page = open_popup(browser, [], {"default_quality": "720p", "default_format": "mkv"})
+    page = open_popup(browser, [], {"default_quality": "720p", "default_format": "mkv"}, streams=[PLAYLIST, STREAMS[1]])
     try:
         page.wait_for_function("document.getElementById('select-quality').value === '720p'")
         assert page.input_value("#select-format") == "mkv"
@@ -156,6 +165,82 @@ def test_popup_preselects_server_default_quality_and_format(browser):
         payload = page.evaluate("window.__sentDownloads[0]")
         assert payload["quality"] == "720p"
         assert payload["format"] == "mkv"
+    finally:
+        page.close()
+
+
+def enabled_qualities(page, selector="#select-quality"):
+    return tuple(page.eval_on_selector_all(f"{selector} option:enabled", "opts => opts.map(o => o.value)"))
+
+
+def test_single_file_offers_only_its_own_quality(browser):
+    page = open_popup(browser, [], {"default_quality": "720p"}, streams=[PLAYLIST, STREAMS[1]])
+    quality, page_quality = page.locator("#select-quality"), page.locator("#select-page-quality")
+    try:
+        expect(quality).to_have_value("720p")
+        expect(page_quality).to_be_hidden()
+        assert enabled_qualities(page) == VALID_QUALITIES
+
+        # A single file: only its own resolution, or its sound.
+        page.select_option("#select-stream-choice", STREAMS[1]["url"])
+        assert enabled_qualities(page) == ("best", "audio")
+        expect(quality).to_have_value("best")
+        expect(quality.locator("option:checked")).to_have_text("Original Quality")
+
+        # The page download keeps the choice, and every quality to choose from.
+        expect(page_quality).to_be_visible()
+        expect(page_quality).to_have_value("720p")
+        container = page.locator(".popup-container").bounding_box()
+        assert container is not None
+        assert container["height"] <= POPUP_MAX_HEIGHT
+        assert enabled_qualities(page, "#select-page-quality") == VALID_QUALITIES
+        page.select_option("#select-page-quality", "1080p")
+        expect(quality).to_have_value("best")
+        page.click("#btn-download-stream")
+        page.wait_for_function("window.__sentDownloads.length === 1")
+        page.click("#btn-download-page")
+        page.wait_for_function("window.__sentDownloads.length === 2")
+        assert page.evaluate("window.__sentDownloads.map(d => d.quality)") == ["best", "1080p"]
+
+        # Back on a playlist, the choice applies to it again.
+        page.select_option("#select-stream-choice", PLAYLIST["url"])
+        assert enabled_qualities(page) == VALID_QUALITIES
+        expect(quality).to_have_value("1080p")
+        expect(quality.locator("option[value=best]")).to_have_text("Best Quality")
+        expect(page_quality).to_be_hidden()
+    finally:
+        page.close()
+
+
+def test_download_uses_the_default_quality_of_a_server_that_just_came_up(browser):
+    server = {"up": False}
+
+    def status(route):
+        if server["up"]:
+            route.fulfill(json={"active_count": 0})
+        else:
+            route.abort()
+
+    # The clock stands still, so only the click asks the server again.
+    page = open_popup(browser, [], {"default_quality": "720p"}, streams=[PLAYLIST, STREAMS[1]], paused_clock=True, status=status)
+    try:
+        expect(page.locator("#server-status-text")).to_have_text("Offline")
+        assert page.input_value("#select-quality") == "best"
+        server["up"] = True
+        page.click("#btn-download-stream")
+        expect(page.locator("#message-banner")).to_have_text("Queued: Video (queued)")
+        assert page.evaluate("window.__sentDownloads[0].quality") == "720p"
+    finally:
+        page.close()
+
+
+def test_single_file_can_be_saved_as_audio(browser):
+    page = open_popup(browser, [])
+    try:
+        page.select_option("#select-quality", "audio")
+        page.click("#btn-download-stream")
+        page.wait_for_function("window.__sentDownloads.length === 1")
+        assert page.evaluate("window.__sentDownloads[0].quality") == "audio"
     finally:
         page.close()
 
@@ -323,9 +408,10 @@ def test_downloaded_stream_can_be_downloaded_again(any_browser, button):
 @pytest.mark.parametrize("withdraw", [
     lambda page: page.select_option("#select-stream-choice", STREAMS[1]["url"]),
     lambda page: page.fill("#input-video-title", "Other"),
-    lambda page: page.select_option("#select-quality", "720p"),
+    lambda page: page.select_option("#select-quality", "audio"),
+    lambda page: page.select_option("#select-page-quality", "720p"),
     lambda page: page.locator(".banner-text").click(),
-], ids=["stream", "title", "quality", "dismissed"])
+], ids=["stream", "title", "quality", "page-quality", "dismissed"])
 def test_download_again_offer_is_withdrawn(browser, withdraw):
     page = open_popup(browser, [], warnResponse=ALREADY_DOWNLOADED)
     try:
@@ -349,6 +435,9 @@ def test_clear_button_forgets_tab_streams(browser):
         assert page.is_hidden("#group-other-streams")
         assert page.is_disabled("#btn-download-stream")
         assert page.is_disabled("#btn-clear-streams")
+        # Only the page is left to download, in any quality.
+        assert enabled_qualities(page) == VALID_QUALITIES
+        assert page.is_hidden("#select-page-quality")
     finally:
         page.close()
 
@@ -534,7 +623,8 @@ def test_copy_reports_what_happened(browser, write, banner):
 
 
 def test_badges_and_layout(browser):
-    streams = [STREAMS[0], {**STREAMS[1], "isMaster": False}]
+    # A video file is no master playlist, though its capture ranks as one.
+    streams = [PLAYLIST, STREAMS[1]]
     page = open_popup(browser, [], streams=streams)
     try:
         assert page.locator("#stream-provider-badge").inner_text() == "example.com"
