@@ -210,17 +210,19 @@ def test_page_media_and_download_buttons_reach_background(extension_browser):
     # Script errors, such as a content script that throws; the 404s this offline page gets are not.
     page.on("console", lambda message: message.type == "error"
             and not message.text.startswith("Failed to load resource") and errors.append(message.text))
-    page.goto(PAGE_URL)
+    try:
+        page.goto(PAGE_URL)
 
-    deadline = time.monotonic() + 10
-    streams = read_streams()
-    while len(streams) < len(EXPECTED) and time.monotonic() < deadline:
-        time.sleep(0.1)
+        deadline = time.monotonic() + 10
         streams = read_streams()
+        while len(streams) < len(EXPECTED) and time.monotonic() < deadline:
+            time.sleep(0.1)
+            streams = read_streams()
 
-    assert sorted(streams) == sorted(EXPECTED)
-    assert errors == []
-    page.close()
+        assert sorted(streams) == sorted(EXPECTED)
+        assert errors == []
+    finally:
+        page.close()  # Its streams would otherwise stay listed in the next test.
 
 
 @pytest.mark.parametrize("video", [source_elements, player_setup], ids=["source-elements", "player-setup"])
