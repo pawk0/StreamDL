@@ -8,10 +8,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 from server.cleanup import cleanup_task_files
-from server.config import load_settings, match_provider, resolve_provider_limit
+from server.config import load_settings, resolve_provider_limit
 from server.diagnostics import redact_message, redact_url
 from server.engine import SizeProbeDeferred, execute_download, probe_download_size
-from server.log_privacy import remember_provider
 from server.ratelimit import group_held
 from server.reservations import NameReservations
 from server.task import (
@@ -23,7 +22,7 @@ from server.task import (
     WorkerStatus,
     apply_worker_status,
 )
-from server.utils import get_header, normalize_url, staging_dir, title_stem
+from server.utils import normalize_url, staging_dir, title_stem
 
 logger = logging.getLogger("video_dl.downloader")
 
@@ -492,9 +491,7 @@ class DownloadManager:
             settings = load_settings()
         with self._lock:
             for task in self.tasks.values():
-                match = match_provider(task.url, get_header(task.headers, "Referer"), settings)
-                task.provider_id, task.provider_name, task.provider_limit = match
-                remember_provider(task, task.provider_name)
+                task.rematch_provider(settings)
         logger.info("Rematched tasks against updated provider configuration.")
 
     def _dispatcher_loop(self):

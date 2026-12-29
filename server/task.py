@@ -7,7 +7,7 @@ from typing import Any, Literal, get_args
 
 from server.config import match_provider
 from server.diskspace import EstimateKind, replaces_estimate
-from server.log_privacy import remember_file, remember_task
+from server.log_privacy import remember_file, remember_provider, remember_task
 from server.streams import StreamType, stream_type_from_url
 from server.utils import format_bytes, get_header
 
@@ -135,6 +135,8 @@ class DownloadTask:
         self.provider_id = match.id
         self.provider_name = provider_name or match.name
         self.provider_limit = match.limit
+        # The name of the matched provider, which a name given with the request can differ from.
+        self._matched_provider_name = match.name
 
         self.status: TaskStatus = "queued"
         self.progress = 0.0  # 0.0 to 100.0
@@ -200,6 +202,19 @@ class DownloadTask:
         # Separate video and audio streams already downloaded, for later runs to check
         # (see server/patches/stream_guard.py).
         self.finished_streams: dict[str, Any] = {}
+
+    def rematch_provider(self, settings: Mapping[str, Any]) -> None:
+        """Match the task against changed provider settings.
+
+        A name given with the request stays until the task matches another provider, or its
+        provider is renamed.
+        """
+        match = match_provider(self.url, get_header(self.headers, "Referer"), settings)
+        if (match.id, match.name) != (self.provider_id, self._matched_provider_name):
+            self.provider_name = self._matched_provider_name = match.name
+            remember_provider(self, match.name)
+        self.provider_id = match.id
+        self.provider_limit = match.limit
 
     def offer_estimate(self, size: int | float | None, kind: EstimateKind) -> bool:
         """Adopt a size estimate unless the current one ranks better; True if it was adopted.
