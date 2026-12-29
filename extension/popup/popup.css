@@ -204,6 +204,11 @@ body {
   font-size: 9px;
   padding: 1px 6px;
   white-space: nowrap;
+  /* A long name is cut short, so the file name and size beside it stay visible. */
+  flex-shrink: 0;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .badge-size {
@@ -213,6 +218,7 @@ body {
   font-size: 9px;
   padding: 1px 6px;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .stream-preview {

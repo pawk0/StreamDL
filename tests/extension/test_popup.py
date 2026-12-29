@@ -818,12 +818,16 @@ def test_copy_reports_what_happened(browser, write, banner):
 
 def test_badges_and_layout(browser):
     # A video file is no master playlist, though its capture ranks as one.
-    streams = [PLAYLIST, STREAMS[1]]
+    dash = {**PLAYLIST, "url": "https://cdn.example.com/dash/manifest.mpd", "type": "DASH (.mpd)"}
+    streams = [PLAYLIST, STREAMS[1], dash]
     page = open_popup(browser, [], streams=streams)
     try:
         assert page.locator("#stream-provider-badge").inner_text() == "example.com"
         star = page.locator("#stream-type-badge svg")
-        expect(page.locator("#stream-type-text")).to_have_text("Master Playlist")
+        expect(page.locator("#stream-type-text")).to_have_text("HLS Master")
+        expect(star).to_be_visible()
+        page.select_option("#select-stream-choice", dash["url"])
+        expect(page.locator("#stream-type-text")).to_have_text("DASH Master")
         expect(star).to_be_visible()
         page.select_option("#select-stream-choice", streams[1]["url"])
         expect(page.locator("#stream-type-text")).to_have_text("MP4 Video")
@@ -836,6 +840,26 @@ def test_badges_and_layout(browser):
         assert card is not None
         assert button is not None
         assert button["y"] > card["y"] + card["height"]
+    finally:
+        page.close()
+
+
+def test_long_provider_name_leaves_room_for_file_name_and_size(any_browser):
+    name = "A very long provider name that somebody typed in the settings"
+    page = open_popup(any_browser, [{"id": "long", "name": name, "patterns": ["*example.com*"]}])
+    try:
+        page.select_option("#select-stream-choice", STREAMS[1]["url"])
+        provider = page.locator("#stream-provider-badge")
+        expect(provider).to_have_text(name)
+        expect(provider).to_have_attribute("title", name)
+        assert provider.evaluate("e => e.scrollWidth > e.clientWidth")
+
+        # The file name is whole, and the size ends before the copy button.
+        assert page.locator("#stream-filename").evaluate("e => e.scrollWidth <= e.clientWidth")
+        size, copy = page.locator("#stream-size-badge").bounding_box(), page.locator("#btn-copy-url").bounding_box()
+        assert size is not None
+        assert copy is not None
+        assert size["x"] + size["width"] <= copy["x"]
     finally:
         page.close()
 

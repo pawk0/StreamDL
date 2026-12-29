@@ -351,19 +351,13 @@ document.addEventListener("DOMContentLoaded", async () => {
       updateStreamButtons();
       setQualityFixed(isSingleFile(stream));
       const isMaster = isMasterPlaylist(stream);
-      setStreamType(isMaster ? "Master Playlist" : stream.type, isMaster);
-      // An embed's page name alone ("abc123") says little; show where the player is from.
-      // A download link is named by its button ("MP4 720p, 73.54 Mb").
-      if (stream.isEmbed) {
-        streamFilename.textContent = `${urlHostname(stream.url)}/${extractFilename(stream.url)}`;
-      } else if (stream.qualityGroup) {
-        streamFilename.textContent = `${stream.label} · ${extractFilename(stream.url)}`;
-      } else {
-        streamFilename.textContent = (stream.isDownloadLink && stream.label) || extractFilename(stream.url);
-      }
+      // "HLS (.m3u8)" becomes "HLS Master".
+      setStreamType(isMaster ? `${stream.type.split(" ")[0]} Master` : stream.type, isMaster);
+      streamFilename.textContent = streamDisplayName(stream);
       const provider = detectProvider(stream.url, stream.referer, configuredProviders);
       if (provider && streamProviderBadge) {
         streamProviderBadge.textContent = provider;
+        streamProviderBadge.title = provider;
         streamProviderBadge.style.display = "inline-block";
       } else if (streamProviderBadge) {
         streamProviderBadge.style.display = "none";
