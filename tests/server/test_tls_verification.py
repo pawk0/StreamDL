@@ -16,13 +16,13 @@ from server.config import (
     tls_fallback_provider_name,
 )
 from server.engine import build_ydl_options, execute_download
+from server.errors import is_tls_cert_error
 from server.providers.doodstream import resolve_doodstream
 from server.resolvers import open_url_with_tls_policy
 from server.task import DownloadTask
 from server.utils import (
     host_matches_pattern,
     is_domain_or_subdomain,
-    is_tls_cert_error,
     registrable_domain,
     site_label,
 )

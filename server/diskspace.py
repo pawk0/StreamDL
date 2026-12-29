@@ -6,16 +6,16 @@ the reserve mid-download. A ledger keeps concurrent downloads from each counting
 same free bytes.
 """
 
-import errno
 import logging
 import shutil
 import threading
 import time
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
+from server.errors import InsufficientDiskSpaceError
 from server.utils import format_bytes
 
 logger = logging.getLogger("video_dl.diskspace")
@@ -24,19 +24,6 @@ MIB = 1024 * 1024
 
 # Dashboard snapshots are taken several times a second; reuse a recent reading.
 DASHBOARD_CACHE_SECONDS = 2.0
-
-_DISK_FULL_ERRNOS = frozenset(
-    code for code in (errno.ENOSPC, getattr(errno, "EDQUOT", None)) if code is not None
-)
-_DISK_FULL_MARKERS = (
-    "no space left on device",
-    "there is not enough space on the disk",
-    "disk quota exceeded",
-)
-
-
-class InsufficientDiskSpaceError(Exception):
-    """The download folder lacks the free space a download needs."""
 
 
 @dataclass(frozen=True)
@@ -320,29 +307,3 @@ def ensure_reserve(directory: str, min_free_bytes: int) -> None:
             f"Download stopped: free space in {directory} fell to {format_bytes(usage.free)}, "
             f"below the {format_bytes(min_free_bytes)} reserve. Free up space, then retry to resume."
         )
-
-
-def error_chain(err: BaseException | None) -> Iterator[BaseException]:
-    """`err` and the errors it wraps: yt-dlp's DownloadError.exc_info, then __cause__/__context__."""
-    seen: set[int] = set()
-    while err is not None and id(err) not in seen:
-        seen.add(id(err))
-        yield err
-        exc_info = getattr(err, "exc_info", None)
-        wrapped = exc_info[1] if isinstance(exc_info, tuple) and len(exc_info) > 1 else None
-        err = wrapped if isinstance(wrapped, BaseException) else (err.__cause__ or err.__context__)
-
-
-def find_space_error(err: BaseException | None) -> InsufficientDiskSpaceError | None:
-    """The InsufficientDiskSpaceError behind `err`, if any (yt-dlp may wrap hook errors)."""
-    return next((e for e in error_chain(err) if isinstance(e, InsufficientDiskSpaceError)), None)
-
-
-def is_disk_full_error(err: BaseException | None) -> bool:
-    """True when `err` (or an error it wraps) reports a full disk or exhausted quota."""
-    for e in error_chain(err):
-        if isinstance(e, OSError) and e.errno in _DISK_FULL_ERRNOS:
-            return True
-        if any(marker in str(e).lower() for marker in _DISK_FULL_MARKERS):
-            return True
-    return False

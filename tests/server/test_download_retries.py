@@ -28,6 +28,7 @@ from server.engine import (
     execute_download,
     retry_backoff,
 )
+from server.errors import is_resumable_transfer_error
 from server.patches.fragments import _saved_part_size
 from server.task import DownloadTask
 from server.utils import read_text_payload, staging_dir
@@ -583,7 +584,7 @@ def _download_error_caused_by(cause: Exception) -> DownloadError:
     ],
 )
 def test_is_resumable_transfer_error(err, expected):
-    assert engine.is_resumable_transfer_error(err) is expected
+    assert is_resumable_transfer_error(err) is expected
 
 
 class ScriptedYDL(ReplaysExtraction):

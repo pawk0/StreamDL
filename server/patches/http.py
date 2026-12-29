@@ -15,16 +15,12 @@ from yt_dlp.networking.exceptions import HTTPError, TransportError
 from yt_dlp.utils.networking import HTTPHeaderDict
 
 from server.diagnostics import redact_url, summarize_cookies, summarize_headers
-from server.diskspace import error_chain
+from server.errors import REDIRECTED_ATTR
 from server.patches.once import patch_once
 from server.ratelimit import REQUEST_GATE_PARAM, RequestGate
 from server.utils import fetch_site, get_header
 
 logger = logging.getLogger("video_dl.patches")
-
-
-# Set on an HTTPError whose request was redirected to a different path before it failed.
-_REDIRECTED_ATTR = "_video_dl_redirected"
 
 
 def _led_elsewhere(requested: str, answered: str) -> bool:
@@ -36,19 +32,6 @@ def _led_elsewhere(requested: str, answered: str) -> bool:
         return path(requested) != path(answered)
     except ValueError:
         return False
-
-
-def find_refused_redirect(err: BaseException) -> HTTPError | None:
-    """The HTTP 4xx error behind `err` that came from a different address than the one requested.
-
-    Sites answer an expired or refused stream link this way, with a redirect to a placeholder.
-    An HTTP 429 is left out: it asks to slow down and says nothing about the link.
-    """
-    return next((
-        e for e in error_chain(err)
-        if isinstance(e, HTTPError) and 400 <= e.status < 500 and e.status != 429
-        and getattr(e, _REDIRECTED_ATTR, False)
-    ), None)
 
 
 def _request_url(req: object) -> str | None:
@@ -136,7 +119,7 @@ def patch_http_headers() -> None:
         try:
             response = original_send(self, request)
         except HTTPError as exc:
-            setattr(exc, _REDIRECTED_ATTR, _led_elsewhere(request.url, exc.response.url))
+            setattr(exc, REDIRECTED_ATTR, _led_elsewhere(request.url, exc.response.url))
             response_headers = {
                 name: exc.response.headers[name]
                 for name in ("Server", "Content-Type", "Location", "Retry-After")

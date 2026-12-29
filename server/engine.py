@@ -14,8 +14,8 @@ from typing import Any, cast
 import yt_dlp
 from yt_dlp.cookies import LenientSimpleCookie
 from yt_dlp.networking import HEADRequest
-from yt_dlp.networking.exceptions import HTTPError, RequestError, SSLError, TransportError
-from yt_dlp.utils import ContentTooShortError, DownloadError, ReExtractInfo, replace_extension
+from yt_dlp.networking.exceptions import HTTPError, RequestError
+from yt_dlp.utils import DownloadError, ReExtractInfo, replace_extension
 
 from server.cleanup import release_file_handles
 from server.config import (
@@ -41,16 +41,21 @@ from server.diskspace import (
     SpaceEstimate,
     best_estimate,
     ensure_reserve,
-    error_chain,
     estimate_required_space,
+)
+from server.errors import (
+    find_refused_redirect,
+    find_server_error,
     find_space_error,
+    is_caused_by,
     is_disk_full_error,
+    is_resumable_transfer_error,
+    is_tls_cert_error,
 )
 from server.log_privacy import remember_extracted_ids, remember_title
 from server.patches import apply_ytdlp_patches
 from server.patches.completeness import EXPECTED_SIZE_PARAM
 from server.patches.decode import DECODE_CHECK_PARAM, DecodeCheck, DecodeCheckPP
-from server.patches.http import find_refused_redirect
 from server.patches.playable import LENGTH_WARNING_PARAM
 from server.patches.progress import FFMPEG_PROGRESS_PARAM
 from server.patches.stream_guard import FINISHED_STREAMS_PARAM
@@ -68,7 +73,6 @@ from server.utils import (
     get_header,
     get_unique_base,
     is_generic_title,
-    is_tls_cert_error,
     normalize_url,
     read_media_container_ext,
     sanitize_filename,
@@ -128,32 +132,10 @@ def file_access_backoff(n: int) -> float:
     return 0.1 * float(2 ** n)
 
 
-def find_server_error(err: BaseException) -> HTTPError | None:
-    """The HTTP 5xx response behind `err`, if any (yt-dlp wraps it in a DownloadError)."""
-    return next((e for e in error_chain(err) if isinstance(e, HTTPError) and 500 <= e.status < 600), None)
-
-
 def extraction_retry_wait(n: int, err: HTTPError) -> float:
     """Seconds before the n-th (0-based) metadata retry: the backoff, or a longer Retry-After."""
     asked = parse_retry_after(err.response.headers.get("Retry-After")) or 0.0
     return max(retry_backoff(n), min(asked, MAX_EXTRACTION_WAIT_SECONDS))
-
-
-def is_resumable_transfer_error(err: BaseException) -> bool:
-    """True when yt-dlp gave up on a dropped or truncated transfer that a fresh run could resume.
-
-    yt-dlp's retry budget is shared by the whole download and never resets on progress,
-    so servers that drop connections every few hundred KB exhaust it on large files.
-    """
-    if not isinstance(err, DownloadError):
-        return False
-    cause = err.exc_info[1] if err.exc_info else None
-    # TLS failures go straight to the TLS-mode handling instead of another run.
-    if isinstance(cause, SSLError) or is_tls_cert_error(err):
-        return False
-    if isinstance(cause, (ContentTooShortError, TransportError)):
-        return True
-    return "giving up after" in str(err).lower()
 
 
 def scope_cookie_header(cookiejar: http.cookiejar.CookieJar, cookie_header: str | None, url: str) -> int:
@@ -1235,17 +1217,12 @@ def _report_completed(task: DownloadTask, report_status: StatusReporter) -> None
     logger.info("Task %s completed successfully: %s", task.id, task.filename)
 
 
-def _stopped_by(err: BaseException, reason: type[DownloadCancelledError | DownloadPausedError]) -> bool:
-    """Whether `reason` ended the download. Its type tells, not its text: errors can quote a server's reply."""
-    return any(isinstance(e, reason) for e in error_chain(err))
-
-
 def _report_error(
     task: DownloadTask, err: Exception, download_dir: str, report_status: StatusReporter,
 ) -> None:
     """Report how a download that raised err ended: cancelled, paused or failed."""
-    is_cancelled = task.cancel_requested or _stopped_by(err, DownloadCancelledError)
-    is_paused = _stopped_by(err, DownloadPausedError)
+    is_cancelled = task.cancel_requested or is_caused_by(err, DownloadCancelledError)
+    is_paused = is_caused_by(err, DownloadPausedError)
     # A pause no longer applies once post-processing runs, so an error there is a real failure.
     if not is_cancelled and (is_paused or (task.pause_requested and not task.post_processing)):
         release_file_handles(task.tracked_files)

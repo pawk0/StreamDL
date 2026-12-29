@@ -228,6 +228,7 @@ StreamDL/
 │   ├── task.py                 # DownloadTask model & progress state
 │   ├── cleanup.py              # Windows handle release & temp file cleanup
 │   ├── diskspace.py            # Free-space probing, size estimates & admission checks
+│   ├── errors.py               # Error classification (disk full, TLS, resumable, ...)
 │   ├── remux.py                # MKV container for finished downloads
 │   ├── queue_view.py           # Queue counters & snapshot for /api/status, /api/queue & events
 │   ├── resolvers.py            # Generic resolver registry & TLS-policy URL opener
