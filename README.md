@@ -245,7 +245,8 @@ StreamDL/
 │   │   └── js/                 # Native ES modules (no build step)
 │   │       ├── app.js          # Dashboard initialization and wiring
 │   │       ├── queue.js        # EventSource subscription and explicit refresh serialization
-│   │       ├── tasks-view.js   # Task rendering, filters, and DOM reconciliation
+│   │       ├── tasks-view.js   # Stats, filters, and DOM reconciliation of the task list
+│   │       ├── task-card.js    # Markup of a task card
 │   │       ├── download-actions.js # Download forms and task controls
 │   │       ├── settings.js     # Settings and provider-list editor
 │   │       ├── settings-api.js # Load and save /api/settings (one client for both dialogs)

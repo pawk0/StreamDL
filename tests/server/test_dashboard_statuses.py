@@ -29,7 +29,7 @@ _ANY_COMPARISON = re.compile(rf"{_STATUS}\s*{_EQUALS}|{_EQUALS}\s*{_STATUS}")
 _ARRAY_INCLUDES = re.compile(rf"\[([^\[\]]*)\]\s*\.includes\(\s*{_STATUS}\s*\)")
 _LIST_INCLUDES = re.compile(rf"\b[A-Z_]+_STATUSES\s*\.includes\(\s*{_STATUS}\s*\)")
 _ANY_INCLUDES = re.compile(rf"\.includes\(\s*{_STATUS}\s*\)")
-_STATUS_LIST = re.compile(r"^const ([A-Z_]+_STATUSES) = \[([^\]]*)\];", re.MULTILINE)
+_STATUS_LIST = re.compile(r"^(?:export )?const ([A-Z_]+_STATUSES) = \[([^\]]*)\];", re.MULTILINE)
 # Where the dashboard names a task's badge class after its status.
 _STATUS_BADGE_CLASS = re.compile(r"`badge-\$\{(?:escapeHtml\()?task\.status\)?\}`")
 
@@ -164,7 +164,7 @@ def test_unrecognised_status_comparisons(source, expected):
 
 
 def test_status_lists_expand_spreads():
-    source = "const A_STATUSES = ['downloading'];\nconst B_STATUSES = ['queued', ...A_STATUSES];\n"
+    source = "export const A_STATUSES = ['downloading'];\nconst B_STATUSES = ['queued', ...A_STATUSES];\n"
     assert status_lists(source) == {"A_STATUSES": ["downloading"], "B_STATUSES": ["queued", "downloading"]}
 
 
