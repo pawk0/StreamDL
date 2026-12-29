@@ -103,6 +103,22 @@ def test_reset_for_retry_clears_the_attempt_but_keeps_the_output():
     assert task.status == "failed"
 
 
+def test_reset_for_run_clears_what_the_last_run_showed():
+    task = DownloadTask("again", "https://site.example/v")
+    left_behind = {
+        "speed": "1.0 MB/s", "speed_raw": 1, "eta": "00:09", "rate_limited": True, "active_fragments": 2,
+        "post_processing": True, "verifying": True, "verify_progress": 40.0,
+        "processing_step": "merging", "processing_progress": 50.0, "warning": "Shorter than the site says.",
+    }
+    fresh = {name: getattr(task, name) for name in left_behind}
+    for name, value in left_behind.items():
+        setattr(task, name, value)
+
+    task.reset_for_run()
+
+    assert {name: getattr(task, name) for name in left_behind} == fresh
+
+
 def test_clear_pause_requests_leaves_cancellation():
     task = make_task("resuming", cancel=True, pause=True, resume=True)
     task.clear_pause_requests()

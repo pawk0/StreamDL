@@ -240,6 +240,16 @@ class DownloadTask:
         self.rate_limited = False
         self.active_fragments = None
 
+    def reset_for_run(self) -> None:
+        """Clear what an earlier yt-dlp run left: one repeated after a failure extracts and downloads again."""
+        self.reset_transfer_stats()
+        self.post_processing = False
+        self.verifying = False
+        self.verify_progress = None
+        self.processing_step = None
+        self.processing_progress = None
+        self.warning = None
+
     def clear_pause_requests(self) -> None:
         """Drop a pending pause and resume once the task is re-queued, started or finished."""
         self.pause_requested = False

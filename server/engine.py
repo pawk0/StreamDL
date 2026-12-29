@@ -369,14 +369,7 @@ class _DownloadJob:
             "Task %s effective headers: %s; TLS mode=%s; fragment threads=%s",
             task.id, summarize_headers(opts["http_headers"]), self.tls_mode, opts["concurrent_fragment_downloads"],
         )
-        # A run repeated after a failure extracts and downloads again.
-        task.reset_transfer_stats()
-        task.post_processing = False
-        task.verifying = False
-        task.verify_progress = None
-        task.processing_step = None
-        task.processing_progress = None
-        task.warning = None
+        task.reset_for_run()
         opts[LENGTH_WARNING_PARAM] = self._warn
         opts[FFMPEG_PROGRESS_PARAM] = self._report_processed
         if self.settings["deep_verify"]:
