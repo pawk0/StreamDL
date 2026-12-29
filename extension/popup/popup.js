@@ -148,6 +148,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     showChoices();
   }
 
+  // The copied options do not keep the selection.
+  showChoices();
+
   // Preselect the server defaults, unless the user already changed the choice.
   let userChoseQuality = false;
   let userChoseFormat = false;

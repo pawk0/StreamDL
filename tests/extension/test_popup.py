@@ -52,6 +52,7 @@ MOCK_CHROME_JS = """
             lastError: null,
             sendMessage: (message, cb) => {
                 if (message.action === "GET_TAB_STREAMS") {
+                    if (config.workerSilent) return;
                     cb(config.workerDown ? undefined : { streams: config.streams });
                 } else if (message.action === "SEND_DOWNLOAD") {
                     window.__sentDownloads.push(message.payload);
@@ -750,6 +751,17 @@ def test_audio_and_mp3_are_chosen_together(browser):
         page.click("#btn-download-page")
         page.wait_for_function("window.__sentDownloads.length === 2")
         assert page.evaluate("window.__sentDownloads.map(d => [d.quality, d.format])") == [["audio", "mp3"], ["480p", "mp4"]]
+    finally:
+        page.close()
+
+
+def test_page_quality_starts_at_the_chosen_quality(browser):
+    # Neither the worker nor the server has answered, so nothing has rendered the choices again.
+    page = open_popup(browser, [], streams=[], workerSilent=True, status=lambda route: None)
+    try:
+        expect(page.locator("#btn-download-page")).to_be_enabled()
+        assert page.input_value("#select-quality") == "best"
+        assert page.input_value("#select-page-quality") == "best"
     finally:
         page.close()
 
