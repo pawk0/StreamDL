@@ -46,16 +46,19 @@ MOCK_CHROME_JS = """
     window.__sentDownloads = [];
     window.__sentTabIds = [];
     window.__clearedTabs = [];
+    window.__answerDownload = null;
     window.chrome = {
         runtime: {
             lastError: null,
             sendMessage: (message, cb) => {
                 if (message.action === "GET_TAB_STREAMS") {
-                    cb({ streams: config.streams });
+                    cb(config.workerDown ? undefined : { streams: config.streams });
                 } else if (message.action === "SEND_DOWNLOAD") {
                     window.__sentDownloads.push(message.payload);
                     window.__sentTabIds.push(message.tabId);
-                    cb((message.payload.warn_if_downloaded && config.warnResponse) || config.sendResponse || { success: true, task: { title: "Video", status: "queued" } });
+                    const answer = () => cb((message.payload.warn_if_downloaded && config.warnResponse) || config.sendResponse || { success: true, task: { title: "Video", status: "queued" } });
+                    if (config.holdDownloads) window.__answerDownload = answer;
+                    else answer();
                 } else if (message.action === "CLEAR_TAB_STREAMS") {
                     window.__clearedTabs.push(message.tabId);
                     cb({ success: true });
@@ -69,7 +72,7 @@ MOCK_CHROME_JS = """
             }
         },
         tabs: {
-            query: (q, cb) => cb([{ id: 1, title: config.tabTitle || "Video Page", url: "https://site.example.com/watch" }]),
+            query: (q, cb) => cb(config.tabs || [{ id: 1, title: config.tabTitle || "Video Page", url: "https://site.example.com/watch" }]),
             create: () => {}
         }
     };
@@ -614,6 +617,173 @@ def test_second_click_does_not_queue_twice(browser, button):
         expect(page.locator("#message-banner")).to_contain_text("Queued:")
         expect(page.locator(button)).to_be_enabled()
         assert page.evaluate("window.__sentDownloads.length") == 1
+    finally:
+        page.close()
+
+
+def test_settings_loaded_mid_click_do_not_allow_a_second_send(browser):
+    server = {"up": False}
+
+    def status(route):
+        if server["up"]:
+            route.fulfill(json={"active_count": 0})
+        else:
+            route.abort()
+
+    # The clock stands still, so only the click finds the server up, and then loads its settings,
+    # which renders the streams again while the download is being sent.
+    page = open_popup(browser, [], paused_clock=True, status=status, holdDownloads=True)
+    button = page.locator("#btn-download-stream")
+    try:
+        expect(page.locator("#server-status-text")).to_have_text("Offline")
+        server["up"] = True
+        button.click()
+        page.wait_for_function("window.__answerDownload !== null")
+        expect(button).to_be_disabled()
+        expect(button).to_have_text("Queuing...")
+        # Neither does picking another stream.
+        page.select_option("#select-stream-choice", STREAMS[1]["url"])
+        expect(button).to_be_disabled()
+
+        page.evaluate("window.__answerDownload()")
+        expect(button).to_be_enabled()
+        expect(button).to_have_text("Download Stream")
+        assert page.evaluate("window.__sentDownloads.length") == 1
+    finally:
+        page.close()
+
+
+def test_streams_cleared_while_sending_leave_nothing_to_download(browser):
+    page = open_popup(browser, [], holdDownloads=True)
+    try:
+        page.click("#btn-download-stream")
+        page.wait_for_function("window.__answerDownload !== null")
+        page.click("#btn-clear-streams")
+        page.evaluate("window.__answerDownload()")
+        expect(page.locator("#btn-download-stream-label")).to_have_text("Download Stream")
+        expect(page.locator("#btn-download-stream")).to_be_disabled()
+        expect(page.locator("#btn-copy-url")).to_be_disabled()
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize(
+    ("config", "badge", "filename", "message"),
+    [({"workerDown": True}, "Error", "No stream", "Could not reach the extension's background worker"),
+     ({"tabs": []}, "Error", "No stream", "Could not find the active tab"),
+     ({}, "None", "No stream", "No stream captured yet")],
+    ids=["worker-down", "no-tab", "no-streams"],
+)
+def test_nothing_to_show_says_why(browser, config, badge, filename, message):
+    page = open_popup(browser, [], streams=[], **config)
+    try:
+        text = page.locator("#stream-url-text")
+        expect(text).to_contain_text(message)
+        # A sentence breaks between words, a URL anywhere.
+        expect(text).to_have_css("word-break", "normal")
+        expect(page.locator("#stream-type-text")).to_have_text(badge)
+        expect(page.locator("#stream-filename")).to_have_text(filename)
+        for button in ("#btn-copy-url", "#btn-clear-streams", "#btn-download-stream"):
+            expect(page.locator(button)).to_be_disabled()
+    finally:
+        page.close()
+
+
+def test_stream_url_can_be_copied_and_breaks_anywhere(browser):
+    page = open_popup(browser, [])
+    try:
+        expect(page.locator("#btn-copy-url")).to_be_enabled()
+        expect(page.locator("#stream-url-text")).to_have_css("word-break", "break-all")
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("url", ["chrome://extensions/", "about:blank", "file:///C:/video.html", None])
+def test_only_web_pages_can_be_downloaded(browser, url):
+    tab = {"id": 1, "title": "Page", **({"url": url} if url else {})}
+    # A local file can still play a stream from the web.
+    page = open_popup(browser, [], tabs=[tab])
+    try:
+        show_other_options(page)
+        button = page.locator("#btn-download-page")
+        expect(button).to_be_disabled()
+        expect(button).to_have_attribute("title", "Only http and https pages can be downloaded.")
+        expect(page.locator("#select-page-quality")).to_be_disabled()
+        expect(page.locator("#btn-download-stream")).to_be_enabled()
+
+        page.click("#btn-clear-streams")
+        expect(page.locator("#stream-url-text")).to_have_text("No stream captured yet. Play video on the page.")
+    finally:
+        page.close()
+
+
+def test_audio_and_mp3_are_chosen_together(browser):
+    page = open_popup(browser, [], {"default_quality": "720p", "default_format": "mkv"}, streams=[PLAYLIST, STREAMS[1]])
+    quality, fmt = page.locator("#select-quality"), page.locator("#select-format")
+
+    def expect_choice(expected_quality, expected_format):
+        expect(quality).to_have_value(expected_quality)
+        expect(fmt).to_have_value(expected_format)
+
+    try:
+        expect_choice("720p", "mkv")
+        fmt.select_option("mp3")
+        expect_choice("audio", "mp3")
+        # Leaving audio by either field brings back the other's video choice.
+        fmt.select_option("mp4")
+        expect_choice("720p", "mp4")
+        quality.select_option("audio")
+        expect_choice("audio", "mp3")
+        quality.select_option("1080p")
+        expect_choice("1080p", "mp4")
+
+        # The same for a single file, whose page download has a quality field of its own.
+        page.select_option("#select-stream-choice", STREAMS[1]["url"])
+        show_other_options(page)
+        fmt.select_option("mp3")
+        expect_choice("audio", "mp3")
+        expect(page.locator("#select-page-quality")).to_have_value("audio")
+        page.click("#btn-download-stream")
+        page.wait_for_function("window.__sentDownloads.length === 1")
+        page.select_option("#select-page-quality", "480p")
+        expect_choice("best", "mp4")
+        page.click("#btn-download-page")
+        page.wait_for_function("window.__sentDownloads.length === 2")
+        assert page.evaluate("window.__sentDownloads.map(d => [d.quality, d.format])") == [["audio", "mp3"], ["480p", "mp4"]]
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("defaults", [("best", "mp3"), ("audio", "mp4")], ids=["mp3-format", "audio-quality"])
+def test_default_of_audio_sets_both_fields(browser, defaults):
+    page = open_popup(browser, [], {"default_quality": defaults[0], "default_format": defaults[1]})
+    try:
+        expect(page.locator("#select-quality")).to_have_value("audio")
+        expect(page.locator("#select-format")).to_have_value("mp3")
+    finally:
+        page.close()
+
+
+def test_defaults_that_load_late_do_not_override_a_choice_of_video(browser):
+    server = {"up": False}
+
+    def status(route):
+        if server["up"]:
+            route.fulfill(json={"active_count": 0})
+        else:
+            route.abort()
+
+    page = open_popup(
+        browser, [], {"default_quality": "audio", "default_format": "mp3"}, streams=[PLAYLIST, STREAMS[1]],
+        paused_clock=True, status=status,
+    )
+    try:
+        expect(page.locator("#server-status-text")).to_have_text("Offline")
+        page.select_option("#select-quality", "720p")
+        server["up"] = True
+        page.click("#btn-download-stream")
+        page.wait_for_function("window.__sentDownloads.length === 1")
+        assert page.evaluate("window.__sentDownloads.map(d => [d.quality, d.format])") == [["720p", "mp4"]]
     finally:
         page.close()
 
