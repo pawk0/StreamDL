@@ -272,6 +272,31 @@ def test_download_uses_default_quality_and_format(client, isolated_env):
     assert explicit.json()["task"]["format"] == "mp4"
 
 
+@pytest.mark.parametrize(("chosen", "defaults", "expected"), [
+    # Audio is always MP3 and MP3 is always audio.
+    (("720p", "mp3"), ("best", "mp4"), ("audio", "mp3")),
+    (("audio", "mkv"), ("best", "mp4"), ("audio", "mp3")),
+    ((None, "mp3"), ("720p", "mp4"), ("audio", "mp3")),
+    (("audio", None), ("best", "mkv"), ("audio", "mp3")),
+    ((None, None), ("best", "mp3"), ("audio", "mp3")),
+    ((None, None), ("audio", "mp4"), ("audio", "mp3")),
+    # A default that means audio gives way to a chosen video quality or format.
+    (("720p", None), ("best", "mp3"), ("720p", "mp4")),
+    (("720p", None), ("audio", "mkv"), ("720p", "mkv")),
+    ((None, "mkv"), ("audio", "mp4"), ("best", "mkv")),
+    ((None, "mkv"), ("720p", "mp3"), ("720p", "mkv")),
+])
+def test_audio_and_mp3_mean_the_same_download(client, isolated_env, chosen, defaults, expected):
+    save_settings({"default_quality": defaults[0], "default_format": defaults[1]})
+    body = {key: value for key, value in zip(("quality", "format"), chosen, strict=True) if value}
+
+    response = client.post("/api/download", json={"url": "https://media.example.com/a.m3u8", "title": "A", **body})
+
+    assert response.status_code == 200
+    task = response.json()["task"]
+    assert (task["quality"], task["format"]) == expected
+
+
 @pytest.mark.parametrize(("select_id", "choices"), [
     ("select-quality", VALID_QUALITIES),
     ("setting-quality", VALID_QUALITIES),

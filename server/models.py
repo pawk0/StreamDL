@@ -49,7 +49,8 @@ class DownloadRequest(BaseModel):
     )
     url: str
     title: str | None = None
-    # Omitted values fall back to the default_quality / default_format settings.
+    # Omitted values fall back to the default_quality / default_format settings. "audio" and
+    # "mp3" each mean an MP3 of the sound, whatever the other says (see choose_output).
     quality: Quality | None = None
     format: MediaFormat | None = None
     headers: dict[str, str] | None = None
