@@ -17,15 +17,10 @@ from server.config import (
 )
 from server.engine import execute_download
 from server.errors import is_tls_cert_error
+from server.hosts import host_matches_pattern, is_domain_or_subdomain, registrable_domain, site_label
 from server.providers.doodstream import resolve_doodstream
 from server.resolvers import open_url_with_tls_policy
 from server.task import DownloadTask
-from server.utils import (
-    host_matches_pattern,
-    is_domain_or_subdomain,
-    registrable_domain,
-    site_label,
-)
 from server.ydl_options import build_ydl_options
 from tests.host_cases import (
     DOMAIN_OR_SUBDOMAIN_CASES,

@@ -39,7 +39,8 @@ from yt_dlp.networking.exceptions import (
 from yt_dlp.utils import DownloadError, RetryManager, int_or_none, parse_http_range
 
 from server.diagnostics import redact_message
-from server.utils import foreign_payload, format_bytes, read_foreign_payload, read_text_payload, text_payload
+from server.file_type import foreign_payload, read_foreign_payload, read_text_payload, text_payload
+from server.utils import format_bytes
 
 logger = logging.getLogger("video_dl.stream_guard")
 

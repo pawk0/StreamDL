@@ -4,7 +4,8 @@ from typing import Any
 import pytest
 
 from server.config import DEFAULT_PROVIDERS, DOODSTREAM_DOMAINS, match_provider
-from server.utils import format_bytes, url_origin
+from server.hosts import url_origin
+from server.utils import format_bytes
 from tests.host_cases import (
     DOMAIN_OR_SUBDOMAIN_CASES,
     HOST_PATTERN_CASES,
