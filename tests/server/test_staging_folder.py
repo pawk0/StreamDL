@@ -9,6 +9,7 @@ import yt_dlp
 
 from server.cleanup import cleanup_task_files
 from server.config import save_settings
+from server.engine import _settle_output
 from server.task import DownloadTask
 from server.utils import STAGING_DIR_NAME, effective_download_dir, get_unique_base, staging_dir
 from server.ydl_options import build_ydl_options
@@ -169,3 +170,39 @@ def test_effective_download_dir_is_where_yt_dlp_writes(tmp_path, monkeypatch, fo
         assert str(Path(staging_dir(effective)) / "Clip.mp4") == ydl.get_output_path("temp", "Clip.mp4")
     assert Path(effective).is_relative_to(home)
     assert effective_download_dir(effective) == effective
+
+
+@pytest.mark.parametrize(("seen", "planned", "downloads", "expected"), [
+    # The file after post-processing outranks every other name.
+    (f"{STAGING_DIR_NAME}/a.webm", "a.webm", [{"_filename": "a.webm", "filepath": "a.mp3"}], "a.mp3"),
+    ("a.webm", "a.webm", [{"filepath": "a.mp3"}], "a.mp3"),
+    # Without it, a file seen in the download folder stays the result.
+    ("seen.mp4", "a.mp4", [{"_filename": "a.mp4"}], "seen.mp4"),
+    # A staged path is not a result: the planned name is, the video's own first.
+    (f"{STAGING_DIR_NAME}/a.mp4", "a.mp4", [{"_filename": "b.mp4"}], "a.mp4"),
+    (f"{STAGING_DIR_NAME}/a.mp4", None, [{"_filename": "b.mp4"}], "b.mp4"),
+    (None, "a.mp4", None, "a.mp4"),
+    # Nothing usable reported.
+    (f"{STAGING_DIR_NAME}/a.mp4", None, [{"_filename": None, "filepath": None}], None),
+    (f"{STAGING_DIR_NAME}/a.mp4", None, [], None),
+])
+def test_settled_output_file(tmp_path, seen, planned, downloads, expected):
+    def path(name):
+        return name and str(tmp_path / name)
+
+    task = DownloadTask("settle", "https://site.example/v")
+    if seen:
+        task.set_output(path(seen))
+    info = {
+        "_filename": path(planned),
+        "requested_downloads": downloads and [{k: path(v) for k, v in entry.items()} for entry in downloads],
+    }
+
+    _settle_output(task, info, str(tmp_path / STAGING_DIR_NAME))
+
+    assert task.filepath == path(expected)
+    if expected:
+        assert task.filename == expected
+    # Cleanup must find every reported file, not only the result.
+    reported = {planned, *(name for entry in downloads or () for name in entry.values())} - {None}
+    assert task.tracked_files == {path(name) for name in reported}

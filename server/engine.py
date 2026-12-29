@@ -2,7 +2,7 @@ import gc
 import logging
 import math
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -193,53 +193,38 @@ def _only_video(info: Mapping[str, Any]) -> Mapping[str, Any]:
     return info
 
 
+def _reported_paths(results: Iterable[Mapping[str, Any]], key: str) -> list[str]:
+    """The paths yt-dlp's results give under `key`; it leaves out what it did not get to."""
+    return [path for result in results if isinstance(path := result.get(key), str)]
+
+
 def _settle_output(task: DownloadTask, info: Mapping[str, Any], staging: str) -> None:
     """Track the files a finished run reports and point the task at its final output.
 
     Raises DownloadError when yt-dlp left the result in the staging folder.
     """
-    # Track files from info dict
-    main_fn = info.get("_filename")
-    if isinstance(main_fn, str):
-        task.track(main_fn)
-    req_downloads = info.get("requested_downloads")
-    final_fn = None
-    if isinstance(req_downloads, list):
-        for req in req_downloads:
-            if isinstance(req, dict):
-                req_fn = req.get("_filename")
-                if isinstance(req_fn, str):
-                    task.track(req_fn)
-                # "filepath" is the output after post-processing (e.g. the MP3).
-                post_fn = req.get("filepath")
-                if isinstance(post_fn, str):
-                    task.track(post_fn)
-                    final_fn = post_fn
+    downloads = info.get("requested_downloads") or ()
+    planned = _reported_paths((info, *downloads), "_filename")
+    # The output after post-processing (e.g. the MP3).
+    finished = _reported_paths(downloads, "filepath")
+    for path in (*planned, *finished):
+        task.track(path)
 
     # Paths seen while downloading point into the staging folder, not at the result.
     if task.filepath and _is_staged(task.filepath, staging):
         task.filepath = None
-    # Prefer the post-processed output; otherwise keep the file detected while downloading
-    if final_fn:
-        task.set_output(final_fn)
-    elif not task.filepath and isinstance(main_fn, str):
-        task.set_output(main_fn)
-    elif not task.filepath and isinstance(req_downloads, list) and req_downloads:
-        req = req_downloads[0]
-        if isinstance(req, dict):
-            req_fn = req.get("_filename")
-            if isinstance(req_fn, str):
-                task.set_output(req_fn)
+    if finished:
+        task.set_output(finished[-1])
+    elif planned and not task.filepath:
+        task.set_output(planned[0])
 
     # yt-dlp only warns when it cannot move the result out of the staging folder
     # (a file with that name appeared in the download folder meanwhile).
-    if task.filepath:
-        left_behind = Path(staging) / Path(task.filepath).name
-        if left_behind.exists():
-            raise DownloadError(
-                f"Finished file was kept in {staging} because "
-                f"{task.filepath} already exists. Move or rename one of them."
-            )
+    if task.filepath and (Path(staging) / Path(task.filepath).name).exists():
+        raise DownloadError(
+            f"Finished file was kept in {staging} because "
+            f"{task.filepath} already exists. Move or rename one of them."
+        )
 
 
 def _require_single_video(info: Mapping[str, Any]) -> None:

@@ -6,7 +6,7 @@ from yt_dlp import YoutubeDL
 from server.config import match_provider, save_settings
 from server.task import DownloadTask
 from server.utils import fetch_site, url_origin
-from server.ydl_options import build_ydl_options
+from server.ydl_options import DEFAULT_HTTP_HEADERS, build_ydl_options
 
 # A provider the user adds in Settings; only providers with their own code ship as defaults.
 LULUSTREAM_PROVIDER = {
@@ -208,6 +208,15 @@ def test_build_ydl_options_case_insensitive_and_custom_origin():
     assert headers["User-Agent"] == "MyCustomBrowser/2.0"
     # Cookies travel through the scoped cookie jar, not the deprecated yt-dlp header option.
     assert "Cookie" not in headers
+
+
+def test_build_ydl_options_keeps_other_headers_and_skips_empty_ones():
+    task = DownloadTask("other-headers", "https://example.com/stream.m3u8")
+    captured = {"x-token": "abc", "USER-AGENT": "", "Referer": "", "Cookie": "a=1"}
+
+    headers = build_ydl_options(task, "d", lambda d: None, lambda d: None, custom_headers=captured)["http_headers"]
+
+    assert headers == {**DEFAULT_HTTP_HEADERS, "x-token": "abc"}
 
 
 def test_api_download_headers_propagation(client, manager):

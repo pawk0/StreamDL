@@ -39,6 +39,9 @@ DEFAULT_HTTP_HEADERS: dict[str, str] = {
     "Sec-Fetch-Site": "cross-site",
 }
 
+# The spelling used for captured headers that replace a default or are read again here.
+_HEADER_SPELLINGS = {name.lower(): name for name in ("User-Agent", "Referer", "Origin", "Accept-Language")}
+
 # Resolution caps for the capped video quality presets; any other video quality means "best".
 MAX_RESOLUTION_BY_QUALITY: dict[str, int] = {
     "2160p": 2160, "1440p": 1440, "1080p": 1080, "720p": 720, "480p": 480,
@@ -93,6 +96,47 @@ def scope_cookie_header(cookiejar: http.cookiejar.CookieJar, cookie_header: str 
     return count
 
 
+def _format_options(quality: str, fmt: str) -> dict[str, Any]:
+    """The options that select a task's format(s) and convert them to what the user chose."""
+    if quality == "audio":
+        return {
+            "format": "bestaudio/best",
+            "postprocessors": [{
+                "key": "FFmpegExtractAudio",
+                "preferredcodec": AUDIO_CODEC,
+                "preferredquality": str(MP3_QUALITY_KBPS),
+            }],
+        }
+
+    opts: dict[str, Any] = {"format": "bestvideo*+bestaudio/best"}
+    max_resolution = MAX_RESOLUTION_BY_QUALITY.get(quality)
+    if max_resolution is not None:
+        # Sorting prefers the best format within the cap, then the smallest above it, so a
+        # preset never leaves nothing to download, as a height filter does. "res" is the
+        # smaller dimension: a portrait 720x1280 video counts as 720p. "lang" stays ahead of
+        # it, as in yt-dlp's default order, so the cap does not switch to a dubbed version.
+        opts["format_sort"] = ["lang", f"res:{max_resolution}"]
+    if fmt in {"mp4", "mkv"}:
+        opts["merge_output_format"] = fmt
+    return opts
+
+
+def _request_headers(captured: Mapping[str, str] | None) -> dict[str, str]:
+    """The captured headers over a browser's defaults, without the Cookie header.
+
+    scope_cookie_header() loads that into the cookie jar; yt-dlp deprecates it as a header.
+    """
+    headers = dict(DEFAULT_HTTP_HEADERS)
+    for name, value in (captured or {}).items():
+        if value and name.lower() != "cookie":
+            headers[_HEADER_SPELLINGS.get(name.lower(), name)] = value
+
+    # Derive a missing Origin from the Referer, as a browser forms it: never with credentials.
+    if "Origin" not in headers and (origin := url_origin(headers.get("Referer", ""))):
+        headers["Origin"] = origin
+    return headers
+
+
 def build_ydl_options(
     task: DownloadTask,
     download_dir: str,
@@ -109,31 +153,34 @@ def build_ydl_options(
     # Relative to paths["home"]: an absolute template would make yt-dlp ignore the staging folder.
     out_template = f"{clean_base}.%(ext)s" if clean_base else "%(title).150s.%(ext)s"
 
-    if tls_mode is None or concurrent_fragments is None:
-        settings = load_settings()
-        if tls_mode is None:
-            tls_mode = settings["tls_mode"]
-        if concurrent_fragments is None:
-            concurrent_fragments = settings["concurrent_fragment_downloads"]
-    concurrent_fragments = clamp_concurrent_fragments(concurrent_fragments)
-    nocheckcertificate = (tls_mode == "permissive")
+    if tls_mode is None:
+        tls_mode = load_settings()["tls_mode"]
+    if concurrent_fragments is None:
+        concurrent_fragments = load_settings()["concurrent_fragment_downloads"]
 
-    ydl_opts: dict[str, Any] = {
+    return {
+        **_format_options(task.quality.lower(), task.format.lower()),
+        "http_headers": _request_headers(custom_headers),
+        "concurrent_fragment_downloads": clamp_concurrent_fragments(concurrent_fragments),
         "outtmpl": task.output_template or out_template,
         # Unfinished files stay in the staging folder; yt-dlp moves the finished file into
         # the download folder in one rename (same drive), so it never shows half-written files.
         "paths": {"home": download_dir, "temp": STAGING_DIR_NAME},
         "progress_hooks": [progress_hook],
         "postprocessor_hooks": [postprocessor_hook],
+        "logger": YtdlpLogger(task.id),
+        "verbose": verbose_ytdlp(),
         "quiet": True,
         "no_warnings": True,
+        # Keep UI progress hooks active while avoiding a console line for each update.
+        "noprogress": True,
         # yt-dlp colors its "ERROR:" prefix when the console supports it, and that prefix is
         # part of the raised error's text, which the dashboard shows.
         "color": "never",
         # Also sanitizes paths["home"]; effective_download_dir (server/utils.py) mirrors it.
         "windowsfilenames": True,
         "restrictfilenames": False,
-        "nocheckcertificate": nocheckcertificate,
+        "nocheckcertificate": tls_mode == "permissive",
         # Trust the system's certificates, as browsers do, not the list in the certifi package: a
         # company network or virus scanner that inspects HTTPS adds its own certificate only there.
         "compat_opts": ["no-certifi"],
@@ -160,66 +207,6 @@ def build_ydl_options(
             "http": retry_backoff, "fragment": retry_backoff, "file_access": file_access_backoff,
         },
     }
-    ydl_opts["logger"] = YtdlpLogger(task.id)
-    ydl_opts["verbose"] = verbose_ytdlp()
-    # Keep UI progress hooks active while avoiding a console line for each update.
-    ydl_opts["noprogress"] = True
-
-    # Format / Quality configuration
-    q = task.quality.lower()
-    target_fmt = task.format.lower()
-
-    if q == "audio":
-        ydl_opts["format"] = "bestaudio/best"
-        ydl_opts["postprocessors"] = [{
-            "key": "FFmpegExtractAudio",
-            "preferredcodec": AUDIO_CODEC,
-            "preferredquality": str(MP3_QUALITY_KBPS),
-        }]
-    else:
-        ydl_opts["format"] = "bestvideo*+bestaudio/best"
-        max_resolution = MAX_RESOLUTION_BY_QUALITY.get(q)
-        if max_resolution is not None:
-            # Sorting prefers the best format within the cap, then the smallest above it, so a
-            # preset never leaves nothing to download, as a height filter does. "res" is the
-            # smaller dimension: a portrait 720x1280 video counts as 720p. "lang" stays ahead of
-            # it, as in yt-dlp's default order, so the cap does not switch to a dubbed version.
-            ydl_opts["format_sort"] = ["lang", f"res:{max_resolution}"]
-        if target_fmt in ["mp4", "mkv"]:
-            ydl_opts["merge_output_format"] = target_fmt
-
-    # Prepare HTTP headers with modern browser defaults and CORS player semantics
-    headers = dict(DEFAULT_HTTP_HEADERS)
-    if custom_headers:
-        for k, v in custom_headers.items():
-            if not v:
-                continue
-            k_lower = k.lower()
-            if k_lower == "user-agent":
-                headers["User-Agent"] = v
-            elif k_lower == "referer":
-                headers["Referer"] = v
-            elif k_lower == "origin":
-                headers["Origin"] = v
-            elif k_lower == "cookie":
-                # Loaded into the cookie jar by scope_cookie_header(); yt-dlp deprecates the header.
-                continue
-            elif k_lower == "accept-language":
-                headers["Accept-Language"] = v
-            else:
-                headers[k] = v
-
-    # Derive a missing Origin from the Referer, as a browser forms it: never with credentials.
-    referer_val = headers.get("Referer")
-    if referer_val and not headers.get("Origin"):
-        origin = url_origin(referer_val)
-        if origin:
-            headers["Origin"] = origin
-
-    ydl_opts["http_headers"] = headers
-    ydl_opts["concurrent_fragment_downloads"] = concurrent_fragments
-
-    return ydl_opts
 
 
 def task_ydl_options(
