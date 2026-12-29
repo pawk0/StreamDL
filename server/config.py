@@ -10,10 +10,10 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, TypedDict, get_args
 
+from server.errors import is_tls_cert_error
 from server.utils import (
     effective_download_dir,
     host_matches_pattern,
-    is_tls_cert_error,
     registrable_domain,
 )
 

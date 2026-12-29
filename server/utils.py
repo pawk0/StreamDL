@@ -1,7 +1,5 @@
 import ipaddress
 import re
-import ssl
-import urllib.error
 import urllib.parse
 from collections.abc import Mapping
 from pathlib import Path
@@ -308,39 +306,6 @@ def host_matches_pattern(hostname: str | None, pattern: str) -> bool:
         return False
     label = site_label(hostname)
     return label == core or (len(core) >= 3 and label.startswith(core))
-
-
-# Messages that name a certificate verification failure in any error.
-_CERT_FAILURE_MARKERS = (
-    "certificate verify failed",
-    "certificate_verify_failed",
-    "ssl: certificate",
-    "certificateverifyerror",
-)
-# Certificate problems recognized only in errors already known to come from TLS or a URL fetch.
-_CERT_DETAIL_MARKERS = ("self signed", "self-signed", "expired", "hostname mismatch")
-
-
-def _mentions_any(err: object, markers: tuple[str, ...]) -> bool:
-    text = str(err).lower()
-    return any(marker in text for marker in markers)
-
-
-def is_tls_cert_error(err: BaseException | None) -> bool:
-    """Checks whether an exception represents an SSL/TLS certificate verification failure."""
-    if err is None:
-        return False
-    if isinstance(err, ssl.SSLCertVerificationError):
-        return True
-    if isinstance(err, urllib.error.URLError):
-        if isinstance(err.reason, BaseException) and is_tls_cert_error(err.reason):
-            return True
-        if _mentions_any(err.reason, _CERT_FAILURE_MARKERS + _CERT_DETAIL_MARKERS):
-            return True
-    if isinstance(err, ssl.SSLError) and _mentions_any(err, ("certificate", *_CERT_DETAIL_MARKERS)):
-        return True
-    return _mentions_any(err, _CERT_FAILURE_MARKERS)
-
 
 
 # How much of a finished file is read to tell a media file from a text response.
