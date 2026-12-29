@@ -2,8 +2,6 @@ import gc
 import http.cookiejar
 import logging
 import math
-import re
-import threading
 import time
 import urllib.parse
 from collections.abc import Callable, Iterator, Mapping
@@ -15,10 +13,12 @@ import yt_dlp
 from yt_dlp.cookies import LenientSimpleCookie
 from yt_dlp.networking import HEADRequest
 from yt_dlp.networking.exceptions import HTTPError, RequestError
-from yt_dlp.utils import DownloadError, ReExtractInfo, replace_extension
+from yt_dlp.utils import DownloadError, ReExtractInfo
 
 from server.cleanup import release_file_handles
 from server.config import (
+    AUDIO_CODEC,
+    MP3_QUALITY_KBPS,
     Settings,
     clamp_concurrent_fragments,
     load_settings,
@@ -55,20 +55,28 @@ from server.errors import (
 from server.log_privacy import remember_extracted_ids, remember_title
 from server.patches import apply_ytdlp_patches
 from server.patches.completeness import EXPECTED_SIZE_PARAM
-from server.patches.decode import DECODE_CHECK_PARAM, DecodeCheck, DecodeCheckPP
+from server.patches.decode import DECODE_CHECK_PARAM, DecodeCheck
 from server.patches.playable import LENGTH_WARNING_PARAM
 from server.patches.progress import FFMPEG_PROGRESS_PARAM
 from server.patches.stream_guard import FINISHED_STREAMS_PARAM
+from server.progress import ProgressTracker
 from server.providers import resolve_url
 from server.ratelimit import REQUEST_GATE_PARAM, WAIT_POLL_SECONDS, RequestGate, group_held, parse_retry_after
-from server.remux import MKV, MKV_REMUXER, MkvRemuxerPP, needs_mkv_remux
+from server.remux import MKV, MkvRemuxerPP, needs_mkv_remux
 from server.resolvers import UrlResolver
 from server.streams import stream_type_from_info
-from server.task import DownloadTask, ProcessingStep, WorkerStatus, apply_worker_status
+from server.task import (
+    DownloadCancelledError,
+    DownloadPausedError,
+    DownloadTask,
+    StatusReporter,
+    apply_worker_status,
+    raise_if_cancelled,
+    raise_if_interrupted,
+)
 from server.utils import (
     FALLBACK_USER_AGENT,
     STAGING_DIR_NAME,
-    format_bytes,
     format_eta,
     get_header,
     get_unique_base,
@@ -113,10 +121,6 @@ FILE_ACCESS_RETRIES = 5
 # wait its Retry-After header can ask for between two of them.
 EXTRACTION_RETRIES = 4
 MAX_EXTRACTION_WAIT_SECONDS = 60.0
-
-# Codec (also the file extension) and bitrate (kbit/s) audio-only downloads are converted to.
-AUDIO_CODEC = "mp3"
-MP3_QUALITY_KBPS = 192
 
 # How often a running download re-checks that free space is still above the reserve.
 DISK_CHECK_INTERVAL_SECONDS = 2.0
@@ -297,20 +301,9 @@ def build_ydl_options(
     return ydl_opts
 
 
-class DownloadPausedError(Exception):
-    """Stop the worker while preserving partial files for a later attempt."""
-
-
-class DownloadCancelledError(Exception):
-    """Raised when a download task is cancelled by user."""
-
-
 class NotASingleVideoError(Exception):
     """The link leads to several videos, or to none, but a task saves exactly one file."""
 
-
-# Applies a status the worker reports (see apply_worker_status); False means it was cancelled.
-StatusReporter = Callable[[DownloadTask, WorkerStatus, str | None], bool]
 
 # Returns a collision-free stem for the task's output in download_dir and claims it for that task.
 NameClaimer = Callable[[DownloadTask, str, str], str]
@@ -389,25 +382,6 @@ def claim_unreserved_name(task: DownloadTask, download_dir: str, stem: str) -> s
     return get_unique_base(download_dir, stem)
 
 
-def raise_if_cancelled(task: DownloadTask) -> None:
-    """Raise once the user has asked to cancel the task."""
-    if task.cancel_requested:
-        raise DownloadCancelledError("Download cancelled by user.")
-
-
-def raise_if_interrupted(task: DownloadTask) -> None:
-    """Raise once the user has asked to cancel or pause the task.
-
-    Only for points a later run can continue from: before and while a stream downloads. Once
-    a stream is complete, use raise_if_cancelled. Stopping there would save nothing (ffmpeg
-    runs to its end anyway), and yt-dlp cannot continue post-processing: it skips the HLS
-    remux, leaves merged streams behind, or downloads again a file already delivered.
-    """
-    raise_if_cancelled(task)
-    if task.pause_requested:
-        raise DownloadPausedError("Download paused by user.")
-
-
 class DiskReserveCheck:
     """Stops a running download once free space drops below the reserve.
 
@@ -425,218 +399,6 @@ class DiskReserveCheck:
             return
         self._last_check = now
         ensure_reserve(self._directory, self._min_free_bytes)
-
-
-# How recently a fragment worker must have reported to count as downloading a fragment.
-# yt-dlp reports each block read; blocks are sized for about a second of transfer.
-ACTIVE_FRAGMENT_WINDOW_SECONDS = 3.0
-
-# yt-dlp's names for the post-processors the dashboard has a text for.
-PROCESSING_STEPS: dict[str, ProcessingStep] = {
-    "Merger": "merging", "ExtractAudio": "converting", MKV_REMUXER: "remuxing",
-}
-
-
-class ProgressTracker:
-    """Applies yt-dlp's progress and post-processor hook calls to a task.
-
-    on_progress and on_postprocess are the hooks handed to yt-dlp. With
-    concurrent_fragment_downloads > 1, yt-dlp calls on_progress from every fragment worker
-    at once, so the tracker changes its own state and the task's only under one lock.
-
-    yt-dlp does not report how many fragments are in flight, only the configured thread
-    cap, and it uses fewer threads than that cap (one per stream when it splits the cap
-    between simultaneous streams, none once the fragments run out, one for ffmpeg or a
-    progressive file). Each fragment worker calls the hook from its own thread, so the
-    tracker counts the threads that reported within ACTIVE_FRAGMENT_WINDOW_SECONDS.
-
-    saved_new_data tells whether a failed run made progress worth another run.
-    """
-
-    def __init__(
-        self,
-        task: DownloadTask,
-        report_status: StatusReporter,
-        check_disk: Callable[[], None] | None = None,
-        clock: Callable[[], float] = time.monotonic,
-    ) -> None:
-        self._task = task
-        self._report_status = report_status
-        self._check_disk = check_disk
-        self._lock = threading.Lock()
-        # Highest byte count and percentage seen per stream file. Separate video/audio downloads
-        # each report their own counters, so progress is only comparable within the same file.
-        self._high_water: dict[str, int] = {}
-        self._progress: dict[str, float] = {}
-        # Whether an unfragmented stream passed its previous byte count since the last saved_new_data call.
-        self._new_bytes = False
-        # Fragmented stream files by .part path: the finished file's path and the most
-        # data seen saved in either.
-        self._fragmented: dict[str, tuple[str | None, int]] = {}
-        self._clock = clock
-        # Last progress call per fragment worker thread, by thread ident.
-        self._fragment_workers: dict[int, float] = {}
-
-    def saved_new_data(self) -> bool:
-        """Whether a stream file holds more data than at the previous call, or than when first seen.
-
-        An unfragmented download writes each byte it reports. yt-dlp's counter for a fragmented
-        one also counts fragments still in flight, fragments finished behind a stalled one and
-        partial attempts at a fragment, so only fragments appended to the file count there.
-        """
-        with self._lock:
-            grew = self._new_bytes
-            self._new_bytes = False
-            for part, (final, most) in self._fragmented.items():
-                size = _saved_size(part, final)
-                if size > most:
-                    self._fragmented[part] = (final, size)
-                    grew = True
-            return grew
-
-    def on_progress(self, d: Mapping[str, Any]) -> None:
-        # Snapshot first: other fragment threads keep mutating yt-dlp's shared dict.
-        d = dict(d)
-        task = self._task
-        hook_status = d.get("status")
-        fn = d.get("filename")
-        tmpfn = d.get("tmpfilename")
-        with self._lock:
-            if fn:
-                task.track(fn)
-                if not task.filename:
-                    task.set_output(fn)
-            if tmpfn:
-                task.track(tmpfn)
-
-            if hook_status == "downloading":
-                raise_if_interrupted(task)
-                if self._check_disk is not None:
-                    self._check_disk()
-                self._apply_progress(d, tmpfn or fn, fn)
-            elif hook_status == "finished":
-                # A pause waits: this may be the last stream. If another one follows, its
-                # first request or progress call pauses the task.
-                raise_if_cancelled(task)
-                self._fragment_workers.clear()
-                task.active_fragments = None
-                self._report_status(task, "processing", None)
-                task.progress = 100.0
-                task.speed = "Finalizing..."
-                task.speed_raw = 0
-                task.eta = "00:00"
-                task.rate_limited = False
-                if fn:
-                    task.set_output(fn)
-
-    def on_postprocess(self, d: Mapping[str, Any]) -> None:
-        # yt-dlp passes the file a post-processor works on in info_dict. Its "finished" call
-        # reuses the info from before the run, so the final path comes from extract_info.
-        info = d.get("info_dict") or {}
-        fn = info.get("filepath")
-        task = self._task
-        with self._lock:
-            task.verifying = d.get("status") == "started" and d.get("postprocessor") == DecodeCheckPP.pp_key()
-            task.verify_progress = None
-            task.processing_step = (
-                PROCESSING_STEPS.get(str(d.get("postprocessor"))) if d.get("status") == "started" else None
-            )
-            task.processing_progress = None
-            if isinstance(fn, str):
-                task.track(fn)
-                converted_ext = {"ExtractAudio": AUDIO_CODEC, MKV_REMUXER: MKV}.get(str(d.get("postprocessor")))
-                if d.get("status") == "started" and converted_ext:
-                    # ffmpeg writes the converted file in place and leaves it half-written if it
-                    # fails, so track it before it exists for cleanup to find.
-                    task.track(replace_extension(fn, converted_ext, info.get("ext")))
-
-            # Too late to pause: the download is complete, so the task finishes instead.
-            raise_if_cancelled(task)
-            # Post-processors run once every stream is downloaded. The progress hook's
-            # "finished" call cannot tell this: it comes once per stream, so a separate
-            # audio stream may still follow it.
-            if d.get("status") == "started" and not task.post_processing:
-                task.post_processing = True
-                # Already "processing"; the report lets the manager hand the provider slot on.
-                if not self._report_status(task, "processing", None):
-                    raise DownloadCancelledError("Download cancelled by user.")
-
-    def _apply_progress(self, d: Mapping[str, Any], stream_key: str | None, final: str | None) -> None:
-        """Copy one "downloading" call onto the task. The caller holds the lock."""
-        task = self._task
-        # A playlist's next entry, for one, downloads again after post-processing.
-        task.post_processing = False
-        self._report_status(task, "downloading", None)
-        downloaded = d.get("downloaded_bytes") or 0
-        total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
-        speed = d.get("speed") or 0
-        eta = d.get("eta")
-
-        # Handle HLS fragments progress if byte count isn't available
-        frag_index = d.get("fragment_index")
-        frag_count = d.get("fragment_count")
-
-        progress: float | None = None
-        if total > 0:
-            progress = round((downloaded / total) * 100, 1)
-            task.total_bytes = total
-        elif frag_count and frag_count > 0:
-            progress = round(((frag_index or 0) / frag_count) * 100, 1)
-        elif "_percent_str" in d:
-            try:
-                progress = float(re.sub(r'[^\d.]', '', d["_percent_str"]))
-            except (ValueError, TypeError) as e:
-                logger.debug("Failed to parse percent string %s: %s", d.get("_percent_str"), e)
-
-        if stream_key:
-            fragmented = frag_index is not None or frag_count is not None
-            if fragmented and stream_key not in self._fragmented:
-                # Nothing is appended before a run's first call, so this is the run's starting point.
-                self._fragmented[stream_key] = (final, _saved_size(stream_key, final))
-            if downloaded > self._high_water.get(stream_key, 0):
-                self._high_water[stream_key] = downloaded
-                if not fragmented:
-                    self._new_bytes = True
-            downloaded = self._high_water.get(stream_key, downloaded)
-            # yt-dlp re-estimates fragmented totals as fragments land (faster with parallel
-            # fragments), so a raw ratio can dip; the bar only moves forward within a file.
-            if progress is not None:
-                progress = max(progress, self._progress.get(stream_key, 0.0))
-                self._progress[stream_key] = progress
-
-        if progress is not None:
-            task.progress = min(progress, 100.0)
-        task.downloaded_bytes = downloaded
-        task.speed_raw = speed
-        task.speed = f"{format_bytes(speed)}/s" if speed else "Calculating..."
-        task.eta = format_eta(eta)
-        # yt-dlp's reading replaces the cooldown countdown; a held request shows it again.
-        task.rate_limited = False
-        task.active_fragments = self._count_fragment_workers(frag_index, frag_count)
-
-    def _count_fragment_workers(self, frag_index: object, frag_count: object) -> int | None:
-        """Fragment worker threads that reported lately; None for a download without fragments.
-
-        The caller holds the lock.
-        """
-        if frag_index is None and frag_count is None:
-            return None
-        now = self._clock()
-        self._fragment_workers[threading.get_ident()] = now
-        cutoff = now - ACTIVE_FRAGMENT_WINDOW_SECONDS
-        self._fragment_workers = {k: t for k, t in self._fragment_workers.items() if t >= cutoff}
-        return len(self._fragment_workers)
-
-
-def _saved_size(part: str, final: str | None) -> int:
-    """Bytes saved for a stream: its partial file, or once that is renamed, its finished file."""
-    for path in (part, final):
-        if path:
-            try:
-                return Path(path).stat().st_size
-            except OSError:
-                continue
-    return 0
 
 
 def _is_staged(path: str, staging: str) -> bool:

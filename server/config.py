@@ -159,6 +159,10 @@ SERVER_PORT = 7921
 # DNS-rebinding pages from gaining same-origin access to the API.
 ALLOWED_HOSTS: tuple[str, ...] = ("localhost", "127.0.0.1")
 
+# Codec (also the file extension) and bitrate (kbit/s) audio-only downloads are converted to.
+AUDIO_CODEC = "mp3"
+MP3_QUALITY_KBPS = 192
+
 # Bounds for the global and per-provider download slot limits.
 MIN_CONCURRENT = 1
 MAX_CONCURRENT = 20

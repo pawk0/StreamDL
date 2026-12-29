@@ -8,8 +8,8 @@ from yt_dlp.utils import DownloadError
 
 from server import engine
 from server.diagnostics import console_safe, strip_terminal_codes
-from server.engine import DownloadCancelledError, DownloadPausedError, build_ydl_options, execute_download
-from server.task import DownloadTask
+from server.engine import build_ydl_options, execute_download
+from server.task import DownloadCancelledError, DownloadPausedError, DownloadTask
 from tests.ydl_fakes import ReplaysExtraction
 
 COLORED_ERROR = (

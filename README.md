@@ -226,6 +226,7 @@ StreamDL/
 │   ├── downloader.py           # Thread-safe queue dispatcher & public facade
 │   ├── engine.py               # yt-dlp option configuration & execution engine
 │   ├── task.py                 # DownloadTask model & progress state
+│   ├── progress.py             # Applies yt-dlp progress and post-processor calls to a task
 │   ├── cleanup.py              # Windows handle release & temp file cleanup
 │   ├── diskspace.py            # Free-space probing, size estimates & admission checks
 │   ├── errors.py               # Error classification (disk full, TLS, resumable, ...)
