@@ -229,6 +229,7 @@ StreamDL/
 │   ├── progress.py             # Applies yt-dlp progress and post-processor calls to a task
 │   ├── cleanup.py              # Windows handle release & temp file cleanup
 │   ├── diskspace.py            # Free-space probing, size estimates & admission checks
+│   ├── size_probe.py           # Size lookup for queued downloads, without downloading
 │   ├── errors.py               # Error classification (disk full, TLS, resumable, ...)
 │   ├── remux.py                # MKV container for finished downloads
 │   ├── queue_view.py           # Queue counters & snapshot for /api/status, /api/queue & events

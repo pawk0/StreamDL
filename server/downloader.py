@@ -10,9 +10,10 @@ from typing import Any, Literal
 from server.cleanup import cleanup_task_files
 from server.config import load_settings, resolve_provider_limit
 from server.diagnostics import redact_message, redact_url
-from server.engine import SizeProbeDeferred, execute_download, probe_download_size
+from server.engine import execute_download
 from server.ratelimit import group_held
 from server.reservations import NameReservations
+from server.size_probe import SizeProbeDeferred, probe_download_size
 from server.task import (
     CLEARABLE_STATUSES,
     FINAL_STATUSES,

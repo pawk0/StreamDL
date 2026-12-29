@@ -449,7 +449,7 @@ def test_finished_direct_stream_is_checked_before_reuse(site, tmp_path, same):
     output = tmp_path / "Clip.f137.mp4"
     output.write_bytes(old)
     task = _task(site)
-    opts = engine._task_ydl_options(task, engine.load_settings(), str(tmp_path), {}, lambda d: None, lambda d: None)
+    opts = engine.task_ydl_options(task, engine.load_settings(), str(tmp_path), {}, lambda d: None, lambda d: None)
     with YoutubeDL(cast(Any, opts)) as ydl:
         success, _ = cast(Any, HttpFD(ydl, cast(Any, opts))).download(
             str(output), {"url": site.base + "/v.mp4", "ext": "mp4", "format_id": "137"},

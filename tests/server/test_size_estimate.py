@@ -1,4 +1,4 @@
-"""Download-size estimates for queued tasks: the engine probe, the manager's probe pool and the UI."""
+"""Download-size estimates for queued tasks: the size probe, the manager's probe pool and the UI."""
 
 import http.cookiejar
 import io
@@ -14,9 +14,10 @@ from yt_dlp.utils import DownloadError
 from server import engine
 from server.config import load_settings, save_settings
 from server.diskspace import SpaceEstimate
-from server.engine import SizeProbeDeferred, execute_download, probe_download_size
+from server.engine import execute_download
 from server.models import MAX_SIZE_HINT_BYTES
 from server.ratelimit import GROUP_HOLD_MARGIN_SECONDS, REQUEST_GATE_PARAM, HostThrottle, group_held
+from server.size_probe import SizeProbeDeferred, _probe_check, probe_download_size
 from server.task import DownloadTask, remaining_bytes
 from tests.dashboard import BASE_TEST_URL, open_rendered_dashboard
 from tests.waiting import run_dispatch_pass, wait_until
@@ -669,8 +670,8 @@ def test_size_lookup_for_held_provider_sends_no_request(probe_ydl, held_throttle
 def test_size_lookup_stops_at_its_next_request_once_provider_is_held():
     task = DownloadTask("probe", "https://alpha.example/a1.mp4")
     assert task.provider_id == "alpha"
-    opts = engine._task_ydl_options(
-        task, load_settings(), "d", {}, lambda d: None, lambda d: None, check=lambda: engine._probe_check(task),
+    opts = engine.task_ydl_options(
+        task, load_settings(), "d", {}, lambda d: None, lambda d: None, check=lambda: _probe_check(task),
     )
     gate = opts[REQUEST_GATE_PARAM]
     gate.before("https://alpha.example/a1.mp4")
