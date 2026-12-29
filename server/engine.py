@@ -1235,12 +1235,17 @@ def _report_completed(task: DownloadTask, report_status: StatusReporter) -> None
     logger.info("Task %s completed successfully: %s", task.id, task.filename)
 
 
+def _stopped_by(err: BaseException, reason: type[DownloadCancelledError | DownloadPausedError]) -> bool:
+    """Whether `reason` ended the download. Its type tells, not its text: errors can quote a server's reply."""
+    return any(isinstance(e, reason) for e in error_chain(err))
+
+
 def _report_error(
     task: DownloadTask, err: Exception, download_dir: str, report_status: StatusReporter,
 ) -> None:
     """Report how a download that raised err ended: cancelled, paused or failed."""
-    is_cancelled = task.cancel_requested or isinstance(err, DownloadCancelledError) or "cancelled by user" in str(err).lower()
-    is_paused = isinstance(err, DownloadPausedError) or "paused by user" in str(err).lower()
+    is_cancelled = task.cancel_requested or _stopped_by(err, DownloadCancelledError)
+    is_paused = _stopped_by(err, DownloadPausedError)
     # A pause no longer applies once post-processing runs, so an error there is a real failure.
     if not is_cancelled and (is_paused or (task.pause_requested and not task.post_processing)):
         release_file_handles(task.tracked_files)

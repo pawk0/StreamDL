@@ -1,6 +1,9 @@
 """content.js and page_hooks.js on real pages: embedded players and player sources found before play."""
 
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import override
 
 import pytest
 
@@ -334,6 +337,42 @@ def test_download_buttons_are_listed_with_their_text(browser):
     ]
     assert [m["action"] for m in page.evaluate("() => window.__messages")] == ["REGISTER_DOWNLOAD_LINK"] * 4
     page.close()
+
+
+def test_download_button_text_split_by_a_slow_page_is_read_whole(browser):
+    rest_may_go = threading.Event()
+
+    class SlowPage(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b'<!DOCTYPE html><title>Clip</title><span data-href="/get_file/clip_720p.mp4/">MP4  72')
+            self.wfile.flush()
+            rest_may_go.wait(10)
+            self.wfile.write(b"0p, 73.54 Mb</span>")
+
+        @override
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), SlowPage)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    page = browser.new_page()
+    try:
+        for script in EXTENSION_SCRIPTS:
+            page.add_init_script(script)
+        page.goto(f"http://127.0.0.1:{server.server_port}/", wait_until="commit")
+        page.wait_for_function("() => document.querySelector('[data-href]')?.textContent.includes('72')")
+        rest_may_go.set()
+        page.wait_for_load_state()
+        labels = "() => window.__messages.filter(m => m.action === 'REGISTER_DOWNLOAD_LINK').map(m => m.label)"
+        assert page.evaluate(labels) == ["MP4 720p, 73.54 Mb"]
+    finally:
+        rest_may_go.set()
+        page.close()
+        server.shutdown()
+        server.server_close()
 
 
 def dload_button(height, codec, size):

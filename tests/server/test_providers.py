@@ -128,6 +128,28 @@ def test_rematch_providers_live_update(manager):
     assert task.provider_name == "Doodstream"
 
 
+def test_rematch_keeps_the_requested_provider_name_until_the_match_changes(manager):
+    task = manager.add_task(url="https://cdn.novelcdn.net/stream.m3u8", title="Named", provider_name="My Site")
+    settings = load_settings()
+
+    manager.rematch_providers(settings)
+    assert (task.provider_id, task.provider_name) == ("novelcdn.net", "My Site")
+
+    # The limit of an unchanged match still follows the settings.
+    manager.rematch_providers({**settings, "max_concurrent_per_provider": 4})
+    assert (task.provider_name, task.provider_limit) == ("My Site", 4)
+
+    provider = {"id": "novel", "name": "Novel", "patterns": ["*novelcdn.net*"], "max_concurrent": 2}
+    manager.rematch_providers({**settings, "providers": [provider]})
+    assert (task.provider_id, task.provider_name, task.provider_limit) == ("novel", "Novel", 2)
+
+    manager.rematch_providers({**settings, "providers": [{**provider, "name": "Renamed"}]})
+    assert (task.provider_id, task.provider_name) == ("novel", "Renamed")
+
+    manager.rematch_providers({**settings, "providers": []})
+    assert (task.provider_id, task.provider_name) == ("novelcdn.net", "novelcdn.net")
+
+
 def test_load_settings_corrupted_json(tmp_path, monkeypatch):
     corrupt_file = tmp_path / "corrupt_settings.json"
     corrupt_file.write_text("{invalid json syntax!!!", encoding="utf-8")

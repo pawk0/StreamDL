@@ -8,7 +8,7 @@ from yt_dlp.utils import DownloadError
 
 from server import engine
 from server.diagnostics import console_safe, strip_terminal_codes
-from server.engine import build_ydl_options, execute_download
+from server.engine import DownloadCancelledError, DownloadPausedError, build_ydl_options, execute_download
 from server.task import DownloadTask
 from tests.ydl_fakes import ReplaysExtraction
 
@@ -120,3 +120,43 @@ def test_refused_link_is_explained(tmp_path, path, explained):
     message = task.error_message or ""
     assert ("redirected the request to a different address" in message) is explained
     assert ("429" if "limited" in path else "404") in message
+
+
+def _fail_downloads_with(monkeypatch, err):
+    def fail(*_args):
+        raise err
+
+    monkeypatch.setattr(engine._DownloadJob, "run_with_tls_fallback", fail)
+
+
+@pytest.mark.manual_dispatch
+@pytest.mark.parametrize("reply", ["Stream cancelled by user", "Stream paused by user"])
+def test_server_text_does_not_pass_for_a_user_request(monkeypatch, manager, tmp_path, reply):
+    _fail_downloads_with(monkeypatch, DownloadError(f"The server sent a text response instead of the video: {reply!r}"))
+    task = manager.add_task("https://example.com/v.mp4", "Clip")
+    partial = tmp_path / "downloads" / "Clip.mp4.part"
+    partial.write_bytes(b"data")
+    task.track(str(partial))
+    manager._execute_download(task)
+
+    assert task.status == "failed"
+    assert reply in task.error_message
+    assert partial.exists()
+
+
+@pytest.mark.manual_dispatch
+@pytest.mark.parametrize(("stop", "reported"), [
+    (DownloadCancelledError("stop"), "cancelled"),
+    (DownloadPausedError("stop"), "pausing"),
+])
+def test_wrapped_stop_is_not_a_failure(monkeypatch, tmp_path, stop, reported):
+    # yt-dlp may wrap what a hook raises in a DownloadError.
+    _fail_downloads_with(monkeypatch, DownloadError("ERROR: stop", cast(Any, (type(stop), stop, None))))
+    reports = []
+
+    def report_status(_task, status, _message):
+        reports.append(status)
+        return True
+
+    execute_download(DownloadTask("wrapped", "https://example.com/v.mp4"), str(tmp_path), report_status=report_status)
+    assert reports == ["downloading", reported]

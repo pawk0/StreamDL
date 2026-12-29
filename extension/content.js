@@ -163,8 +163,10 @@
   // elements with their address in data-href,
   // <span class="download-link" data-href=".../clip_720p.mp4/?download=true">.
   // Only addresses of stream files count, so data-href on other elements is passed over.
-  // The button's text ("MP4 720p, 73.54 Mb") names the choice in the popup.
+  // The button's text ("MP4 720p, 73.54 Mb") names the choice in the popup. It is read only once
+  // the page is parsed: until then a button can be there without its text, or with half of it.
   function checkDownloadLinks() {
+    if (document.readyState === "loading") return;
     if (registeredDownloadLinks.size >= MAX_DOWNLOAD_LINKS) return;
     document.querySelectorAll(DOWNLOAD_LINK_SELECTOR).forEach((el) => {
       if (registeredDownloadLinks.size >= MAX_DOWNLOAD_LINKS) return;
