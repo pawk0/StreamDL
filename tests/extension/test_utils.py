@@ -570,13 +570,13 @@ def test_server_url_storage_configuration(browser_page):
     default_url = browser_page.evaluate("() => StreamDLUtils.getServerUrl()")
     assert default_url == "http://localhost:7921"
 
-    # Set numeric port
-    browser_page.evaluate("() => StreamDLUtils.setServerUrl(17921)")
+    # Custom port
+    browser_page.evaluate("() => { window.__mockStorage = { serverPort: 17921 }; }")
     port_url = browser_page.evaluate("() => StreamDLUtils.getServerUrl()")
     assert port_url == "http://localhost:17921"
 
-    # Set full custom URL with trailing slash
-    browser_page.evaluate("() => StreamDLUtils.setServerUrl('http://127.0.0.1:8888/')")
+    # A full URL outranks the port and loses its trailing slash
+    browser_page.evaluate("() => { window.__mockStorage.serverUrl = 'http://127.0.0.1:8888/'; }")
     custom_url = browser_page.evaluate("() => StreamDLUtils.getServerUrl()")
     assert custom_url == "http://127.0.0.1:8888"
 
