@@ -90,7 +90,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     messageBanner.className = "message-banner";
   }
 
-  // Clicking the banner dismisses it, in case it covers a control.
+  // Clicking the banner dismisses it, to see what it covers.
   messageBanner.addEventListener("click", hideBanner);
 
   // An offer to download again is about the stream, title, quality and format that were

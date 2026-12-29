@@ -315,7 +315,10 @@ def banner_box(page):
     box = page.locator("#message-banner").bounding_box()
     assert box is not None
     assert box["y"] >= 0
-    assert box["y"] + box["height"] <= POPUP_MAX_HEIGHT
+    # Over the header and page title only, which hold nothing to click.
+    stream_section = page.locator("#stream-section").bounding_box()
+    assert stream_section is not None
+    assert box["y"] + box["height"] <= stream_section["y"]
     return box
 
 
@@ -341,14 +344,30 @@ def test_queued_banner_shows_without_scrolling(any_browser, title):
         assert banner.get_attribute("title") == f"Queued: {title} (queued)"
         # Showing the banner must not grow the popup into scrolling.
         assert page.evaluate("[document.documentElement.scrollWidth, document.documentElement.scrollHeight]") == size_before
-        # A long title is cut to one line, so the banner keeps clear of the download button.
-        box = banner_box(page)
-        button = page.locator("#btn-download-stream").bounding_box()
-        assert button is not None
-        assert box["y"] >= button["y"] + button["height"]
+        # A long title is cut to one line.
+        assert page.locator(".banner-line").evaluate("e => e.clientHeight < 2 * parseFloat(getComputedStyle(e).lineHeight)")
+        banner_box(page)
 
         banner.click()
         assert banner.is_hidden()
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("selected", [0, 1], ids=["playlist", "single-file"])
+def test_fullest_popup_fits_without_scrolling(any_browser, selected):
+    page = open_popup(any_browser, [], streams=[{**PLAYLIST, "url": LONG_URL}, LONG_STREAMS[1]])
+    try:
+        page.select_option("#select-stream-choice", index=selected)
+        show_other_options(page)
+        container = page.locator(".popup-container").bounding_box()
+        assert container is not None
+        # Some room is left for systems whose fonts and menus are a little taller.
+        assert container["height"] <= POPUP_MAX_HEIGHT - 15
+        # A long URL is cut to two lines; the tooltip has all of it.
+        url = page.locator("#stream-url-text")
+        assert url.evaluate("e => e.clientHeight <= 2 * parseFloat(getComputedStyle(e).lineHeight) + 1")
+        expect(url).to_have_attribute("title", [LONG_URL, LONG_STREAMS[1]["url"]][selected])
     finally:
         page.close()
 
