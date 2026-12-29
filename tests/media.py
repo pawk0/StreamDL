@@ -52,7 +52,7 @@ def serve_directory(directory: Path) -> Generator[str]:
 
 def wrap_hooks(monkeypatch, on_progress=None, on_postprocess=None) -> None:
     """Run extra callbacks before the engine's own yt-dlp hooks."""
-    from server.engine import build_ydl_options
+    from server.ydl_options import build_ydl_options
 
     def options(**kwargs):
         opts = build_ydl_options(**kwargs)
@@ -72,4 +72,4 @@ def wrap_hooks(monkeypatch, on_progress=None, on_postprocess=None) -> None:
         opts["postprocessor_hooks"] = [postprocessor_hook]
         return opts
 
-    monkeypatch.setattr("server.engine.build_ydl_options", options)
+    monkeypatch.setattr("server.ydl_options.build_ydl_options", options)

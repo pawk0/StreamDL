@@ -224,7 +224,8 @@ StreamDL/
 │   ├── app.py                  # REST API & static routes
 │   ├── config.py               # Settings loader & provider matcher
 │   ├── downloader.py           # Thread-safe queue dispatcher & public facade
-│   ├── engine.py               # yt-dlp option configuration & execution engine
+│   ├── engine.py               # Runs a download with yt-dlp: retries, resumes & reports the outcome
+│   ├── ydl_options.py          # yt-dlp options for a task: format, headers, cookies & retries
 │   ├── task.py                 # DownloadTask model & progress state
 │   ├── progress.py             # Applies yt-dlp progress and post-processor calls to a task
 │   ├── cleanup.py              # Windows handle release & temp file cleanup

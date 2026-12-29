@@ -9,8 +9,8 @@ from yt_dlp import YoutubeDL
 from yt_dlp.downloader.external import FFmpegFD
 from yt_dlp.downloader.hls import HlsFD
 
-from server.engine import build_ydl_options
 from server.task import DownloadTask
+from server.ydl_options import build_ydl_options
 
 
 @pytest.mark.parametrize("explicit_iv", [False, True], ids=["sequence-iv", "explicit-iv"])

@@ -5,8 +5,8 @@ from typing import Any, cast
 import pytest
 from yt_dlp import YoutubeDL
 
-from server.engine import build_ydl_options
 from server.task import DownloadTask
+from server.ydl_options import build_ydl_options
 
 
 def video(format_id: str, width: int | None, height: int | None, **extra: Any) -> dict[str, Any]:

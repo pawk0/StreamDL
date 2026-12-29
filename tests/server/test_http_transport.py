@@ -18,13 +18,10 @@ from server.diagnostics import (
     summarize_cookies,
     summarize_headers,
 )
-from server.engine import (
-    build_ydl_options,
-    execute_download,
-    scope_cookie_header,
-)
+from server.engine import execute_download
 from server.task import DownloadTask
 from server.utils import get_header
+from server.ydl_options import build_ydl_options, scope_cookie_header
 
 
 @pytest.fixture

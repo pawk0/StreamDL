@@ -8,8 +8,8 @@ import yt_dlp
 from yt_dlp.extractor.generic import GenericIE
 from yt_dlp.utils import DownloadError
 
-from server.engine import build_ydl_options
 from server.task import DownloadTask
+from server.ydl_options import build_ydl_options
 from tests.media import serve_directory
 
 VIDEO = b"\0" * 4096

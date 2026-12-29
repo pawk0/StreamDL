@@ -146,7 +146,7 @@ def test_terminal_tasks_reject_controls(client, manager, status, action):
 def test_pause_before_engine_start(monkeypatch, isolated_env):
     task = DownloadTask("startup", "https://example.com/a.mp4")
     task.pause_requested = True
-    monkeypatch.setattr("server.engine.yt_dlp.YoutubeDL", lambda *_: pytest.fail("Paused task started"))
+    monkeypatch.setattr("yt_dlp.YoutubeDL", lambda *_: pytest.fail("Paused task started"))
     execute_download(task, str(isolated_env["download_dir"]))
     assert task.status == "pausing"
     assert task.started_at is None
@@ -186,7 +186,7 @@ def test_http_partial_download_resumes_or_restarts(monkeypatch, isolated_env, su
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    from server.engine import build_ydl_options
+    from server.ydl_options import build_ydl_options
 
     task = DownloadTask("range", f"http://127.0.0.1:{server.server_port}/video.mp4", title="Range Clip")
     pause_once = True
@@ -206,7 +206,7 @@ def test_http_partial_download_resumes_or_restarts(monkeypatch, isolated_env, su
         opts["progress_hooks"] = [hook]
         return opts
 
-    monkeypatch.setattr("server.engine.build_ydl_options", options)
+    monkeypatch.setattr("server.ydl_options.build_ydl_options", options)
     directory = isolated_env["download_dir"]
     try:
         execute_download(task, str(directory), resolver=lambda *_: None)

@@ -10,19 +10,13 @@ from yt_dlp.networking.exceptions import RequestError
 from server.config import load_settings, tls_fallback_provider
 from server.diagnostics import redact_message, redact_url
 from server.diskspace import SpaceEstimate, best_estimate
-from server.engine import (
-    estimate_task_space,
-    hinted_estimate,
-    open_ydl,
-    resolve_stream,
-    single_http_format_url,
-    task_ydl_options,
-)
+from server.engine import estimate_task_space, hinted_estimate, resolve_stream, single_http_format_url
 from server.providers import resolve_url
 from server.ratelimit import group_held
 from server.resolvers import UrlResolver
 from server.streams import stream_type_from_info
 from server.task import DownloadTask, raise_if_interrupted
+from server.ydl_options import open_ydl, task_ydl_options
 
 logger = logging.getLogger("video_dl.size_probe")
 

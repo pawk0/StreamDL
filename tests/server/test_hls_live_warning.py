@@ -6,8 +6,8 @@ import pytest
 from yt_dlp import YoutubeDL
 from yt_dlp.downloader.hls import HlsFD
 
-from server.engine import build_ydl_options
 from server.task import DownloadTask
+from server.ydl_options import build_ydl_options
 
 # Binary, as media is: a text reply counts as a failed segment.
 SEGMENT = b"\x47\x00segment"

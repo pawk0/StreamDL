@@ -7,7 +7,7 @@ import pytest
 from playwright.sync_api import expect
 from yt_dlp.utils import DownloadError
 
-from server import diskspace, engine
+from server import diskspace, engine, ydl_options
 from server.config import (
     DEFAULT_MIN_FREE_SPACE_MB,
     MAX_FREE_SPACE_MB,
@@ -354,7 +354,7 @@ def sized_ydl(monkeypatch):
     monkeypatch.setattr(SizedYDL, "downloads", 0)
     monkeypatch.setattr(SizedYDL, "on_progress", None)
     monkeypatch.setattr(SizedYDL, "raise_on_download", None)
-    monkeypatch.setattr(engine.yt_dlp, "YoutubeDL", SizedYDL)
+    monkeypatch.setattr(ydl_options.yt_dlp, "YoutubeDL", SizedYDL)
     return SizedYDL
 
 

@@ -7,7 +7,7 @@ from typing import ClassVar, override
 
 import pytest
 
-from server import config, engine
+from server import config, ydl_options
 from server.config import (
     DEFAULT_CONCURRENT_FRAGMENTS,
     DEFAULT_SETTINGS,
@@ -18,10 +18,11 @@ from server.config import (
     resolve_provider_limit,
     save_settings,
 )
-from server.engine import build_ydl_options, execute_download
+from server.engine import execute_download
 from server.models import SettingsPatch
 from server.task import DownloadTask
 from server.utils import STAGING_DIR_NAME
+from server.ydl_options import build_ydl_options
 from tests.ydl_fakes import ReplaysExtraction
 
 
@@ -225,7 +226,7 @@ def test_parallel_fragment_progress_never_moves_backwards(isolated_env, monkeypa
     task = DownloadTask("frag-progress", f"http://127.0.0.1:{server.server_port}/index.m3u8", title="Progress HLS")
     seen: list[tuple[float, int]] = []
     hook_threads: set[int] = set()
-    build = engine.build_ydl_options
+    build = ydl_options.build_ydl_options
 
     def recording_options(**kwargs):
         opts = build(**kwargs)
@@ -239,7 +240,7 @@ def test_parallel_fragment_progress_never_moves_backwards(isolated_env, monkeypa
         opts["progress_hooks"] = [record]
         return opts
 
-    monkeypatch.setattr(engine, "build_ydl_options", recording_options)
+    monkeypatch.setattr(ydl_options, "build_ydl_options", recording_options)
     try:
         execute_download(task, str(directory), resolver=lambda *_: None)
     finally:
@@ -303,7 +304,7 @@ def test_progress_floor_is_per_stream(monkeypatch, tmp_path):
         (audio, 60, 1000),
         (audio, 700, 650),  # overshooting estimate is capped
     ))
-    monkeypatch.setattr(engine.yt_dlp, "YoutubeDL", EstimateYDL)
+    monkeypatch.setattr(ydl_options.yt_dlp, "YoutubeDL", EstimateYDL)
 
     execute_download(task, str(tmp_path), resolver=lambda *_: None)
 

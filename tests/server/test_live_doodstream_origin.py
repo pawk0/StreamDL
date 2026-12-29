@@ -30,7 +30,6 @@ import yt_dlp
 from yt_dlp.networking import Request
 from yt_dlp.networking.exceptions import HTTPError, RequestError
 
-from server.engine import build_ydl_options
 from server.providers.doodstream import (
     find_pass_md5_path,
     is_doodstream_embed_url,
@@ -39,6 +38,7 @@ from server.providers.doodstream import (
 from server.resolvers import open_url_with_tls_policy
 from server.task import DownloadTask
 from server.utils import is_valid_http_url
+from server.ydl_options import build_ydl_options
 
 pytestmark = pytest.mark.live
 

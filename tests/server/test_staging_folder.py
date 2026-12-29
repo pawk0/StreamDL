@@ -9,9 +9,9 @@ import yt_dlp
 
 from server.cleanup import cleanup_task_files
 from server.config import save_settings
-from server.engine import build_ydl_options
 from server.task import DownloadTask
 from server.utils import STAGING_DIR_NAME, effective_download_dir, get_unique_base, staging_dir
+from server.ydl_options import build_ydl_options
 from tests.media import needs_ffmpeg, serve_directory, wrap_hooks
 
 
