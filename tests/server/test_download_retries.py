@@ -20,18 +20,14 @@ from yt_dlp.networking.exceptions import (
 )
 from yt_dlp.utils import ContentTooShortError, DownloadError
 
-from server import engine
+from server import engine, ydl_options
 from server.config import save_settings
-from server.engine import (
-    DOWNLOAD_RETRIES,
-    build_ydl_options,
-    execute_download,
-    retry_backoff,
-)
+from server.engine import execute_download
 from server.errors import is_resumable_transfer_error
 from server.patches.fragments import _saved_part_size
 from server.task import DownloadTask
 from server.utils import read_text_payload, staging_dir
+from server.ydl_options import DOWNLOAD_RETRIES, build_ydl_options, retry_backoff
 from tests.ydl_fakes import ReplaysExtraction
 
 PAYLOAD = bytes(range(256)) * 4096  # 1 MiB
@@ -117,7 +113,7 @@ def test_finished_file_held_by_another_program_is_renamed(tmp_path, monkeypatch)
 
 def test_truncated_response_resumes(truncating_server, tmp_path, monkeypatch):
     base, ranges = truncating_server
-    monkeypatch.setattr(engine, "retry_backoff", lambda n: 0)
+    monkeypatch.setattr(ydl_options, "retry_backoff", lambda n: 0)
     task = DownloadTask("retry-task", base + "/video.mp4", title="Retry Video")
 
     execute_download(task, str(tmp_path))
@@ -186,17 +182,17 @@ DOWNLOAD_RETRIES_IN_FIXTURE = 2
 @pytest.fixture
 def ydl_runs(monkeypatch):
     """Use a tiny per-run retry budget and count how many yt-dlp runs the engine starts."""
-    monkeypatch.setattr(engine, "DOWNLOAD_RETRIES", DOWNLOAD_RETRIES_IN_FIXTURE)
-    monkeypatch.setattr(engine, "retry_backoff", lambda n: 0)
+    monkeypatch.setattr(ydl_options, "DOWNLOAD_RETRIES", DOWNLOAD_RETRIES_IN_FIXTURE)
+    monkeypatch.setattr(ydl_options, "retry_backoff", lambda n: 0)
     runs = []
-    real_ydl = engine.yt_dlp.YoutubeDL
+    real_ydl = ydl_options.yt_dlp.YoutubeDL
 
     class CountingYDL(real_ydl):
         def __init__(self, *args, **kwargs):
             runs.append(1)
             super().__init__(*args, **kwargs)
 
-    monkeypatch.setattr(engine.yt_dlp, "YoutubeDL", CountingYDL)
+    monkeypatch.setattr(ydl_options.yt_dlp, "YoutubeDL", CountingYDL)
     return runs
 
 
@@ -625,7 +621,7 @@ def run_scripted(monkeypatch, tmp_path, runs):
     monkeypatch.setattr(ScriptedYDL, "runs", runs)
     monkeypatch.setattr(ScriptedYDL, "started", 0)
     monkeypatch.setattr(ScriptedYDL, "output", tmp_path / "v.mp4", raising=False)
-    monkeypatch.setattr(engine.yt_dlp, "YoutubeDL", ScriptedYDL)
+    monkeypatch.setattr(ydl_options.yt_dlp, "YoutubeDL", ScriptedYDL)
     task = DownloadTask("split-task", "https://example.com/v.mp4", title="Split Video")
     execute_download(task, str(tmp_path), resolver=lambda url, headers: None)
     return task, ScriptedYDL.started

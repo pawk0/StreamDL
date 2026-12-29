@@ -14,7 +14,7 @@ from Cryptodome.Cipher import AES
 from Cryptodome.Util.Padding import pad
 from yt_dlp.postprocessor.ffmpeg import FFmpegExtractAudioPP, FFmpegFixupM3u8PP
 
-from server import engine
+from server import engine, ydl_options
 from server.engine import execute_download
 from server.patches import ffmpeg_guard
 from server.patches.completeness import (
@@ -91,7 +91,9 @@ class Site:
 
 @pytest.fixture
 def site(monkeypatch):
-    monkeypatch.setattr(engine, "DOWNLOAD_RETRIES", RETRIES)
+    monkeypatch.setattr(ydl_options, "DOWNLOAD_RETRIES", RETRIES)
+    monkeypatch.setattr(ydl_options, "retry_backoff", lambda n: 0)
+    # The engine's own reference, for metadata retries.
     monkeypatch.setattr(engine, "retry_backoff", lambda n: 0)
     state = Site()
     lock = threading.Lock()
@@ -218,7 +220,7 @@ def test_looks_cut_short(tmp_path, data, expected):
 @pytest.mark.parametrize("appended", [0, 2], ids=["from-start", "midway"])
 @pytest.mark.parametrize("ranges", ["served", "ignored", "requested", "whole"])
 def test_byte_range_segments(site, tmp_path, monkeypatch, ranges, threads, appended):
-    monkeypatch.setattr(engine, "resolve_fragment_limit", lambda *_: threads)
+    monkeypatch.setattr(ydl_options, "resolve_fragment_limit", lambda *_: threads)
     size = len(SEGMENTS[0])
     site.routes["/all.ts"] = b"".join(SEGMENTS)
     site.routes["/index.m3u8"] = site.playlist(

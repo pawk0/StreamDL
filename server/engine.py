@@ -1,39 +1,28 @@
 import gc
-import http.cookiejar
 import logging
 import math
 import time
-import urllib.parse
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
-import yt_dlp
-from yt_dlp.cookies import LenientSimpleCookie
 from yt_dlp.networking.exceptions import HTTPError
 from yt_dlp.utils import DownloadError, ReExtractInfo
 
 from server.cleanup import release_file_handles
 from server.config import (
-    AUDIO_CODEC,
     MP3_QUALITY_KBPS,
     Settings,
-    clamp_concurrent_fragments,
     load_settings,
     min_free_space_bytes,
-    resolve_fragment_limit,
-    resolve_request_delay,
     tls_fallback_provider,
 )
 from server.diagnostics import (
-    YtdlpLogger,
     console_safe,
     redact_message,
     redact_url,
     strip_terminal_codes,
     summarize_headers,
-    verbose_ytdlp,
 )
 from server.diskspace import (
     SPACE_LEDGER,
@@ -51,15 +40,13 @@ from server.errors import (
     is_tls_cert_error,
 )
 from server.log_privacy import remember_extracted_ids, remember_title
-from server.patches import apply_ytdlp_patches
 from server.patches.completeness import EXPECTED_SIZE_PARAM
 from server.patches.decode import DECODE_CHECK_PARAM, DecodeCheck
 from server.patches.playable import LENGTH_WARNING_PARAM
 from server.patches.progress import FFMPEG_PROGRESS_PARAM
-from server.patches.stream_guard import FINISHED_STREAMS_PARAM
 from server.progress import ProgressTracker
 from server.providers import resolve_url
-from server.ratelimit import REQUEST_GATE_PARAM, WAIT_POLL_SECONDS, RequestGate, parse_retry_after
+from server.ratelimit import WAIT_POLL_SECONDS, parse_retry_after
 from server.remux import MKV, MkvRemuxerPP, needs_mkv_remux
 from server.resolvers import UrlResolver
 from server.streams import stream_type_from_info
@@ -73,48 +60,18 @@ from server.task import (
     raise_if_interrupted,
 )
 from server.utils import (
-    FALLBACK_USER_AGENT,
-    STAGING_DIR_NAME,
     format_eta,
-    get_header,
     get_unique_base,
     is_generic_title,
     normalize_url,
     read_media_container_ext,
     sanitize_filename,
     staging_dir,
-    title_stem,
-    url_origin,
 )
+from server.ydl_options import open_ydl, retry_backoff, task_ydl_options
 
 logger = logging.getLogger("video_dl.engine")
 
-# Apply yt-dlp compatibility patches immediately on module load
-apply_ytdlp_patches()
-
-DEFAULT_HTTP_HEADERS: dict[str, str] = {
-    "User-Agent": FALLBACK_USER_AGENT,
-    "Accept": "*/*",
-    # Override yt-dlp's language default for media requests without a captured value.
-    "Accept-Language": "",
-    "Sec-Fetch-Mode": "cors",
-    "Sec-Fetch-Dest": "empty",
-    # Corrected for each request by patch_http_headers when the Origin or Referer shows otherwise.
-    "Sec-Fetch-Site": "cross-site",
-}
-
-# Resolution caps for the capped video quality presets; any other video quality means "best".
-MAX_RESOLUTION_BY_QUALITY: dict[str, int] = {
-    "2160p": 2160, "1440p": 1440, "1080p": 1080, "720p": 720, "480p": 480,
-}
-
-# yt-dlp's CLI defaults to 10 retries, but the embedded API defaults to 0, so a
-# single dropped connection would abort a large download instead of resuming it.
-DOWNLOAD_RETRIES = 10
-MAX_RETRY_SLEEP_SECONDS = 30.0
-# Retries for a file another program holds open, such as a virus scanner on Windows. With
-# file_access_backoff they wait about 3 seconds in total.
-FILE_ACCESS_RETRIES = 5
 # Extra attempts at reading the metadata while the server answers HTTP 5xx, and the longest
 # wait its Retry-After header can ask for between two of them.
 EXTRACTION_RETRIES = 4
@@ -124,179 +81,10 @@ MAX_EXTRACTION_WAIT_SECONDS = 60.0
 DISK_CHECK_INTERVAL_SECONDS = 2.0
 
 
-def retry_backoff(n: int) -> float:
-    """Exponential backoff for the n-th (0-based) retry, capped at MAX_RETRY_SLEEP_SECONDS."""
-    return min(float(2 ** n), MAX_RETRY_SLEEP_SECONDS)
-
-
-def file_access_backoff(n: int) -> float:
-    """Seconds before the n-th (0-based) retry at opening, renaming or removing a file in use."""
-    return 0.1 * float(2 ** n)
-
-
 def extraction_retry_wait(n: int, err: HTTPError) -> float:
     """Seconds before the n-th (0-based) metadata retry: the backoff, or a longer Retry-After."""
     asked = parse_retry_after(err.response.headers.get("Retry-After")) or 0.0
     return max(retry_backoff(n), min(asked, MAX_EXTRACTION_WAIT_SECONDS))
-
-
-def scope_cookie_header(cookiejar: http.cookiejar.CookieJar, cookie_header: str | None, url: str) -> int:
-    """
-    Load a captured Cookie header into yt-dlp's cookie jar, scoped to the download URL's host.
-
-    yt-dlp deprecates cookies passed through ``http_headers`` and logs a warning for each one,
-    then applies the same host scoping itself. Loading the jar directly keeps the cookies on the
-    wire unchanged for that host (and its subdomains) without the deprecation noise.
-    Returns the number of cookies loaded.
-    """
-    if not cookie_header:
-        return 0
-    try:
-        hostname = urllib.parse.urlsplit(url).hostname
-    except ValueError:
-        hostname = None
-    if not hostname:
-        return 0
-
-    count = 0
-    for morsel in LenientSimpleCookie(cookie_header).values():
-        cookiejar.set_cookie(http.cookiejar.Cookie(
-            version=0, name=morsel.key, value=morsel.value, port=None, port_specified=False,
-            domain=f".{hostname}", domain_specified=True, domain_initial_dot=True,
-            path="/", path_specified=False, secure=False, expires=None, discard=True,
-            comment=None, comment_url=None, rest={},
-        ))
-        count += 1
-    return count
-
-
-def build_ydl_options(
-    task: DownloadTask,
-    download_dir: str,
-    progress_hook: Callable[[dict[str, Any]], None],
-    postprocessor_hook: Callable[[dict[str, Any]], None],
-    custom_headers: dict[str, str] | None = None,
-    tls_mode: str | None = None,
-    concurrent_fragments: int | None = None,
-) -> dict[str, Any]:
-    """Builds yt-dlp configuration options based on task quality, target format, TLS policy
-    and the number of parallel HLS/DASH fragment requests."""
-    clean_base = title_stem(task.title)
-
-    # Relative to paths["home"]: an absolute template would make yt-dlp ignore the staging folder.
-    out_template = f"{clean_base}.%(ext)s" if clean_base else "%(title).150s.%(ext)s"
-
-    if tls_mode is None or concurrent_fragments is None:
-        settings = load_settings()
-        if tls_mode is None:
-            tls_mode = settings["tls_mode"]
-        if concurrent_fragments is None:
-            concurrent_fragments = settings["concurrent_fragment_downloads"]
-    concurrent_fragments = clamp_concurrent_fragments(concurrent_fragments)
-    nocheckcertificate = (tls_mode == "permissive")
-
-    ydl_opts: dict[str, Any] = {
-        "outtmpl": task.output_template or out_template,
-        # Unfinished files stay in the staging folder; yt-dlp moves the finished file into
-        # the download folder in one rename (same drive), so it never shows half-written files.
-        "paths": {"home": download_dir, "temp": STAGING_DIR_NAME},
-        "progress_hooks": [progress_hook],
-        "postprocessor_hooks": [postprocessor_hook],
-        "quiet": True,
-        "no_warnings": True,
-        # yt-dlp colors its "ERROR:" prefix when the console supports it, and that prefix is
-        # part of the raised error's text, which the dashboard shows.
-        "color": "never",
-        # Also sanitizes paths["home"]; effective_download_dir (server/utils.py) mirrors it.
-        "windowsfilenames": True,
-        "restrictfilenames": False,
-        "nocheckcertificate": nocheckcertificate,
-        # Trust the system's certificates, as browsers do, not the list in the certifi package: a
-        # company network or virus scanner that inspects HTTPS adds its own certificate only there.
-        "compat_opts": ["no-certifi"],
-        "overwrites": False,
-        "continuedl": True,
-        # A task saves one file. A link that names both a video and a playlist means the video;
-        # for a real playlist, two entries are enough for _require_single_video to refuse it.
-        "noplaylist": True,
-        "playlistend": 2,
-        # Truncated responses resume from the .part file via a Range request.
-        "retries": DOWNLOAD_RETRIES,
-        "fragment_retries": DOWNLOAD_RETRIES,
-        # yt-dlp skips a fragment once its retries run out (any HLS fragment, any DASH fragment
-        # but the first) and still reports success, so an expired segment URL would leave a
-        # truncated file marked completed. Failing instead lets run_resuming re-run or fail it.
-        "skip_unavailable_fragments": False,
-        # By default yt-dlp repairs only files it downloaded in the same run. A retry after a failed
-        # HLS remux finds the whole file on disk, so it would deliver MPEG-TS data named .mp4.
-        # A file that needs no remux is left alone (FFmpegFixupM3u8PP checks its container).
-        "fixup": "force",
-        # Without a sleep function yt-dlp uses up its file retries within a few hundredths of a second.
-        "file_access_retries": FILE_ACCESS_RETRIES,
-        "retry_sleep_functions": {
-            "http": retry_backoff, "fragment": retry_backoff, "file_access": file_access_backoff,
-        },
-    }
-    ydl_opts["logger"] = YtdlpLogger(task.id)
-    ydl_opts["verbose"] = verbose_ytdlp()
-    # Keep UI progress hooks active while avoiding a console line for each update.
-    ydl_opts["noprogress"] = True
-
-    # Format / Quality configuration
-    q = task.quality.lower()
-    target_fmt = task.format.lower()
-
-    if q == "audio":
-        ydl_opts["format"] = "bestaudio/best"
-        ydl_opts["postprocessors"] = [{
-            "key": "FFmpegExtractAudio",
-            "preferredcodec": AUDIO_CODEC,
-            "preferredquality": str(MP3_QUALITY_KBPS),
-        }]
-    else:
-        ydl_opts["format"] = "bestvideo*+bestaudio/best"
-        max_resolution = MAX_RESOLUTION_BY_QUALITY.get(q)
-        if max_resolution is not None:
-            # Sorting prefers the best format within the cap, then the smallest above it, so a
-            # preset never leaves nothing to download, as a height filter does. "res" is the
-            # smaller dimension: a portrait 720x1280 video counts as 720p. "lang" stays ahead of
-            # it, as in yt-dlp's default order, so the cap does not switch to a dubbed version.
-            ydl_opts["format_sort"] = ["lang", f"res:{max_resolution}"]
-        if target_fmt in ["mp4", "mkv"]:
-            ydl_opts["merge_output_format"] = target_fmt
-
-    # Prepare HTTP headers with modern browser defaults and CORS player semantics
-    headers = dict(DEFAULT_HTTP_HEADERS)
-    if custom_headers:
-        for k, v in custom_headers.items():
-            if not v:
-                continue
-            k_lower = k.lower()
-            if k_lower == "user-agent":
-                headers["User-Agent"] = v
-            elif k_lower == "referer":
-                headers["Referer"] = v
-            elif k_lower == "origin":
-                headers["Origin"] = v
-            elif k_lower == "cookie":
-                # Loaded into the cookie jar by scope_cookie_header(); yt-dlp deprecates the header.
-                continue
-            elif k_lower == "accept-language":
-                headers["Accept-Language"] = v
-            else:
-                headers[k] = v
-
-    # Derive a missing Origin from the Referer, as a browser forms it: never with credentials.
-    referer_val = headers.get("Referer")
-    if referer_val and not headers.get("Origin"):
-        origin = url_origin(referer_val)
-        if origin:
-            headers["Origin"] = origin
-
-    ydl_opts["http_headers"] = headers
-    ydl_opts["concurrent_fragment_downloads"] = concurrent_fragments
-
-    return ydl_opts
 
 
 class NotASingleVideoError(Exception):
@@ -354,16 +142,6 @@ def hinted_estimate(task: DownloadTask, info: Mapping[str, Any]) -> SpaceEstimat
     if not task.size_hint or url is None or normalize_url(url) != normalize_url(task.url):
         return None
     return SpaceEstimate(download=task.size_hint, kind="measured")
-
-
-@contextmanager
-def open_ydl(opts: dict[str, Any], url: str, headers: Mapping[str, str]) -> Iterator[Any]:
-    """A YoutubeDL for `opts` whose cookie jar holds the captured Cookie header, scoped to `url`."""
-    with yt_dlp.YoutubeDL(cast(Any, opts)) as ydl:
-        cookie_header = get_header(headers, "Cookie")
-        if cookie_header:
-            scope_cookie_header(ydl.cookiejar, cookie_header, url)
-        yield ydl
 
 
 def tls_verification_error(url: str, err: BaseException, strict: bool) -> ValueError:
@@ -823,43 +601,6 @@ def resolve_stream(task: DownloadTask, resolver: UrlResolver) -> tuple[str, dict
             task.id, redact_url(task.url), redact_message(str(resolve_err)),
         )
     return download_url, download_headers
-
-
-def task_ydl_options(
-    task: DownloadTask,
-    settings: Settings,
-    download_dir: str,
-    headers: dict[str, str],
-    progress_hook: Callable[[dict[str, Any]], None],
-    postprocessor_hook: Callable[[dict[str, Any]], None],
-    on_cooldown: Callable[[float | None], None] | None = None,
-    check: Callable[[], None] | None = None,
-) -> dict[str, Any]:
-    """The yt-dlp options a task runs with under the current settings.
-
-    Its requests pass a RequestGate that paces them by the provider's request delay and
-    holds them while a host cools down after a 429; a 429 also holds the task's provider.
-    `check` runs before each request and ends a wait by raising; by default it raises once
-    the task is cancelled or paused.
-    """
-    opts = build_ydl_options(
-        task=task,
-        download_dir=download_dir,
-        progress_hook=progress_hook,
-        postprocessor_hook=postprocessor_hook,
-        custom_headers=headers or None,
-        tls_mode=settings["tls_mode"],
-        concurrent_fragments=resolve_fragment_limit(settings, task.provider_id),
-    )
-    opts[REQUEST_GATE_PARAM] = RequestGate(
-        task.id,
-        resolve_request_delay(settings, task.provider_id),
-        check=check or (lambda: raise_if_interrupted(task)),
-        on_cooldown=on_cooldown,
-        group=task.provider_id,
-    )
-    opts[FINISHED_STREAMS_PARAM] = task.finished_streams
-    return opts
 
 
 def _show_cooldown(task: DownloadTask, remaining: float | None) -> None:

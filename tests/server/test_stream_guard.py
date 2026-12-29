@@ -17,9 +17,9 @@ from yt_dlp.downloader.hls import HlsFD
 from yt_dlp.downloader.http import HttpFD
 from yt_dlp.postprocessor.ffmpeg import FFmpegMergerPP
 
-from server import engine
-from server.config import save_settings
-from server.engine import build_ydl_options, execute_download
+from server import ydl_options
+from server.config import load_settings, save_settings
+from server.engine import execute_download
 from server.patches.stream_guard import SAMPLE_BYTES
 from server.task import DownloadTask
 from server.utils import (
@@ -30,6 +30,7 @@ from server.utils import (
     staging_dir,
     text_payload,
 )
+from server.ydl_options import build_ydl_options
 from tests.media import wrap_hooks
 
 RETRIES = 2
@@ -79,8 +80,8 @@ class Site:
 
 @pytest.fixture
 def site(monkeypatch):
-    monkeypatch.setattr(engine, "DOWNLOAD_RETRIES", RETRIES)
-    monkeypatch.setattr(engine, "retry_backoff", lambda n: 0)
+    monkeypatch.setattr(ydl_options, "DOWNLOAD_RETRIES", RETRIES)
+    monkeypatch.setattr(ydl_options, "retry_backoff", lambda n: 0)
     state = Site()
     lock = threading.Lock()
 
@@ -449,7 +450,7 @@ def test_finished_direct_stream_is_checked_before_reuse(site, tmp_path, same):
     output = tmp_path / "Clip.f137.mp4"
     output.write_bytes(old)
     task = _task(site)
-    opts = engine.task_ydl_options(task, engine.load_settings(), str(tmp_path), {}, lambda d: None, lambda d: None)
+    opts = ydl_options.task_ydl_options(task, load_settings(), str(tmp_path), {}, lambda d: None, lambda d: None)
     with YoutubeDL(cast(Any, opts)) as ydl:
         success, _ = cast(Any, HttpFD(ydl, cast(Any, opts))).download(
             str(output), {"url": site.base + "/v.mp4", "ext": "mp4", "format_id": "137"},
@@ -505,7 +506,7 @@ TS = (b"\x47" + bytes(187)) * 4
 @pytest.mark.parametrize("threads", [1, 4])
 @pytest.mark.parametrize("once", [True, False], ids=["once", "always"])
 def test_image_in_place_of_a_segment(site, tmp_path, monkeypatch, threads, once):
-    monkeypatch.setattr(engine, "resolve_fragment_limit", lambda *_: threads)
+    monkeypatch.setattr(ydl_options, "resolve_fragment_limit", lambda *_: threads)
     site.page(site.hls("old", OLD))
     site.routes["/old/2.ts"] = lambda hit: GIF if hit == 1 or not once else OLD[2]
     task = _task(site)

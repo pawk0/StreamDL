@@ -9,11 +9,11 @@ import pytest
 
 from server.app import configure_logging
 from server.config import load_settings, save_settings
-from server.engine import build_ydl_options
 from server.providers.doodstream import is_doodstream_url
 from server.task import DownloadTask
 from server.utils import is_generic_title, sanitize_filename
 from server.version import APP_VERSION, read_version
+from server.ydl_options import build_ydl_options
 
 
 def test_status_endpoint(client):

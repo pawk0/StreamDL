@@ -11,7 +11,7 @@ from yt_dlp.networking import Response
 from yt_dlp.networking.exceptions import HTTPError, RequestError
 from yt_dlp.utils import DownloadError
 
-from server import engine
+from server import engine, ydl_options
 from server.config import load_settings, save_settings
 from server.diskspace import SpaceEstimate
 from server.engine import execute_download
@@ -88,7 +88,7 @@ def probe_ydl(monkeypatch):
     monkeypatch.setattr(ProbeYDL, "extractions", [])
     monkeypatch.setattr(ProbeYDL, "requests", [])
     monkeypatch.setattr(ProbeYDL, "responses", [])
-    monkeypatch.setattr(engine.yt_dlp, "YoutubeDL", ProbeYDL)
+    monkeypatch.setattr(ydl_options.yt_dlp, "YoutubeDL", ProbeYDL)
     return ProbeYDL
 
 
@@ -670,7 +670,7 @@ def test_size_lookup_for_held_provider_sends_no_request(probe_ydl, held_throttle
 def test_size_lookup_stops_at_its_next_request_once_provider_is_held():
     task = DownloadTask("probe", "https://alpha.example/a1.mp4")
     assert task.provider_id == "alpha"
-    opts = engine.task_ydl_options(
+    opts = ydl_options.task_ydl_options(
         task, load_settings(), "d", {}, lambda d: None, lambda d: None, check=lambda: _probe_check(task),
     )
     gate = opts[REQUEST_GATE_PARAM]

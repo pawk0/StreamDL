@@ -4,9 +4,9 @@ import pytest
 from yt_dlp import YoutubeDL
 
 from server.config import match_provider, save_settings
-from server.engine import build_ydl_options
 from server.task import DownloadTask
 from server.utils import fetch_site, url_origin
+from server.ydl_options import build_ydl_options
 
 # A provider the user adds in Settings; only providers with their own code ship as defaults.
 LULUSTREAM_PROVIDER = {

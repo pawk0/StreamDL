@@ -10,8 +10,8 @@ from yt_dlp import YoutubeDL
 from yt_dlp.extractor.youtube.jsc._builtin import vendor
 from yt_dlp.utils._jsruntime import DenoJsRuntime
 
-from server.engine import build_ydl_options
 from server.task import DownloadTask
+from server.ydl_options import build_ydl_options
 
 
 def test_every_request_handler_trusts_the_system_certificates(isolated_env):

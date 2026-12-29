@@ -6,10 +6,11 @@ import pytest
 import yt_dlp
 from yt_dlp.utils import DownloadError
 
-from server import engine
+from server import engine, ydl_options
 from server.diagnostics import console_safe, strip_terminal_codes
-from server.engine import build_ydl_options, execute_download
+from server.engine import execute_download
 from server.task import DownloadCancelledError, DownloadPausedError, DownloadTask
+from server.ydl_options import build_ydl_options
 from tests.ydl_fakes import ReplaysExtraction
 
 COLORED_ERROR = (
@@ -68,7 +69,7 @@ class ColoredErrorYDL(ReplaysExtraction):
 
 
 def test_failed_task_error_message_has_no_terminal_codes(monkeypatch, tmp_path):
-    monkeypatch.setattr(engine.yt_dlp, "YoutubeDL", ColoredErrorYDL)
+    monkeypatch.setattr(ydl_options.yt_dlp, "YoutubeDL", ColoredErrorYDL)
     task = DownloadTask("colored-error", "https://example.com/v.mp4", title="Colored Error")
 
     execute_download(task, str(tmp_path), resolver=lambda url, headers: None)
