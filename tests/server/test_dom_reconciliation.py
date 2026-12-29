@@ -1207,3 +1207,27 @@ def test_rate_limited_card_counts_down_to_the_retry(browser, rate_limited, shown
         expect(metrics).not_to_contain_text(hidden)
     finally:
         page.close()
+
+
+@pytest.mark.parametrize(("speeds", "expected"), [
+    ([], "0 B/s"),
+    ([0], "0 B/s"),
+    ([900], "900 B/s"),
+    ([1024, 512], "1.5 KB/s"),
+    ([3 * 1024 ** 2], "3.0 MB/s"),
+    ([1024 ** 3, 512 * 1024 ** 2], "1.5 GB/s"),
+])
+def test_total_speed_of_active_downloads(browser, speeds, expected):
+    tasks = [
+        {"id": f"t{index}", "title": "Clip", "url": "https://example.com/a.mp4", "status": "downloading", "speed_raw": speed}
+        for index, speed in enumerate(speeds)
+    ]
+    # Only running tasks count.
+    tasks.append({"id": "paused", "title": "Clip", "url": "https://example.com/b.mp4", "status": "paused", "speed_raw": 5000})
+    page = open_rendered_dashboard(browser, tasks)
+    try:
+        page.goto(f"{BASE_TEST_URL}/")
+        expect(page.locator(".task-item")).to_have_count(len(tasks))
+        expect(page.locator("#stat-active-speed")).to_have_text(f"{expected} total speed")
+    finally:
+        page.close()
