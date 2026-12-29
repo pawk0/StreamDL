@@ -204,6 +204,11 @@ body {
   font-size: 9px;
   padding: 1px 6px;
   white-space: nowrap;
+  /* A long name is cut short, so the file name and size beside it stay visible. */
+  flex-shrink: 0;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .badge-size {
@@ -213,6 +218,7 @@ body {
   font-size: 9px;
   padding: 1px 6px;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .stream-preview {
@@ -290,9 +296,14 @@ body {
   cursor: default;
 }
 
-.btn-icon-ghost:hover {
+.btn-icon-ghost:hover:not(:disabled) {
   color: var(--text-main);
   background: rgba(255, 255, 255, 0.08);
+}
+
+.btn-icon-ghost:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .stream-url-text {
@@ -304,6 +315,11 @@ body {
   word-break: break-all;
   line-height: 1.45;
   padding-right: 4px;
+}
+
+/* A sentence in place of the URL breaks between words. */
+.stream-url-text.is-message {
+  word-break: normal;
 }
 
 /* Custom mini scrollbar */

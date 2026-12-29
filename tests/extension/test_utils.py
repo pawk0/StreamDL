@@ -890,6 +890,25 @@ def test_download_links_lead_display_order_by_quality(browser_page):
 def test_format_stream_label_names_download_links(browser_page, label, expected):
     stream = {"url": KVS_LINK, "isDownloadLink": True, "isMaster": False, "label": label, "referer": ""}
     assert browser_page.evaluate("s => StreamDLUtils.formatStreamLabel(s, [])", stream) == expected
+    # The preview shows the same name.
+    name = browser_page.evaluate("s => StreamDLUtils.streamDisplayName(s)", stream)
+    assert expected.startswith(f"[Download] {name} (")
+
+
+@pytest.mark.parametrize(
+    ("stream", "expected"),
+    [
+        ({"url": "https://cdn.example.com/v/clip.mp4?token=a"}, "clip.mp4"),
+        ({"url": "https://cdn.example.com/v/clip.mp4", "label": "720p", "qualityGroup": "g"}, "720p · clip.mp4"),
+        # A page name alone does not say where the player is from.
+        ({"url": "https://voe.sx/e/abc123", "isEmbed": True}, "voe.sx/abc123"),
+        ({"url": "https://dood.to/e/abc123"}, "dood.to/abc123"),
+        ({"url": "https://node7.cloudatacdn.com/u/abc?token=a"}, "node7.cloudatacdn.com/abc"),
+    ],
+    ids=["file", "quality", "embed", "doodstream-embed", "doodstream-cdn"],
+)
+def test_stream_display_name(browser_page, stream, expected):
+    assert browser_page.evaluate("s => StreamDLUtils.streamDisplayName(s)", stream) == expected
 
 
 @pytest.mark.parametrize(

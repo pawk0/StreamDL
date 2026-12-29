@@ -30,6 +30,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   let activeTab = null;
   let detectedStreams = [];
   let currentStreamUrl = null;
+  let isQueuingStream = false;
   let configuredProviders = [];
 
   // Load cached providers from storage if available
@@ -111,10 +112,14 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   }
 
-  // The chosen quality: the user's, else the server's default. A single file has only its own
-  // resolution, so while one is selected the Quality field offers just that or audio, and the
-  // page download, which can still get any quality, shows the choice in a field of its own.
-  let quality = selectQuality.value;
+  // The chosen quality and format: the user's, else the server's defaults. Audio is always MP3
+  // and MP3 is always audio, so choosing either sets both fields, and leaving it brings back
+  // the video choice. A single file has only its own resolution, so while one is selected the
+  // Quality field offers just that or audio, and the page download, which can still get any
+  // quality, shows the choice in a field of its own.
+  let wantsAudio = false;
+  let videoQuality = selectQuality.value;
+  let videoFormat = selectFormat.value;
   let isQualityFixed = false;
   const bestOption = selectQuality.querySelector('option[value="best"]');
   const bestLabel = bestOption.textContent;
@@ -122,44 +127,56 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // The quality to download in: the choice, or for a single file its own unless audio is wanted.
   function qualityFor(isFile) {
-    return isFile && quality !== "audio" ? "best" : quality;
+    if (wantsAudio) return "audio";
+    return isFile ? "best" : videoQuality;
   }
 
-  function showQuality() {
+  function showChoices() {
     for (const option of selectQuality.options) {
       option.disabled = isQualityFixed && !["best", "audio"].includes(option.value);
     }
     bestOption.textContent = isQualityFixed ? "Original Quality" : bestLabel;
     selectQuality.title = isQualityFixed ? "This stream is a single file, so its resolution cannot be changed." : "";
     selectQuality.value = qualityFor(isQualityFixed);
-    selectPageQuality.value = quality;
+    selectPageQuality.value = qualityFor(false);
     selectPageQuality.style.display = isQualityFixed ? "block" : "none";
+    selectFormat.value = wantsAudio ? "mp3" : videoFormat;
   }
 
   function setQualityFixed(fixed) {
     isQualityFixed = fixed;
-    showQuality();
+    showChoices();
   }
+
+  // The copied options do not keep the selection.
+  showChoices();
 
   // Preselect the server defaults, unless the user already changed the choice.
   let userChoseQuality = false;
   let userChoseFormat = false;
   function applyDefaults(settings) {
     const offers = (select, value) => [...select.options].some((opt) => opt.value === value);
-    if (!userChoseQuality && offers(selectQuality, settings?.default_quality)) {
-      quality = settings.default_quality;
-      showQuality();
-    }
-    if (!userChoseFormat && offers(selectFormat, settings?.default_format)) selectFormat.value = settings.default_format;
+    const { default_quality: quality, default_format: format } = settings || {};
+    if (!userChoseQuality && quality !== "audio" && offers(selectQuality, quality)) videoQuality = quality;
+    if (!userChoseFormat && format !== "mp3" && offers(selectFormat, format)) videoFormat = format;
+    // Either choice already settled whether this is audio.
+    if (!userChoseQuality && !userChoseFormat) wantsAudio = quality === "audio" || format === "mp3";
+    showChoices();
   }
   [selectQuality, selectPageQuality].forEach((select) => {
     select.addEventListener("change", () => {
       userChoseQuality = true;
-      quality = select.value;
-      showQuality();
+      wantsAudio = select.value === "audio";
+      if (!wantsAudio) videoQuality = select.value;
+      showChoices();
     });
   });
-  selectFormat.addEventListener("change", () => { userChoseFormat = true; });
+  selectFormat.addEventListener("change", () => {
+    userChoseFormat = true;
+    wantsAudio = selectFormat.value === "mp3";
+    if (!wantsAudio) videoFormat = selectFormat.value;
+    showChoices();
+  });
 
   // Server status: checked on open, then every few seconds while the popup stays open,
   // so the pill follows the server going down or coming back.
@@ -248,7 +265,19 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (activeTab.title && inputVideoTitle) {
       inputVideoTitle.value = cleanVideoTitle(activeTab.title, activeTab.url);
     }
+  } else {
+    pageTitle.textContent = "No page found";
+    pageUrl.textContent = "";
   }
+
+  // The server downloads only http(s) addresses, not browser pages or local files.
+  const canDownloadPage = isHttpUrl(activeTab?.url);
+  btnDownloadPage.disabled = !canDownloadPage;
+  selectPageQuality.disabled = !canDownloadPage;
+  if (!canDownloadPage) btnDownloadPage.title = "Only http and https pages can be downloaded.";
+  const noStreamsMessage = canDownloadPage
+    ? "No stream captured yet. Play video on the page, or try 'Other download options' below."
+    : "No stream captured yet. Play video on the page.";
 
   // The status probe runs alongside stream detection, so a slow server never holds up the stream list.
   pollServer();
@@ -259,7 +288,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       { action: "GET_TAB_STREAMS", tabId: activeTab.id },
       (response) => {
         if (chrome.runtime.lastError || !response) {
-          streamUrlText.textContent = "Could not reach background worker.";
+          showNoStreams("Error", "Could not reach the extension's background worker. Close this popup and open it again.");
           return;
         }
 
@@ -271,6 +300,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
       }
     );
+  } else {
+    showNoStreams("Error", "Could not find the active tab. Close this popup and open it again.");
   }
 
   // Master playlists, the ones offering every quality, get a star.
@@ -279,16 +310,23 @@ document.addEventListener("DOMContentLoaded", async () => {
     streamTypeBadge.classList.toggle("master", isMaster);
   }
 
-  function showNoStreams() {
+  // Nothing may enable the download while one is being queued: a second click would send it again.
+  function updateStreamButtons() {
+    btnDownloadStream.disabled = isQueuingStream || !currentStreamUrl;
+    btnCopyUrl.disabled = !currentStreamUrl;
+  }
+
+  function showNoStreams(type = "None", message = noStreamsMessage) {
     currentStreamUrl = null;
-    setStreamType("None");
+    setStreamType(type);
     streamFilename.textContent = "No stream";
     streamProviderBadge.style.display = "none";
     if (streamSizeBadge) streamSizeBadge.style.display = "none";
-    streamUrlText.textContent = "No stream captured yet. Play video on the page, or try 'Other download options' below.";
+    streamUrlText.textContent = message;
+    streamUrlText.classList.add("is-message");
     streamUrlText.title = "";
     groupOtherStreams.style.display = "none";
-    btnDownloadStream.disabled = true;
+    updateStreamButtons();
     btnClearStreams.disabled = true;
     setQualityFixed(false);
   }
@@ -306,26 +344,20 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   function setupStreamSelection(streams) {
-    btnDownloadStream.disabled = false;
     btnClearStreams.disabled = false;
 
     function applyStream(stream) {
       currentStreamUrl = stream.url;
+      updateStreamButtons();
       setQualityFixed(isSingleFile(stream));
       const isMaster = isMasterPlaylist(stream);
-      setStreamType(isMaster ? "Master Playlist" : stream.type, isMaster);
-      // An embed's page name alone ("abc123") says little; show where the player is from.
-      // A download link is named by its button ("MP4 720p, 73.54 Mb").
-      if (stream.isEmbed) {
-        streamFilename.textContent = `${urlHostname(stream.url)}/${extractFilename(stream.url)}`;
-      } else if (stream.qualityGroup) {
-        streamFilename.textContent = `${stream.label} · ${extractFilename(stream.url)}`;
-      } else {
-        streamFilename.textContent = (stream.isDownloadLink && stream.label) || extractFilename(stream.url);
-      }
+      // "HLS (.m3u8)" becomes "HLS Master".
+      setStreamType(isMaster ? `${stream.type.split(" ")[0]} Master` : stream.type, isMaster);
+      streamFilename.textContent = streamDisplayName(stream);
       const provider = detectProvider(stream.url, stream.referer, configuredProviders);
       if (provider && streamProviderBadge) {
         streamProviderBadge.textContent = provider;
+        streamProviderBadge.title = provider;
         streamProviderBadge.style.display = "inline-block";
       } else if (streamProviderBadge) {
         streamProviderBadge.style.display = "none";
@@ -336,6 +368,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         streamSizeBadge.style.display = size ? "inline-block" : "none";
       }
       streamUrlText.textContent = stream.url;
+      streamUrlText.classList.remove("is-message");
       streamUrlText.title = stream.url;
     }
 
@@ -420,12 +453,13 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // Download Stream Action
   btnDownloadStream.addEventListener("click", async () => {
-    if (!currentStreamUrl) return;
+    if (!currentStreamUrl || isQueuingStream) return;
     // Snapshot the selection before awaiting, so nothing can swap it mid-click.
     const streamUrl = currentStreamUrl;
     const selectedStream = detectedStreams.find((s) => s.url === streamUrl);
 
-    btnDownloadStream.disabled = true;
+    isQueuingStream = true;
+    updateStreamButtons();
     btnDownloadStreamLabel.textContent = "Queuing...";
     try {
       await queueDownload({
@@ -437,14 +471,15 @@ document.addEventListener("DOMContentLoaded", async () => {
         sizeEstimate: selectedStream?.labelSize,
       });
     } finally {
-      btnDownloadStream.disabled = false;
+      isQueuingStream = false;
+      updateStreamButtons();
       btnDownloadStreamLabel.textContent = "Download Stream";
     }
   });
 
   // Download Page URL Action (Direct yt-dlp page extractor)
   btnDownloadPage.addEventListener("click", async () => {
-    if (!activeTab || !activeTab.url) return;
+    if (!canDownloadPage) return;
     btnDownloadPage.disabled = true;
     try {
       await queueDownload({ url: activeTab.url, referer: activeTab.url });

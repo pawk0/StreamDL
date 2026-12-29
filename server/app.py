@@ -35,6 +35,7 @@ from server.config import (
     SERVER_PORT,
     SettingsConflictError,
     SettingsSaveError,
+    choose_output,
     load_settings,
     save_settings,
 )
@@ -227,13 +228,13 @@ def queue_download(
     # extension's own request carries that exact value; a captured User-Agent marks such requests.
     if accept_language and get_header(headers, "User-Agent") and not get_header(headers, "Accept-Language"):
         headers["Accept-Language"] = accept_language
-    settings = load_settings()
+    quality, fmt = choose_output(body.quality, body.format, load_settings())
     try:
         task = manager.add_task(
             url=body.url,
             title=body.title,
-            quality=body.quality or settings["default_quality"],
-            fmt=body.format or settings["default_format"],
+            quality=quality,
+            fmt=fmt,
             headers=headers,
             provider_name=body.provider,
             page_url=body.page_url,

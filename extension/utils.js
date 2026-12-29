@@ -681,6 +681,27 @@ function formatBytes(bytes) {
 }
 
 /**
+ * A download button's text without a leading "Download", which the popup already says; ""
+ * when nothing else is left, or for a stream that is not a download link.
+ */
+function downloadLinkName(stream) {
+  if (!stream.isDownloadLink) return "";
+  return (stream.label || "").replace(/^download(?![\p{L}\p{N}])[\s:–—-]*/iu, "");
+}
+
+/**
+ * The name the popup's preview shows for a stream. A download link is named by its button
+ * ("MP4 720p, 73.54 Mb"). The last part of an embed's or Doodstream address ("abc123") says
+ * little, so those also show their host.
+ */
+function streamDisplayName(stream) {
+  const filename = extractFilename(stream.url);
+  if (stream.qualityGroup) return `${stream.label} · ${filename}`;
+  if (stream.isDownloadLink) return downloadLinkName(stream) || filename;
+  return stream.isEmbed || isDoodstreamUrl(stream.url) ? `${urlHostname(stream.url)}/${filename}` : filename;
+}
+
+/**
  * Formats a display label for stream selector dropdowns, with the size the browser saw.
  */
 function formatStreamLabel(stream, configuredProviders = []) {
@@ -691,9 +712,7 @@ function formatStreamLabel(stream, configuredProviders = []) {
     const provider = detectProvider(stream.url, stream.referer, configuredProviders);
     const prefix = stream.isDownloadLink ? "[Download] " : stream.isEmbed ? "[Embed] "
       : stream.qualityGroup ? `[${stream.label}] ` : isMasterPlaylist(stream) ? "[Master] " : "";
-    // The prefix already says "Download", so the button's text need not repeat it.
-    const linkName = stream.isDownloadLink ? (stream.label || "").replace(/^download(?![\p{L}\p{N}])[\s:–—-]*/iu, "") : "";
-    const name = linkName || fn;
+    const name = downloadLinkName(stream) || fn;
     const size = formatBytes(stream.size);
     return `${prefix}${name} (${provider || u.hostname})${size ? ` · ${size}` : ""}`;
   } catch (e) {
@@ -756,6 +775,7 @@ if (typeof globalThis !== "undefined") {
     extractFilename,
     cleanVideoTitle,
     formatBytes,
+    streamDisplayName,
     formatStreamLabel,
   };
 }

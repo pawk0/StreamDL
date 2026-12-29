@@ -343,6 +343,20 @@ def _choice[T: str](value: object, choices: tuple[T, ...], default: T) -> T:
     return next((choice for choice in choices if choice == value), default)
 
 
+def choose_output(quality: Quality | None, fmt: MediaFormat | None, settings: Settings) -> tuple[Quality, MediaFormat]:
+    """The quality and format to download in, from a request's choices and the saved defaults.
+
+    Audio is always saved as MP3 and MP3 is always audio, so either one means both. A default
+    that contradicts an explicit choice of video gives way to it.
+    """
+    chosen = (quality, fmt) if quality or fmt else (settings["default_quality"], settings["default_format"])
+    if "audio" in chosen or "mp3" in chosen:
+        return "audio", "mp3"
+    default_quality = settings["default_quality"] if settings["default_quality"] != "audio" else "best"
+    default_format = settings["default_format"] if settings["default_format"] != "mp3" else "mp4"
+    return quality or default_quality, fmt or default_format
+
+
 def _legacy_tls_mode(stored: Mapping[str, Any]) -> TlsMode | None:
     """The tls_mode an older boolean (tls_verify, or the check_certificate alias) stands for.
 
