@@ -358,6 +358,11 @@ def choose_output(quality: Quality | None, fmt: MediaFormat | None, settings: Se
     return quality or default_quality, fmt or default_format
 
 
+def _flag(value: object, fallback: bool) -> bool:
+    """A stored on/off setting; the fallback for anything but a real boolean."""
+    return value if isinstance(value, bool) else fallback
+
+
 def _legacy_tls_mode(stored: Mapping[str, Any]) -> TlsMode | None:
     """The tls_mode an older boolean (tls_verify, or the check_certificate alias) stands for.
 
@@ -390,18 +395,6 @@ def _settings_from_stored(stored: Mapping[str, Any], fallback: Settings = DEFAUL
     if not isinstance(providers, list):
         providers = fallback["providers"]
 
-    deep_verify = stored.get("deep_verify")
-    if not isinstance(deep_verify, bool):
-        deep_verify = fallback["deep_verify"]
-
-    debug_logging = stored.get("debug_logging")
-    if not isinstance(debug_logging, bool):
-        debug_logging = fallback["debug_logging"]
-
-    redact_logs = stored.get("redact_logs")
-    if not isinstance(redact_logs, bool):
-        redact_logs = fallback["redact_logs"]
-
     tls_mode = stored.get("tls_mode")
     if isinstance(tls_mode, str):
         tls_mode = tls_mode.strip().lower()
@@ -420,9 +413,9 @@ def _settings_from_stored(stored: Mapping[str, Any], fallback: Settings = DEFAUL
             stored.get("concurrent_fragment_downloads"), fallback["concurrent_fragment_downloads"]
         ),
         "min_free_space_mb": clamp_min_free_space_mb(stored.get("min_free_space_mb"), fallback["min_free_space_mb"]),
-        "deep_verify": deep_verify,
-        "debug_logging": debug_logging,
-        "redact_logs": redact_logs,
+        "deep_verify": _flag(stored.get("deep_verify"), fallback["deep_verify"]),
+        "debug_logging": _flag(stored.get("debug_logging"), fallback["debug_logging"]),
+        "redact_logs": _flag(stored.get("redact_logs"), fallback["redact_logs"]),
     }
 
 

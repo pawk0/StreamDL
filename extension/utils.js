@@ -134,30 +134,6 @@ function getServerUrl() {
 }
 
 /**
- * Saves a custom server URL or port into chrome.storage.local.
- */
-function setServerUrl(urlOrPort) {
-  return new Promise((resolve, reject) => {
-    if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
-      const payload = {};
-      if (typeof urlOrPort === "number" || (typeof urlOrPort === "string" && /^\d+$/.test(urlOrPort.trim()))) {
-        payload.serverPort = parseInt(urlOrPort, 10);
-      } else if (typeof urlOrPort === "string" && urlOrPort.trim()) {
-        payload.serverUrl = urlOrPort.trim().replace(/\/+$/, "");
-      }
-      chrome.storage.local.set(payload, () => {
-        if (chrome.runtime && chrome.runtime.lastError) {
-          return reject(chrome.runtime.lastError);
-        }
-        resolve();
-      });
-    } else {
-      resolve();
-    }
-  });
-}
-
-/**
  * Extracts base stream directory key (protocol://host/path/without_filename) to group variant streams.
  */
 function getStreamKey(url) {
@@ -743,7 +719,6 @@ if (typeof globalThis !== "undefined") {
     apiErrorMessage,
     DEFAULT_SERVER_URL,
     getServerUrl,
-    setServerUrl,
     getStreamKey,
     analyzeStreamUrl,
     extractHeaders,
