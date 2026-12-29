@@ -4,15 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from server.engine import (
-    ACTIVE_FRAGMENT_WINDOW_SECONDS,
-    DownloadCancelledError,
-    DownloadPausedError,
-    ProgressTracker,
-    _show_cooldown,
-)
+from server.engine import _show_cooldown
+from server.progress import ACTIVE_FRAGMENT_WINDOW_SECONDS, ProgressTracker
 from server.remux import MkvRemuxerPP
-from server.task import DownloadTask, WorkerStatus
+from server.task import DownloadCancelledError, DownloadPausedError, DownloadTask, WorkerStatus
 
 
 class StatusLog:

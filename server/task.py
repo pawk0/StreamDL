@@ -1,7 +1,7 @@
 import logging
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal, get_args
 
@@ -332,3 +332,34 @@ class DownloadTask:
             "started_at": self.started_at,
             "completed_at": self.completed_at,
         }
+
+
+# Applies a status the worker reports (see apply_worker_status); False means it was cancelled.
+StatusReporter = Callable[[DownloadTask, WorkerStatus, str | None], bool]
+
+
+class DownloadPausedError(Exception):
+    """Stop the worker while preserving partial files for a later attempt."""
+
+
+class DownloadCancelledError(Exception):
+    """Raised when a download task is cancelled by user."""
+
+
+def raise_if_cancelled(task: DownloadTask) -> None:
+    """Raise once the user has asked to cancel the task."""
+    if task.cancel_requested:
+        raise DownloadCancelledError("Download cancelled by user.")
+
+
+def raise_if_interrupted(task: DownloadTask) -> None:
+    """Raise once the user has asked to cancel or pause the task.
+
+    Only for points a later run can continue from: before and while a stream downloads. Once
+    a stream is complete, use raise_if_cancelled. Stopping there would save nothing (ffmpeg
+    runs to its end anyway), and yt-dlp cannot continue post-processing: it skips the HLS
+    remux, leaves merged streams behind, or downloads again a file already delivered.
+    """
+    raise_if_cancelled(task)
+    if task.pause_requested:
+        raise DownloadPausedError("Download paused by user.")

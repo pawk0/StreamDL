@@ -3,7 +3,7 @@ import time
 import pytest
 
 from server.config import save_settings
-from server.engine import ProgressTracker
+from server.progress import ProgressTracker
 from server.task import DownloadTask
 from tests.waiting import run_dispatch_pass, wait_until
 
