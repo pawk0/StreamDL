@@ -39,6 +39,7 @@ from server.errors import (
     is_resumable_transfer_error,
     is_tls_cert_error,
 )
+from server.file_type import read_media_container_ext
 from server.log_privacy import remember_extracted_ids, remember_title
 from server.patches.completeness import EXPECTED_SIZE_PARAM
 from server.patches.decode import DECODE_CHECK_PARAM, DecodeCheck
@@ -59,15 +60,7 @@ from server.task import (
     raise_if_cancelled,
     raise_if_interrupted,
 )
-from server.utils import (
-    format_eta,
-    get_unique_base,
-    is_generic_title,
-    normalize_url,
-    read_media_container_ext,
-    sanitize_filename,
-    staging_dir,
-)
+from server.utils import format_eta, get_unique_base, is_generic_title, normalize_url, sanitize_filename, staging_dir
 from server.ydl_options import open_ydl, retry_backoff, task_ydl_options
 
 logger = logging.getLogger("video_dl.engine")

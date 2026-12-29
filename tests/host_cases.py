@@ -1,5 +1,5 @@
 """
-Host cases shared by the server's domain helpers (server/utils.py) and their copies in the
+Host cases shared by the server's domain helpers (server/hosts.py) and their copies in the
 extension (extension/utils.js). Both test suites run every table, so the two
 implementations cannot drift apart unnoticed.
 """

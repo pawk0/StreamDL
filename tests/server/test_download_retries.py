@@ -24,9 +24,10 @@ from server import engine, ydl_options
 from server.config import save_settings
 from server.engine import execute_download
 from server.errors import is_resumable_transfer_error
+from server.file_type import read_text_payload
 from server.patches.fragments import _saved_part_size
 from server.task import DownloadTask
-from server.utils import read_text_payload, staging_dir
+from server.utils import staging_dir
 from server.ydl_options import DOWNLOAD_RETRIES, build_ydl_options, retry_backoff
 from tests.ydl_fakes import ReplaysExtraction
 

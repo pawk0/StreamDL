@@ -42,7 +42,7 @@ function urlHostname(url) {
 }
 
 /**
- * Whether a hostname is exactly a domain or one of its subdomains (server/utils.py
+ * Whether a hostname is exactly a domain or one of its subdomains (server/hosts.py
  * is_domain_or_subdomain). "dood.to.attacker.net" is not under "dood.to".
  */
 function isDomainOrSubdomain(hostname, domain) {
@@ -71,7 +71,7 @@ function isIpAddress(host) {
 }
 
 /**
- * The domain a hostname's site is registered under (server/utils.py registrable_domain):
+ * The domain a hostname's site is registered under (server/hosts.py registrable_domain):
  * "example.com" for "cdn.example.com", "example.co.uk" for "www.example.co.uk".
  * IP addresses and single-label hosts are returned as they are.
  */
@@ -88,7 +88,7 @@ function registrableDomain(hostname) {
 }
 
 /**
- * The label naming the site a hostname belongs to (server/utils.py site_label):
+ * The label naming the site a hostname belongs to (server/hosts.py site_label):
  * "example" for "cdn.example.com" and "www.example.co.uk"; "" for IP addresses.
  */
 function siteLabel(hostname) {
@@ -585,7 +585,7 @@ function fillRequestHeaders(captured, { url = "", referer = "", userAgent = "" }
 }
 
 /**
- * Whether a provider pattern matches a hostname (server/utils.py host_matches_pattern):
+ * Whether a provider pattern matches a hostname (server/hosts.py host_matches_pattern):
  * "*dood.to*" matches dood.to and its subdomains, and a pattern without a dot, such as
  * "*dood*", matches by site name. Labels left of the site name never count.
  */

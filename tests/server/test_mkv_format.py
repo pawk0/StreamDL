@@ -9,9 +9,9 @@ from yt_dlp.postprocessor.ffmpeg import FFmpegPostProcessorError
 
 from server.cleanup import cleanup_task_files
 from server.engine import estimate_task_space, execute_download
+from server.file_type import read_media_container_ext
 from server.remux import MkvRemuxerPP
 from server.task import DownloadTask
-from server.utils import read_media_container_ext
 from tests.media import AUDIO_INPUT, VIDEO_INPUT, needs_ffmpeg, serve_directory
 
 MIB = 1024 * 1024

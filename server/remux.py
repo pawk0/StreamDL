@@ -13,7 +13,7 @@ from yt_dlp.postprocessor.ffmpeg import FFmpegPostProcessorError, FFmpegVideoRem
 from yt_dlp.utils import MEDIA_EXTENSIONS, replace_extension
 
 from server.diagnostics import redact_message
-from server.utils import read_media_container_ext
+from server.file_type import read_media_container_ext
 
 logger = logging.getLogger("video_dl.remux")
 

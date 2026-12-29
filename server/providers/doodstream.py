@@ -13,8 +13,9 @@ from typing import Any
 
 from server.config import DOODSTREAM_DOMAINS, match_provider
 from server.diagnostics import redact_url
+from server.hosts import is_domain_or_subdomain
 from server.resolvers import DEFAULT_RESOLVER_USER_AGENT, ResolvedStream, open_url_with_tls_policy
-from server.utils import get_header, is_domain_or_subdomain, is_valid_http_url
+from server.utils import get_header, is_valid_http_url
 
 logger = logging.getLogger("video_dl.providers.doodstream")
 

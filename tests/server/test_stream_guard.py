@@ -20,16 +20,16 @@ from yt_dlp.postprocessor.ffmpeg import FFmpegMergerPP
 from server import ydl_options
 from server.config import load_settings, save_settings
 from server.engine import execute_download
-from server.patches.stream_guard import SAMPLE_BYTES
-from server.task import DownloadTask
-from server.utils import (
+from server.file_type import (
     _FOREIGN_START_BYTES,
     _SCAN_CHUNK_BYTES,
     foreign_payload,
     read_foreign_payload,
-    staging_dir,
     text_payload,
 )
+from server.patches.stream_guard import SAMPLE_BYTES
+from server.task import DownloadTask
+from server.utils import staging_dir
 from server.ydl_options import build_ydl_options
 from tests.media import wrap_hooks
 

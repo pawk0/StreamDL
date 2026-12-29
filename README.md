@@ -236,6 +236,8 @@ StreamDL/
 │   ├── queue_view.py           # Queue counters & snapshot for /api/status, /api/queue & events
 │   ├── resolvers.py            # Generic resolver registry & TLS-policy URL opener
 │   ├── providers/              # Host-specific resolvers (e.g. doodstream.py)
+│   ├── file_type.py            # Tells media from other files by their first bytes
+│   ├── hosts.py                # Origins, registrable domains & provider host patterns
 │   ├── utils.py                # Pure formatting & filename sanitation utils
 │   ├── version.py              # App version, read from pyproject.toml
 │   ├── static/

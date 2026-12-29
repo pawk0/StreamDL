@@ -6,8 +6,8 @@ import pytest
 
 from server.app import SAFE_MEDIA_EXTENSIONS
 from server.engine import execute_download
+from server.file_type import media_container_ext
 from server.task import DownloadTask
-from server.utils import media_container_ext
 from tests.media import AUDIO_INPUT, VIDEO_INPUT, needs_ffmpeg, serve_directory
 
 MP4 = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 256

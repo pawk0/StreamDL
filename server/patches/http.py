@@ -16,9 +16,10 @@ from yt_dlp.utils.networking import HTTPHeaderDict
 
 from server.diagnostics import redact_url, summarize_cookies, summarize_headers
 from server.errors import REDIRECTED_ATTR
+from server.hosts import fetch_site
 from server.patches.once import patch_once
 from server.ratelimit import REQUEST_GATE_PARAM, RequestGate
-from server.utils import fetch_site, get_header
+from server.utils import get_header
 
 logger = logging.getLogger("video_dl.patches")
 

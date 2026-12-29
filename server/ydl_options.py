@@ -19,11 +19,12 @@ from server.config import (
     resolve_request_delay,
 )
 from server.diagnostics import YtdlpLogger, verbose_ytdlp
+from server.hosts import url_origin
 from server.patches import apply_ytdlp_patches
 from server.patches.stream_guard import FINISHED_STREAMS_PARAM
 from server.ratelimit import REQUEST_GATE_PARAM, RequestGate
 from server.task import DownloadTask, raise_if_interrupted
-from server.utils import FALLBACK_USER_AGENT, STAGING_DIR_NAME, get_header, title_stem, url_origin
+from server.utils import FALLBACK_USER_AGENT, STAGING_DIR_NAME, get_header, title_stem
 
 # Apply yt-dlp compatibility patches immediately on module load
 apply_ytdlp_patches()

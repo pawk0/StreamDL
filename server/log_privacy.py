@@ -26,7 +26,8 @@ from typing import Any, override
 from weakref import WeakKeyDictionary
 
 from server.diagnostics import strip_terminal_codes
-from server.utils import is_generic_title, registrable_domain, site_label
+from server.hosts import registrable_domain, site_label
+from server.utils import is_generic_title
 
 logger = logging.getLogger("video_dl.log_privacy")
 
