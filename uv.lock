@@ -2,8 +2,8 @@ version = 1
 revision = 5
 requires-python = ">=3.13"
 resolution-markers = [
-    "platform_machine == 'AMD64' or platform_machine == 'x86_64' or (platform_machine == 'aarch64' and sys_platform != 'win32') or (platform_machine == 'arm64' and sys_platform != 'win32')",
-    "(platform_machine != 'AMD64' and platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64') or (platform_machine == 'aarch64' and sys_platform == 'win32') or (platform_machine == 'arm64' and sys_platform == 'win32')",
+    "platform_machine == 'AMD64' or platform_machine == 'x86_64' or (platform_machine == 'aarch64' or platform_machine == 'arm64') and sys_platform != 'win32'",
+    "platform_machine != 'AMD64' and platform_machine != 'aarch64' and platform_machine != 'arm64' and platform_machine != 'x86_64' or (platform_machine == 'aarch64' or platform_machine == 'arm64') and sys_platform == 'win32'",
 ]
 
 [[package]]
@@ -440,7 +440,7 @@ wheels = [
 
 [[package]]
 name = "fastapi"
-version = "0.168.3"
+version = "0.168.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "annotated-doc" },
@@ -451,9 +451,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "typing-inspection" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/10/90/26e35edac22d795c259f9c54dc97c28a08b53ec03c35225bfc5426974341/fastapi-0.168.3.tar.gz", hash = "sha256:cf94ae7ed632d1aefcd67c57367eef87550e553be913298775648f731fcc6c02", size = 569014, upload-time = "2026-12-17T21:44:07.009Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/af/d7/01905eb5767d515e69ba920cb0d498ec5d7d496840b16a6a9619caa042a2/fastapi-0.168.5.tar.gz", hash = "sha256:7d3b4f4377ac398b9e5ccb4bce7aa51f59151b871c6589cb09d5f6ec13e49706", size = 574327, upload-time = "2026-12-25T15:27:15.002Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5e/96/f77bb3a0a3fdaa6877bbe4cebf2b9792e495a267c3ded1483fe73f296b58/fastapi-0.168.3-py3-none-any.whl", hash = "sha256:8e53f25ff06f116f30b2478938bce798b8456b2c0ae0d3ef91939ae423226fcb", size = 165471, upload-time = "2026-12-17T21:44:05.508Z" },
+    { url = "https://files.pythonhosted.org/packages/53/a8/a3e5c64bf73a47ed5dcaebffa8f870e141cb764cc77315a99f88cf3e2962/fastapi-0.168.5-py3-none-any.whl", hash = "sha256:2abdef5085a70245d5e87ba742ef791abf14417879a9cd4471192712b967df64", size = 167103, upload-time = "2026-12-25T15:27:13.228Z" },
 ]
 
 [[package]]
@@ -524,20 +524,20 @@ wheels = [
 
 [[package]]
 name = "httpcore2"
-version = "2.18.1"
+version = "2.18.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "h11" },
     { name = "truststore" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/5b/0a/1876043c01e3b70e99f7191e7ee27d7814ce78c53bbd45192fe49b4b1f1d/httpcore2-2.18.1.tar.gz", hash = "sha256:102fedc5041ea203b7776445c5a3a41566d8225b030a4bb33cd9c7486645cd5e", size = 72736, upload-time = "2026-12-07T12:51:55.224Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b0/7d/326e14a6cefea596280dabd176cdd5c3dc81eb26e5df68105b74c6015661/httpcore2-2.18.2.tar.gz", hash = "sha256:a794e9d7aecebfa87b67cb0d1b4db07eb307ffb7775c6c95c7f9de2e7b1c791d", size = 72949, upload-time = "2026-12-23T19:01:52.039Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3a/99/f09b0debe5548a1c72bda118309d664b281d463670d7afc54094e21784ab/httpcore2-2.18.1-py3-none-any.whl", hash = "sha256:7efa2a2bb6ee1c499859276252e65083b7ac434f9781a96c9a6d7178b9eec252", size = 87299, upload-time = "2026-12-07T12:51:52.188Z" },
+    { url = "https://files.pythonhosted.org/packages/83/18/be7c49a7aa79290e42d8458b6d011d6f10f08f5d2f610fe9a35ed973cf60/httpcore2-2.18.2-py3-none-any.whl", hash = "sha256:cd1679a427a9ae15145b8c5489d38f1a2e3eaf800c6172ad5047c4eb0fececf9", size = 87423, upload-time = "2026-12-23T19:01:49.031Z" },
 ]
 
 [[package]]
 name = "httpx2"
-version = "2.18.1"
+version = "2.18.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio", marker = "sys_platform != 'emscripten'" },
@@ -546,9 +546,9 @@ dependencies = [
     { name = "idna" },
     { name = "truststore", marker = "sys_platform != 'emscripten'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/07/34/15ac43ec1628a2528169ae86189ebdfa59bf7987e75fe3060a858f3c0902/httpx2-2.18.1.tar.gz", hash = "sha256:f88c9d269efd0b6ee4a8e646a58d2729e91deca8573c99b735de5c9623cb58d6", size = 106142, upload-time = "2026-12-07T12:51:56.39Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/87/14/df83a1a4c537d28c33ad5aaa023e3bfb8d30ba362b11786c13e3424dcf82/httpx2-2.18.2.tar.gz", hash = "sha256:2efbda213d2f2d3dc92516b7269b18f038fde2abdaaec9a57f14fa169fee22db", size = 107336, upload-time = "2026-12-23T19:01:53.317Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ec/bc/be583006efe6a5bd50d64d3bbbea90d2bd42a5541868eda4d13359e17d18/httpx2-2.18.1-py3-none-any.whl", hash = "sha256:72412b3d2491b60287ed0d261b197e3b1b884212a2054925cc486a8f3d878372", size = 99428, upload-time = "2026-12-07T12:51:53.786Z" },
+    { url = "https://files.pythonhosted.org/packages/89/cf/47238c5b6763fb4467dd13e2b5a2c17b95bf96838280421a8f9818655c9b/httpx2-2.18.2-py3-none-any.whl", hash = "sha256:fd5a5442460e9ee9ca8c20cb8a804353a6405b53ede0deb63eecc530e357acc9", size = 100319, upload-time = "2026-12-23T19:01:50.627Z" },
 ]
 
 [[package]]
@@ -1043,7 +1043,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "uvicorn" },
     { name = "yt-dlp", extra = ["default"] },
-    { name = "yt-dlp", extra = ["deno"], marker = "platform_machine == 'AMD64' or platform_machine == 'x86_64' or (platform_machine == 'aarch64' and sys_platform != 'win32') or (platform_machine == 'arm64' and sys_platform != 'win32')" },
+    { name = "yt-dlp", extra = ["deno"], marker = "platform_machine == 'AMD64' or platform_machine == 'x86_64' or (platform_machine == 'aarch64' or platform_machine == 'arm64') and sys_platform != 'win32'" },
 ]
 
 [package.dev-dependencies]
@@ -1068,7 +1068,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.0" },
     { name = "uvicorn", specifier = ">=0.41.0" },
     { name = "yt-dlp", extras = ["default"], specifier = ">=2026.1.29" },
-    { name = "yt-dlp", extras = ["deno"], marker = "platform_machine == 'AMD64' or platform_machine == 'x86_64' or (platform_machine == 'aarch64' and sys_platform != 'win32') or (platform_machine == 'arm64' and sys_platform != 'win32')", specifier = ">=2026.1.29" },
+    { name = "yt-dlp", extras = ["deno"], marker = "platform_machine == 'AMD64' or platform_machine == 'x86_64' or (platform_machine == 'aarch64' or platform_machine == 'arm64') and sys_platform != 'win32'", specifier = ">=2026.1.29" },
 ]
 
 [package.metadata.requires-dev]
@@ -1096,11 +1096,11 @@ wheels = [
 
 [[package]]
 name = "types-yt-dlp"
-version = "2026.12.12.20261218"
+version = "2026.12.12.20261223"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/04/e7/ed5923b5bc8f3070471dfff9e9669da0462c62870d8c01e040d47106e92a/types_yt_dlp-2026.12.12.20261218.tar.gz", hash = "sha256:be4beb941251f4d0029efac653b1f10ad2278275599867dfc92e178f09d765f1", size = 42983, upload-time = "2026-12-18T07:27:14.706Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e7/d3/7a1397cd852cc05993d67b28f12a8cb09640ba28738f6f035cb8b7d125cb/types_yt_dlp-2026.12.12.20261223.tar.gz", hash = "sha256:77b4d5d6af1e5922bb1ce89017accc7db5e64fa0856b9711f8b636990192a205", size = 43077, upload-time = "2026-12-23T07:58:45.064Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/93/71/9e9feedadb765ffa5273d654c9faea3567b890d7dd7eb7dc3f9489512257/types_yt_dlp-2026.12.12.20261218-py3-none-any.whl", hash = "sha256:12e66c56cadcd406225e6114d1d7b493956523b8d37ecb7c0dc6dbc6b3640396", size = 55501, upload-time = "2026-12-18T07:27:13.893Z" },
+    { url = "https://files.pythonhosted.org/packages/8c/98/899519bfee6d0339424b1d0aee64597f19a52a0fef4a94846d4a720dc802/types_yt_dlp-2026.12.12.20261223-py3-none-any.whl", hash = "sha256:28d28a26dc1f5d41d33d0b8f178b3aa6f42acac78b4b95e0436433eefcf35995", size = 55456, upload-time = "2026-12-23T07:58:44.297Z" },
 ]
 
 [[package]]
